@@ -1,0 +1,16 @@
+appId: com.howuliking.app.local
+name: Keep the first account's private templates out of the next account
+---
+- tapOn:
+    id: auth-code
+- inputText: ${secondCode}
+- hideKeyboard
+- tapOn:
+    id: auth-verify
+- extendedWaitUntil:
+    visible:
+      id: tab-home
+    timeout: 15000
+- openLink: howuliking-local://templates
+- assertVisible: .*${secondPrivateName}.*
+- assertNotVisible: .*${privateName}.*

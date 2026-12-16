@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,7 @@ const api = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_API_PORT || 
 const mobileSmoke = process.argv.includes('--mobile-smoke');
 const mobileDevice = process.env.MAESTRO_DEVICE;
 if (mobileSmoke) {
+  assert.equal(process.env.MOBILE_BACKEND, 'local', 'Install and run the disposable MOBILE_BACKEND=local build before using synthetic accounts.');
   assert.match(mobileDevice ?? '', /^(emulator-\d+|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i,
     'Set MAESTRO_DEVICE to the Android Emulator serial or iOS Simulator UUID.');
   const available = spawnSync('maestro', ['--version'], { stdio: 'ignore', timeout: 15_000 });
@@ -311,12 +313,11 @@ try {
   const picture = seedReview ? readReviewDetailPhoto() : thumbnail;
   const uploadKey = randomUUID();
   let lastUploadExpiry = 0;
-  async function upload(token, key = uploadKey, kind = 'ROUND', round, roundPicture = picture, expectedStatus = 'SUCCEEDED') {
-    const detail = kind === 'ROUND' ? roundPicture : thumbnail;
+  async function reserve(token, key, kind, round, detail) {
     const descriptor = (file) => ({
       byteLength: file.length, sha256: createHash('sha256').update(file).digest('base64'),
     });
-    let job = await jsonRequest('/v1/media/uploads', token, 202, 'POST', {
+    const job = await jsonRequest('/v1/media/uploads', token, 202, 'POST', {
       kind, detail: descriptor(detail), ...(kind === 'ROUND' ? { thumbnail: descriptor(thumbnail), round } : {}),
     }, { 'Idempotency-Key': key });
     if (job.transfers?.length) {
@@ -324,15 +325,47 @@ try {
       assert.ok(Number.isFinite(expiresAt), 'Signed upload reservation includes its expiry.');
       lastUploadExpiry = Math.max(lastUploadExpiry, expiresAt);
     }
-    for (const transfer of job.transfers ?? []) {
-      const url = new URL(transfer.url);
-      assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
-      const response = await fetch(url, {
-        method: 'PUT', headers: transfer.headers, redirect: 'error',
-        body: transfer.variant === 'DETAIL' ? detail : thumbnail,
+    return job;
+  }
+  function stagingUrl(transfer) {
+    const url = new URL(transfer.url);
+    assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
+    return url;
+  }
+  async function interruptThumbnail(transfer) {
+    const url = stagingUrl(transfer);
+    assert.equal(url.protocol, 'http:');
+    assert.equal(Number(new Headers(transfer.headers).get('content-length')), thumbnail.length);
+    // Keep the signed Content-Length, then close the connection halfway through the PUT.
+    await new Promise((resolve, reject) => {
+      const put = httpRequest(url, { method: 'PUT', headers: transfer.headers, agent: false });
+      let interrupted = false;
+      put.setTimeout(5000, () => put.destroy(new Error('Staging PUT timed out.')));
+      put.on('response', () => reject(new Error('Staging responded before the interrupted PUT completed.')));
+      put.on('error', error => {
+        if (!interrupted || error.code !== 'ECONNRESET') reject(new Error('Staging PUT failed before interruption.'));
       });
-      assert.ok(response.ok, 'The signed staging upload succeeds.');
-    }
+      put.on('close', () => interrupted ? resolve() : reject(new Error('Staging PUT closed early.')));
+      put.write(thumbnail.subarray(0, Math.floor(thumbnail.length / 2)), error => {
+        interrupted = !error;
+        put.destroy();
+      });
+    });
+  }
+  async function putVariant(transfer, detail) {
+    const response = await fetch(stagingUrl(transfer), {
+      method: 'PUT', headers: transfer.headers, redirect: 'error',
+      body: transfer.variant === 'DETAIL' ? detail : thumbnail,
+    });
+    assert.ok(response.ok, 'The signed staging upload succeeds.');
+  }
+  async function upload(token, key = uploadKey, kind = 'ROUND', round, roundPicture = picture, expectedStatus = 'SUCCEEDED') {
+    const detail = kind === 'ROUND' ? roundPicture : thumbnail;
+    const job = await reserve(token, key, kind, round, detail);
+    return finishUpload(token, job, detail, expectedStatus);
+  }
+  async function finishUpload(token, job, detail, expectedStatus) {
+    for (const transfer of job.transfers ?? []) await putVariant(transfer, detail);
     for (let attempt = 0; attempt < (moderationTrial || moderationEnforcement ? 240 : 40) && ['UPLOADING', 'PROCESSING'].includes(job.status); attempt++) {
       await delay(250);
       job = await jsonRequest(`/v1/media/uploads/${job.id}`, token, 200);
@@ -361,7 +394,29 @@ try {
   assert.equal(concurrentRetry.id, job.id);
   assert.equal(concurrentRetry.roundId, roundId);
   assert.equal((await submit()).roundId, roundId);
-  assert.notEqual((await upload(voterToken)).assetId, assetId, 'Upload keys are scoped to the signed-in account.');
+  async function resumeVoterUpload() {
+    // Interrupt the second PUT, discard the signed URLs and resume under a freshly issued bearer.
+    const partial = await reserve(voterToken, uploadKey, 'ROUND', undefined, picture);
+    assert.notEqual(partial.id, job.id, 'Upload keys are scoped to the signed-in account.');
+    assert.deepEqual(partial.transfers.map(t => t.variant).sort(), ['DETAIL', 'THUMBNAIL']);
+    await putVariant(partial.transfers.find(t => t.variant === 'DETAIL'), picture);
+    await interruptThumbnail(partial.transfers.find(t => t.variant === 'THUMBNAIL'));
+    const statusPath = `/v1/media/uploads/${partial.id}`;
+    assert.equal((await request(statusPath, accessToken)).status, 404);
+    const reconnected = await bearer(voter.session_token);
+    const pending = await jsonRequest(statusPath, reconnected, 200);
+    assert.equal(pending.status, 'UPLOADING');
+    const resumed = await reserve(reconnected, uploadKey, 'ROUND', undefined, picture);
+    assert.equal(resumed.id, partial.id);
+    assert.deepEqual(resumed.transfers.map(t => t.variant), ['THUMBNAIL']);
+    const recovered = await finishUpload(reconnected, resumed, picture, 'SUCCEEDED');
+    assert.ok(recovered.assetId);
+    assert.equal((await upload(reconnected)).assetId, recovered.assetId);
+    console.log('Authenticated partial upload resumed the original job with only its missing thumbnail.');
+    return recovered;
+  }
+  const voterUpload = seedReview ? await upload(voterToken) : await resumeVoterUpload();
+  assert.notEqual(voterUpload.assetId, assetId, 'Upload keys are scoped to the signed-in account.');
   const round = await jsonRequest('/v1/rounds/published', accessToken, 200, 'GET', undefined,
     { 'Idempotency-Key': send.publishKey });
   assert.equal(round.id, roundId, 'The worker publishes once after both variants transfer.');

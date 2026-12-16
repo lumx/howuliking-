@@ -12,10 +12,10 @@ function isProfile(value: string): value is Profile {
   return value === 'local' || value === 'dev' || value === 'prod';
 }
 
-function endpoint(name: string, value: string, local: boolean): URL {
-  const url = URL.parse(value);
-  if (!url?.hostname || url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) {
-    throw new Error(`${name} must be an HTTPS URL without credentials. Local also supports HTTP.`);
+function workstationOrigin(value: string) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.origin !== value || url.port || !url.hostname.endsWith('.zhaveli.com')) {
+    throw new Error('Expected a workstation HTTPS origin in eas.json.');
   }
   return url;
 }
@@ -30,18 +30,17 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
     throw new Error('APP_PROFILE must be local, dev, or prod.');
   }
   const profile = requestedProfile;
-  if (profile !== 'local') {
-    for (const name of ['EXPO_PUBLIC_API_URL', 'EXPO_PUBLIC_AUTH_URL']) {
-      if (!process.env[name]?.trim()) {
-        throw new Error(`${name} is required for the ${profile} profile.`);
-      }
-    }
-  }
   const local = profile === 'local';
-  const api = endpoint('EXPO_PUBLIC_API_URL', process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080', local);
-  const auth = endpoint('EXPO_PUBLIC_AUTH_URL', process.env.EXPO_PUBLIC_AUTH_URL ?? 'http://127.0.0.1:4433', local);
+  const backend = process.env.MOBILE_BACKEND ?? 'workstation';
+  const isolated = backend === 'local';
+  if (backend !== 'workstation' && !(local && isolated)) {
+    throw new Error('Use MOBILE_BACKEND=workstation. Only the local app profile supports MOBILE_BACKEND=local.');
+  }
+  const workstation = require('./eas.json').build.workstation.env;
+  const api = isolated ? new URL('http://localhost:8080') : workstationOrigin(workstation.EXPO_PUBLIC_API_URL);
+  const auth = isolated ? new URL('http://127.0.0.1:4433') : workstationOrigin(workstation.EXPO_PUBLIC_AUTH_URL);
   const { suffix, scheme, label } = variants[profile];
-  const pushFixture = local && process.env.LOCAL_PUSH_FIXTURE === 'true';
+  const pushFixture = isolated && process.env.LOCAL_PUSH_FIXTURE === 'true';
   const releasePush = !local && (profile === 'prod' || process.env.MOBILE_PUSH_REQUIRED === 'true');
   const firebaseIos = local ? undefined : process.env.GOOGLE_SERVICES_IOS;
   const firebaseAndroid = local ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
@@ -128,7 +127,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
       ...config.extra,
       profile,
       serverAdmission: process.env.SELF_REGISTRATION_POLICY === 'server',
-      registrationOpen: process.env.SELF_REGISTRATION_OPEN === undefined ? local : process.env.SELF_REGISTRATION_OPEN === 'true',
+      registrationOpen: isolated && process.env.SELF_REGISTRATION_OPEN !== 'false',
       apiBaseUrl: api.href.replace(/\/$/, ''),
       authBaseUrl: auth.href.replace(/\/$/, ''),
       crashReporting: { dsn: crashDsn, smoke: crashSmoke },

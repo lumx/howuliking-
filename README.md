@@ -24,7 +24,7 @@ Reuse the same shell or ignored root `.env`. Use `./scripts/dev logs` for errors
 
 Use Android Studio, the Android SDK and ADB on any supported host. Use Xcode for the iOS Simulator on Mac. Copy [the mobile example](apps/mobile/.env.example) to `apps/mobile/.env` if needed.
 
-The client host must already reach workstation services on loopback ports 8080 (API), 4433 (Kratos) and 9090 (uploads). Android’s ADB reverse mappings end at that host. Keep the database and Kratos admin port private.
+Every mobile profile, including Local, uses the Linux workstation over the internet through Cloudflare. The [workstation profile](apps/mobile/eas.json) supplies both HTTPS origins. Metro can run on the client host. No LAN, port forwarding or local backend is needed for routine mobile work.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -38,7 +38,9 @@ Boot one device and run the matching commands.
 | Android | `./scripts/dev mobile:doctor android` | `./scripts/dev android local` |
 | iOS on Mac | `./scripts/dev mobile:doctor ios` | `./scripts/dev ios local` |
 
-Sign in with a synthetic account and retrieve the code from [Mailpit](http://127.0.0.1:18025). [Demo and signed walkthroughs](docs/development.md#review-the-local-app)
+Use an approved workstation account. A connection failure never switches backends.
+
+For **backend changes that have not reached the workstation**, prefix each command with `MOBILE_BACKEND=local`, for example `MOBILE_BACKEND=local ./scripts/dev ios local`. Only the Local app supports this exception. Use an isolated stack already reachable on loopback ports 8080 (API), 4433 (Kratos) and 9090 (uploads). Use synthetic accounts and Mailpit only there. Restart Metro without the prefix or rebuild a bundled client to return to Cloudflare. [Demo and signed walkthroughs](docs/development.md#review-the-local-app)
 
 ## Verify
 
@@ -55,7 +57,7 @@ Run source checks in the checkout containing the change. Use the Linux workstati
 | Documentation | `python3 scripts/workstation-release-docs.py --check .` |
 | Release tooling, Helm, edge or alerts | `./scripts/dev release:check` with Helm, PyYAML 6.0.3 and Docker |
 
-[Test fixtures](docs/development.md#test-fixtures) · [Contract generation](docs/development.md#api-contract-and-code-generation) · [Signed smoke](docs/development.md#signed-local-smoke)
+[Native journeys](docs/development.md#native-journeys) · [Mobile state and recovery](ARCHITECTURE_REVIEW.md#mobile-state-and-recovery) · [Test fixtures](docs/development.md#test-fixtures) · [Contract generation](docs/development.md#api-contract-and-code-generation) · [Signed smoke](docs/development.md#signed-local-smoke)
 
 ## GitHub Actions
 

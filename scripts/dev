@@ -178,7 +178,7 @@ case "${1:-}" in
         if [[ "$1" == ios ]]; then
             pnpm --filter @howuliking/mobile exec expo run:ios
         elif [[ "$1" == android ]]; then
-            if [[ "$APP_PROFILE" == local ]]; then
+            if [[ "$APP_PROFILE" == local && ${MOBILE_BACKEND:-workstation} == local ]]; then
                 bash scripts/mobile-debug android:ports
             fi
             pnpm --filter @howuliking/mobile exec expo run:android

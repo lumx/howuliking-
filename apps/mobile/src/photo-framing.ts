@@ -35,6 +35,7 @@ const ratios: Record<PhotoShape, number | undefined> = {
 };
 
 export function clamp(value: number, low = 0, high = 1) {
+  'worklet';
   return Math.min(high, Math.max(low, value));
 }
 
@@ -43,6 +44,7 @@ export function centeredPhotoFrame(sourceRevision: string, shape: PhotoShape = '
 }
 
 export function photoSizeAfterRotation(size: PhotoSize, rotation?: PhotoRotation): PhotoSize {
+  'worklet';
   return rotation === 90 || rotation === 270 ? { width: size.height, height: size.width } : size;
 }
 
@@ -63,6 +65,7 @@ export function isPhotoFrame(value: unknown): value is PhotoFrame {
 }
 
 function cropInside(parent: PhotoRect, aspect: number, zoom: number, x: number, y: number): PhotoRect {
+  'worklet';
   const width = Math.min(parent.width, parent.height * aspect) / zoom;
   const height = width / aspect;
   const horizontalSlack = parent.width - width;
@@ -81,6 +84,7 @@ export function homePosterCrop(detail: PhotoRect, posterWidth: number): PhotoRec
 
 /** Width, height and rectangles are measured in the rotated photo's coordinates. */
 export function frameRectangles(width: number, height: number, frame: PhotoFrame) {
+  'worklet';
   const original = { x: 0, y: 0, width, height };
   // Keep even panoramic legacy originals representable within the server's 80..1440 px range.
   const aspect = ratios[frame.shape] ?? clamp(width / height, 1 / 18, 18);
@@ -107,9 +111,9 @@ export function rotatePhotoFrame(frame: PhotoFrame, source: PhotoSize): PhotoFra
 }
 
 type Point = { x: number; y: number };
-const center = { x: 0.5, y: 0.5 };
 
 function moveDetail(frame: PhotoFrame, size: PhotoSize, detail: PhotoRect, dx: number, dy: number): PhotoFrame {
+  'worklet';
   const x = detail.x + detail.width / 2 - size.width / 2 + dx;
   const y = detail.y + detail.height / 2 - size.height / 2 + dy;
   // Keep the photo center reachable, including when a small photo is placed near a corner.
@@ -120,7 +124,8 @@ function moveDetail(frame: PhotoFrame, size: PhotoSize, detail: PhotoRect, dx: n
 
 /** Finger positions are normalized to the opening. The same source point follows the moving midpoint. */
 export function transformPhotoFrame(frame: PhotoFrame, target: FrameTarget, size: PhotoSize,
-  factor: number, degrees: number, from: Point = center, to: Point = from): PhotoFrame {
+  factor: number, degrees: number, from: Point = { x: 0.5, y: 0.5 }, to: Point = from): PhotoFrame {
+  'worklet';
   const before = frameRectangles(size.width, size.height, frame)[target];
   const tilt = ((frame.tilt ?? 0) + degrees + 540) % 360 - 180;
   const next = target === 'detail'
@@ -147,6 +152,7 @@ export function transformPhotoFrame(frame: PhotoFrame, target: FrameTarget, size
 
 /** Shared placement for the preview and both native JPEG renderers. */
 export function photoPlacement(source: PhotoSize, frame: Pick<PhotoFrame, 'rotation' | 'tilt'>, crop: PhotoRect, output: PhotoSize) {
+  'worklet';
   const oriented = photoSizeAfterRotation(source, frame.rotation);
   const scale = output.width / crop.width;
   return {

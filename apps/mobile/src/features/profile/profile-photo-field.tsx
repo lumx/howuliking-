@@ -15,7 +15,7 @@ import { Button, ButtonRow, Notice, ScreenModal, useContentWidth } from '@/desig
 import { spacing, themedStyles, typography } from '@/design-system/tokens';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { centeredPhotoFrame, frameRectangles, photoSizeAfterRotation, type PhotoFrame } from '@/photo-framing';
-import { discardUploadFiles, PhotoPendingError, PhotoProcessingError, prepareUpload, processAvatar, type PreparedUpload } from '@/photo-uploads';
+import { discardUploadFiles, PhotoPendingError, PhotoProcessingError, prepareUpload, processSquarePhoto, type PreparedUpload } from '@/photo-uploads';
 
 type AvatarSelection = { uri: string; key: string; frame?: PhotoFrame };
 type PendingAvatar = { uri: string; frame: PhotoFrame };
@@ -133,7 +133,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
         }
         prepared.current = next;
       }
-      const id = await processAvatar(prepared.current, sessionId, () => {
+      const id = await processSquarePhoto(prepared.current, sessionId, () => {
         if (activeKey.current === selection.key && isApiSessionCurrent(sessionId)) setChecking(true);
       });
       if (activeKey.current !== selection.key || !isApiSessionCurrent(sessionId)) {

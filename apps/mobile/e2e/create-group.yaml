@@ -1,0 +1,16 @@
+appId: com.howuliking.app.local
+name: Create a group with a fixture friend and find it after reopening
+---
+- openLink: howuliking-local://groups
+- tapOn: New group
+- tapOn: Friday crew
+- inputText: ${groupName}
+- hideKeyboard
+- tapOn: ${friendLabel}
+- tapOn: Save group
+- extendedWaitUntil:
+    visible: .*${groupName}.*
+    timeout: 10000
+- stopApp
+- openLink: howuliking-local://groups
+- assertVisible: .*${groupName}.*

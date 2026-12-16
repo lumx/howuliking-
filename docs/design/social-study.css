@@ -113,16 +113,13 @@ h2,h3,h4,p{margin:0}
 .switch button{flex:1;min-height:48px;background:none;border:1px solid transparent;border-radius:9px;font-size:13px;font-weight:650;color:var(--sub)}
 .switch button[aria-pressed=true]{color:var(--ink);border-color:var(--line);background:var(--card)}
 .cover{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;text-align:left;width:100%;border:1px solid #242332;border-radius:13px;background:#fac1d5;color:#211e28;min-height:185px;padding:17px;margin-bottom:10px}
-.cover .sticker{position:absolute;right:5%;top:16px;width:39%;max-width:139px;z-index:-1;transform:rotate(5deg)}
+.coverPhoto{position:absolute;right:5%;top:50%;width:min(34%,88px);aspect-ratio:1;object-fit:cover;border-radius:12px;transform:translateY(-50%)}
 .cover .coverTitle{overflow-wrap:anywhere;font-weight:850;font-size:clamp(34px,10.8cqw,49px);line-height:.95;letter-spacing:-.07em;max-width:57%;margin-bottom:8px}
 .cover.game{background:#c9c8ff}.cover.food{background:#ffc582}
 .cover.plain{background:var(--lav)}
-.cover.plain .coverTitle{max-width:100%}
-.coverGlyph{align-self:flex-end;display:grid;place-items:center;width:44px;height:44px;border-radius:10px;border:1px solid #211e28;background:#ffffff42;margin-bottom:8px}
+.cover:not(:has(.coverPhoto)) .coverTitle{max-width:100%}
 .template{width:100%;gap:12px;text-align:left;border:0;background:transparent;padding:8px 0;min-height:72px}
 .miniart{width:51px;height:51px;border-radius:10px;background:var(--lav);color:#211e28;display:grid;place-items:center;flex:none}
-.miniart .sticker{width:44px;transform:rotate(-5deg)}
-.miniart.food{background:#ffdbaf}
 .primary,.secondary{min-height:48px;border-radius:11px;border:1px solid var(--blue);background:var(--blue);color:var(--onblue);font-size:15px;font-weight:740;padding:9px 14px;width:100%;margin-top:12px}
 .secondary{background:var(--card);border-color:var(--line);color:var(--blue)}
 .new-template{margin:4px 0}
@@ -183,7 +180,7 @@ footer a{color:#27399c}
 @media(max-width:760px){.intro{display:block}.intro p{margin-top:10px}.lanes{grid-template-columns:minmax(0,420px);justify-content:center;gap:25px}.phone{height:665px}.board{padding:16px 12px}}
 .phone img{max-width:100%}
 .phone:has(.current) .top strong{font-size:26px;letter-spacing:-1px}
-@media(max-width:350px){.cover .sticker{width:33%;right:3%}.quick{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:350px){.coverPhoto{width:33%;right:3%}.quick{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .participation{display:inline-flex;flex-direction:column;align-items:flex-start;color:var(--ink);line-height:1.2;gap:4px}
 .participation strong{font-size:24px;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums}
 .participation span{font-size:13px;color:var(--sub)}

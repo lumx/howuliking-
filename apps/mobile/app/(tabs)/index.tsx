@@ -46,8 +46,6 @@ function HomeScreen({ accountId }: { accountId?: string }) {
   const resumableDraft = showingRounds && !upload.pending && !upload.loading ? draft : undefined;
   const summary = homeFilterSummary(filters);
   const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
-  const friends = useDirectory('friends', '', emptyHome);
-  const noFriends = emptyHome && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
   const searchFilter = {
     label: summary ? 'Filters applied' : 'Filters', active: Boolean(summary), summary,
     testID: testIds.home.filters, onPress: () => setFiltersOpen(true),
@@ -110,7 +108,7 @@ function HomeScreen({ accountId }: { accountId?: string }) {
           onPress={() => router.push('/new-round')} />
       ) : undefined}
       emptyContent={emptyHome ? (showingRounds && upload.pending ? <></>
-        : <HomeEmpty view={view} noFriends={noFriends} draft={resumableDraft} />) : undefined}
+        : <HomeEmpty view={view} draft={resumableDraft} />) : undefined}
       emptyAction={summary ? { label: 'Clear filters', onPress: () => applyFilters(defaultHomeFilters[view]) } : undefined}
       emptyTitle={showingRounds ? 'No matching rounds' : filters.status === 'CLOSED' ? 'No closed invitations'
         : summary ? 'No matching invitations' : 'Nothing to vote on yet'}
@@ -174,7 +172,9 @@ const HomeFeedPanel = memo(function HomeFeedPanel({ content }: { content?: React
   );
 });
 
-function HomeEmpty({ view, noFriends, draft }: { view: HomeView; noFriends: boolean; draft?: RoundDraft }) {
+function HomeEmpty({ view, draft }: { view: HomeView; draft?: RoundDraft }) {
+  const friends = useDirectory('friends', '', !draft?.publishPending);
+  const noFriends = !draft?.publishPending && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();

@@ -33,6 +33,7 @@ jest.doMock("@/features/voting/pending-ballot", () => ({ clearPendingBallots: as
 jest.doMock("@/group-attempt", () => ({ pendingGroupAttempts: {} }));
 jest.doMock("@/report-submission", () => ({ reportStoragePrefix: () => "" }));
 jest.doMock("@/features/rounds/round-draft", () => ({ cleanInterruptedPhotoUploads: async () => {}, clearPendingRoundUpload: async () => {}, roundReceiptStorageKey: () => "", clearRoundDraft: async () => {} }));
+jest.doMock('expo-network', () => ({ addNetworkStateListener: jest.fn() }));
 jest.doMock("@/client-policy", () => ({ requestDeadlines: {} }));
 jest.doMock("@/crash-correlation", () => ({ clearCrashCorrelation: () => {} }));
 jest.doMock("@/diagnostic-events", () => ({ beginDiagnostic: () => undefined, stopDiagnosticSharing: () => {} }));
@@ -68,4 +69,36 @@ test('a demo sign-out and sign-in preserve the existing profile and added data',
   assert.equal(group.name, 'Updated group');
   assert.deepEqual(group.memberIds, ['p-3']);
   assert.equal(app.state.data.demoPreferences.roundUpdates, false);
+});
+
+test('a delayed profile read cannot restore a signed-out demo account', async () => {
+  storage.set('hul-user', JSON.stringify(profile));
+  const app = await mountProvider(DemoApp, useSession);
+  const store = require('@react-native-async-storage/async-storage').default;
+  const read = store.getItem;
+  const marker = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const spy = jest.spyOn(store, 'getItem').mockImplementation(key => {
+    if (key !== 'hul-user') return read(key);
+    started.resolve();
+    return marker.promise;
+  });
+  try {
+    let reload;
+    await act(async () => {
+      reload = app.state.reloadProfile();
+      await started.promise;
+    });
+    await act(() => app.state.signOut());
+    await act(async () => {
+      marker.resolve(JSON.stringify(profile));
+      await reload;
+    });
+    assert.equal(app.state.user, null);
+    assert.equal(app.state.loading, false);
+    assert.equal(storage.has('hul-user'), false);
+  } finally {
+    spy.mockRestore();
+    await app.close();
+  }
 });

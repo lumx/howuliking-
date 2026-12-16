@@ -32,6 +32,14 @@ public class MediaService {
                             or (b.blocked_id = :viewer and b.blocker_id = owner.id))
                     )
                 ))
+                or (a.kind = 'TEMPLATE_COVER' and not :thumbnail and exists (
+                    select from moderation_visible_templates t where t.cover_id=a.id and t.owner_id=owner.id
+                    and (owner.id=:viewer or (t.visibility='PUBLIC' and not t.moderation_removed
+                        and (t.listed or t.public_token=:share)
+                        and not exists (select from blocks b where
+                            (b.blocker_id=:viewer and b.blocked_id=owner.id)
+                            or (b.blocked_id=:viewer and b.blocker_id=owner.id))))
+                ))
                 or (a.kind in ('ROUND', 'LEGACY') and (
                     (owner.id = :viewer and (owner.avatar_id = a.id or not exists
                         (select 1 from rounds r where r.asset_id = a.id)))
@@ -93,9 +101,13 @@ public class MediaService {
     }
 
     byte[] read(UUID viewer, UUID asset, boolean thumbnail) {
-        StoredPhoto photo = authorizeRead(viewer, asset, thumbnail).orElseThrow(MediaService::missing);
+        return read(viewer, asset, thumbnail, null);
+    }
+
+    byte[] read(UUID viewer, UUID asset, boolean thumbnail, UUID share) {
+        StoredPhoto photo = authorizeRead(viewer, asset, thumbnail, share).orElseThrow(MediaService::missing);
         byte[] bytes = readAuthorizedObject(asset, thumbnail && photo.hasThumbnail(), photo.approved());
-        authorizeRead(viewer, asset, thumbnail).orElseThrow(MediaService::missing);
+        authorizeRead(viewer, asset, thumbnail, share).orElseThrow(MediaService::missing);
         return bytes;
     }
 
@@ -108,9 +120,9 @@ public class MediaService {
         }
     }
 
-    private Optional<StoredPhoto> authorizeRead(UUID viewer, UUID asset, boolean thumbnail) {
+    private Optional<StoredPhoto> authorizeRead(UUID viewer, UUID asset, boolean thumbnail, UUID share) {
         return jdbc.sql(READ_AUTHORIZATION_SQL).param("asset", asset).param("viewer", viewer)
-                .param("thumbnail", thumbnail).query((rs, row) ->
+                .param("share", share == null ? null : share.toString()).param("thumbnail", thumbnail).query((rs, row) ->
                         new StoredPhoto(asset, rs.getString("kind").equals("ROUND"), rs.getBoolean("approved_upload"))).optional();
     }
 
@@ -135,6 +147,7 @@ public class MediaService {
                 and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
             and not exists (select from moderation_reviews v where v.review_asset=m.id
                 and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
+            and not exists (select from templates t where t.cover_id=m.id)
             and not exists (select from accounts a where a.avatar_id=m.id)
             and not exists (select from rounds r where r.asset_id=m.id and r.status<>'DELETED')
             """;

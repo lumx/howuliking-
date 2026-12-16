@@ -1,0 +1,20 @@
+appId: com.howuliking.app.local
+name: Reframe a prepared fixture draft and send to a fixture friend
+---
+- openLink: howuliking-local://new-round
+- tapOn: Edit photo
+- tapOn: More photo tools
+- tapOn: Rotate photo 90°
+- tapOn:
+    id: draft-title
+- hideKeyboard
+- tapOn:
+    id: draft-continue
+- tapOn: ${friendLabel}
+- tapOn:
+    id: draft-send
+- extendedWaitUntil:
+    visible: Round sent
+    timeout: 90000
+- tapOn: View round
+- assertVisible: .*${roundTitle}.*

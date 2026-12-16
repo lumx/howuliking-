@@ -285,7 +285,7 @@ class MediaUploads {
                 .param("observation", observation == null ? null : json.writeValueAsString(observation)).update();
 
         if (observe) reviews.photoPublished();
-        reviews.enqueue(payload.input().getKind() == MediaUploadKind.ROUND ? "PHOTO" : "AVATAR",
+        reviews.enqueue(payload.input().getKind() == MediaUploadKind.AVATAR ? "AVATAR" : "PHOTO",
                 claim.token(), 1, claim.owner());
         var intention = payload.input().getRound();
         UUID roundId = null;

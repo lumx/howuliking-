@@ -1,0 +1,14 @@
+appId: com.howuliking.app.local
+name: Recover an interrupted upload after connectivity returns
+---
+- openLink: howuliking-local://new-round
+- extendedWaitUntil:
+    visible: Resume upload|Check delivery|Try again
+    timeout: 30000
+- tapOn:
+    id: draft-send
+- extendedWaitUntil:
+    visible: Round sent
+    timeout: 90000
+- tapOn: View round
+- assertVisible: .*${roundTitle}.*

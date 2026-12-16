@@ -41,6 +41,7 @@ jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), u
 jest.doMock("@/design-system/ui", () => {
   const container = ({ children }) => children ?? null;
   return {
+    ...jest.requireActual("../src/design-system/primitives/avatar-row"),
     Dialog: ({ children, ...props }) => { people.confirmation = props; return children; },
     ActionFooter: container, Button: ({ label, accessibilityLabel, onPress }) => {
       people.buttons.set(label, onPress);

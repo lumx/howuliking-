@@ -1,0 +1,26 @@
+appId: com.howuliking.app.local
+name: Cold launch, open Profile and return from New round
+---
+- launchApp:
+    stopApp: true
+- assertVisible:
+    id: tab-home
+    selected: true
+- tapOn:
+    id: tab-profile
+- assertVisible: Settings and privacy
+- assertVisible:
+    id: tab-profile
+    selected: true
+- tapOn:
+    id: tab-new-round
+- assertVisible:
+    id: draft-title
+- back
+- assertVisible: Settings and privacy
+- back
+- assertVisible:
+    id: tab-home
+    selected: true
+- assertVisible:
+    id: home-activity

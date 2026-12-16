@@ -38,7 +38,7 @@ ios_target() {
 
 check_http() {
     local status
-    if status="$(curl -q --noproxy '*' --silent --max-time 2 --output /dev/null --write-out '%{http_code}' "$2")" &&
+    if status="$(curl -q --noproxy '*' --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$2")" &&
         [[ "$status" == 200 ]]; then
         printf '%-18s %s\n' "$1" 'ready'
     else
@@ -54,13 +54,13 @@ android_devices() {
         return 1
     fi
     awk '
-        /^emulator-[0-9]+[[:space:]]/ {
-            printf "%-18s %s\n", $1, $2
+        NR > 1 && NF >= 2 {
+            printf "%-18s %s\n", ($1 ~ /^emulator-[0-9]+$/ ? $1 : "Android device"), $2
             count++
             if ($2 == "device") connected++
         }
         END {
-            if (!count) print "Android            no emulator connected"
+            if (!count) print "Android            no Android device connected"
             exit !connected
         }
     ' <<< "$devices"
@@ -100,9 +100,20 @@ case "${1:-}" in
     mobile:doctor)
         [[ $# -le 2 && "${2:-both}" =~ ^(both|ios|android)$ ]] || usage
         failed=0
-        check_http 'Backend' 'http://127.0.0.1:8080/actuator/health/readiness' || failed=1
-        check_http 'Auth ingress' 'http://127.0.0.1:4433/health/ready' || failed=1
-        check_http 'Mailpit' 'http://127.0.0.1:18025/readyz' || failed=1
+        case "${MOBILE_BACKEND:-workstation}" in
+            workstation)
+                api=$(node -p "require('./apps/mobile/eas.json').build.workstation.env.EXPO_PUBLIC_API_URL")
+                auth=$(node -p "require('./apps/mobile/eas.json').build.workstation.env.EXPO_PUBLIC_AUTH_URL")
+                check_http 'Cloudflare API' "$api/.well-known/assetlinks.json" || failed=1
+                check_http 'Cloudflare auth' "$auth/.well-known/jwks.json" || failed=1
+                ;;
+            local)
+                check_http 'Backend' 'http://127.0.0.1:8080/actuator/health/readiness' || failed=1
+                check_http 'Auth ingress' 'http://127.0.0.1:4433/health/ready' || failed=1
+                check_http 'Mailpit' 'http://127.0.0.1:18025/readyz' || failed=1
+                ;;
+            *) echo "Use MOBILE_BACKEND=workstation or local." >&2; exit 2 ;;
+        esac
         if [[ "${2:-both}" != android ]]; then
             if ! simulators="$(xcrun simctl list devices booted 2>/dev/null)"; then
                 echo "iOS                CoreSimulator unavailable"
@@ -128,14 +139,18 @@ case "${1:-}" in
             fi
             adb "${adb_target[@]}" install -r "$apk"
         fi
-        android_ports
+        if [[ "${MOBILE_BACKEND:-workstation}" == local ]]; then
+            android_ports
+        elif [[ "$1" == android:ports ]]; then
+            echo "Workstation builds use Cloudflare. Only use MOBILE_BACKEND=local for undeployed backend changes." >&2
+            exit 2
+        fi
         ;;
     ios:release)
         [[ $# -le 2 ]] || usage
         target="$(ios_target "${2:-}")"
         id="$(app_id ios)"
         export APP_PROFILE=local EXPO_NO_DOTENV=1
-        export EXPO_PUBLIC_API_URL=http://localhost:8080 EXPO_PUBLIC_AUTH_URL=http://127.0.0.1:4433
         output="$(mktemp -d "${TMPDIR:-/tmp}/howuliking-ios.XXXXXX")"
         trap 'rm -rf -- "$output"' EXIT
         pnpm --filter @howuliking/mobile exec expo run:ios --device generic \

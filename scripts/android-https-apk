@@ -28,6 +28,8 @@ if (new URL(process.argv[2]).origin === profile.EXPO_PUBLIC_API_URL
     && new URL(process.argv[3]).origin === profile.EXPO_PUBLIC_AUTH_URL) {
     if (!profile.EXPO_PUBLIC_CRASH_DSN) throw new Error("Missing workstation crash-ingestion DSN");
     process.stdout.write(profile.EXPO_PUBLIC_CRASH_DSN);
+} else {
+    throw new Error("Use the workstation API and auth origins in eas.json");
 }' "$repo/apps/mobile/eas.json" "$1" "$2")
 if [[ -n "$workstation_crash_dsn" ]]; then
     EXPO_PUBLIC_CRASH_DSN=$workstation_crash_dsn

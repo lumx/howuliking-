@@ -118,7 +118,7 @@ export default function SignIn() {
         <Button testID={testIds.auth.requestCode} label={demoMode || review ? 'Continue' : sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
           onPress={continueWithEmail} disabled={sending || codeRequestCoolingDown} />
         {registrationOpen ? <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
-          onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : <Text style={styles.intro}>Sign in with your invited email address.</Text>}
+          onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : !demoMode && !review && <Text style={styles.intro}>Sign in with your invited email address.</Text>}
         {crashReportingAvailable ? <Button label="Crash report settings" variant="ghost"
           onPress={() => router.push('/settings/diagnostics')} /> : null}
       </ActionFooter>

@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { FlatList, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { DiscoveryApi, type ListingPage, type TemplateSort } from '@howuliking/api-client';
-import { createApiConfiguration, isApiSessionCurrent } from '@/api';
-import { accessDenialStatus, describeApiError } from '@/api-errors';
+import type { TemplateSort } from '@howuliking/api-client';
 import {
-  Button, ChoiceRow, Dialog, Divider, ErrorState, LoadingState, FilterChip, FilterChipGroup, FormSection,
-  GalleryIcon, KeyboardLayout, Notice, RowGroup, SearchField, SectionHeading,
+  Button, ChoiceRow, Dialog, Divider, EmptyState, ErrorState, LoadingState, FilterChip, FilterChipGroup, FormSection,
+  GalleryIcon, KeyboardLayout, Notice, RowGroup, SearchEmpty, SearchField, SectionHeading,
 } from '@/design-system/ui';
-import { searchDebounceMs } from '@/client-policy';
+import { useListings } from './use-listings';
 import { templatePositions } from '@/features/templates/listing-podium';
 import { TagPicker, templateTagLabel } from '@/features/templates/template-tags';
-import { useFocusedReload } from '@/use-focused-reload';
 import { useStyles } from './styles';
 import {
   defaultDiscoverSort, filterStarSize, isDefaultSort, minimumRatings, ratingSummary, roundedRating,
@@ -84,80 +81,14 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     if (hasSearch) setSearchSort(next);
     else if (isDefaultSort(next)) setBrowseSort(next);
   }
-  const queryKey = JSON.stringify([sessionId, query, tags, sort, favourites, minRating]);
-  const [page, setPage] = useState<ListingPage & { queryKey: string }>();
-  const [error, setError] = useState<{ message: string; cursor?: string }>();
-  const [loading, setLoading] = useState(false);
-  const active = useRef<AbortController | null>(null);
-  const loadingPage = useRef(false);
-  const portfolioRead = useRef<AbortController | null>(null);
-  const [portfolioError, setPortfolioError] = useState('');
-  const read = useCallback(async (signal: AbortSignal, cursor?: string) => {
-    const current = () => !signal.aborted && isApiSessionCurrent(sessionId);
-    if (!current() || loadingPage.current) return;
-    loadingPage.current = true;
-    setLoading(true); setError(undefined);
-    try {
-      const fresh = await new DiscoveryApi(createApiConfiguration({ sessionId })).searchListings(
-        { q: query, tags: tags.join(','), sort, favourites, minRating, cursor }, { signal });
-      if (current()) setPage(previous => {
-        if (!cursor) return { ...fresh, queryKey };
-        if (!previous || previous.queryKey !== queryKey || previous.nextCursor !== cursor) return previous;
-        const rows = new Map([...previous.items, ...fresh.items].map(item => [item.id, item]));
-        return { ...previous, nextCursor: fresh.nextCursor, items: [...rows.values()] };
-      });
-    } catch (cause) {
-      const failure = await describeApiError(cause, 'Couldn’t load templates.');
-      if (current()) {
-        const denied = accessDenialStatus(cause);
-        if (denied) setPage(undefined);
-        setError({ message: failure.message, cursor: denied ? undefined : cursor });
-      }
-    } finally {
-      if (current()) { loadingPage.current = false; setLoading(false); }
-    }
-  }, [sessionId, query, tags, sort, favourites, minRating, queryKey]);
-  const retry = useFocusedReload(useCallback(() => {
-    if (!canLoad) return;
-    const request = new AbortController();
-    active.current = request; loadingPage.current = false; setLoading(true); setPage(undefined); setError(undefined); setPortfolioError('');
-    const timer = setTimeout(() => void read(request.signal), searchDebounceMs);
-    return () => { request.abort(); portfolioRead.current?.abort(); clearTimeout(timer); active.current = null; setPage(undefined); };
-  }, [read, canLoad]));
-  async function refreshPortfolio() {
-    const scope = active.current;
-    if (!scope || scope.signal.aborted || !isApiSessionCurrent(sessionId) || !author) return;
-    portfolioRead.current?.abort();
-    const request = new AbortController();
-    portfolioRead.current = request;
-    const current = () => !request.signal.aborted && !scope.signal.aborted && isApiSessionCurrent(sessionId);
-    setPortfolioError('');
-    try {
-      const stats = await new DiscoveryApi(createApiConfiguration({ sessionId })).getTemplateAuthorStats(
-        { username: author }, { signal: request.signal });
-      if (current()) setPage(p => p && ({
-        ...p, ...stats,
-        ...(stats.authorTemplateCount === 0 && { items: [], nextCursor: undefined }),
-      }));
-    } catch (cause) {
-      const failure = await describeApiError(cause, 'Couldn’t refresh author ratings.');
-      if (current()) {
-        setPage(p => accessDenialStatus(cause) ? undefined : p && ({
-          ...p, authorTemplateCount: undefined, authorRatingCount: undefined, authorStarSum: undefined,
-        }));
-        setPortfolioError(failure.message);
-      }
-    }
-  }
-  const currentPage = page?.queryKey === queryKey ? page : undefined;
+  const { currentPage, updatePages, refreshPortfolio, portfolioError, signal, error, loading, retry, next } =
+    useListings(sessionId, { q: query, tags: tags.join(','), sort, favourites, minRating }, canLoad, author);
   const favouriteLeaders = favourites && sort === 'used' && !hasSearch
     ? currentPage?.items.filter(row => row.useCount > 0).slice(0, templatePositions.length) ?? []
     : [];
   const rankedFavourites = favouriteLeaders.length > 0;
   const podiumList = !favourites || rankedFavourites;
   const highlightList = !favourites || !hasSearch;
-  const signal = active.current?.signal;
-  const next = () => { if (active.current && currentPage?.nextCursor) void read(active.current.signal, currentPage.nextCursor); };
   const filtersApplied = sort !== baseSort || tags.length > 0 || minRating !== undefined;
   const filterSummary = [sortLabels[sort], minRating === undefined ? undefined : `${minRating}+ stars`, ...tags.map(templateTagLabel)]
     .filter(Boolean).join(' · ');
@@ -177,7 +108,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
             {`@${author} · ${currentPage.authorTemplateCount} ${currentPage.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', currentPage.authorStarSum ?? 0, currentPage.authorRatingCount ?? 0)}`}
           </Text>}
           {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
-            if (page) void refreshPortfolio(); else retry();
+            if (currentPage) void refreshPortfolio(); else retry();
           } }} />}
           {Boolean(currentPage?.items.length) && <SectionHeading title={heading} divided />}
         </>}
@@ -197,10 +128,10 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
               onUse={onUse} onAuthor={name => changeQuery('@' + name)}
               onPortfolioChanged={() => void refreshPortfolio()}
               onUnavailable={() => {
-                setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
+                updatePages(p => ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
                 void refreshPortfolio();
               }}
-              onChange={row => setPage(p => p && ({ ...p,
+              onChange={row => updatePages(p => ({ ...p,
                 items: !row.listed || (favourites && !row.favourited)
                   || ((sort === 'rated' || minRating !== undefined) && row.ratingCount === 0)
                   || (minRating !== undefined && roundedRating(row.starSum, row.ratingCount) < minRating)
@@ -210,15 +141,14 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           </>;
         }}
         ListEmptyComponent={error && !error.cursor ? <ErrorState message={error.message} action={{ label: 'Retry', onPress: retry }} />
-          : !error && !loading && !portfolioError && currentPage ? <View style={styles.card}>
-            <Text style={styles.body}>{emptyMessage}</Text>
-            {(filtersApplied || hasSearch) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
-              changeQuery(''); setTags([]); setBrowseSort(undefined); setMinRating(undefined);
-            }} />}
-          </View> : undefined}
-        ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
-          if (active.current) void read(active.current.signal, error.cursor);
-        } }} /> : loading ? <LoadingState message="Loading templates" />
+          : !error && !loading && !portfolioError && currentPage
+            ? filtersApplied || hasSearch
+              ? <SearchEmpty message={emptyMessage} clearLabel="Clear search and filters" onClear={() => {
+                changeQuery(''); setTags([]); setBrowseSort(undefined); setMinRating(undefined);
+              }} />
+              : <EmptyState message={emptyMessage} />
+            : undefined}
+        ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: next }} /> : loading ? <LoadingState message="Loading templates" />
           : !error && currentPage?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />
     </KeyboardLayout>
     {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}>

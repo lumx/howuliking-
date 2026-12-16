@@ -48,7 +48,18 @@ jest.doMock("@/use-home-feed", () => {
     }
   return { useHomeFeed };
 });
-jest.doMock("@/use-directory", () => ({ useDirectory: (_kind, _search, enabled) => { home.readFriends = enabled; return home.friends; } }));
+jest.doMock("@/use-directory", () => {
+  const { useEffect, useState } = require("react");
+  return { useDirectory: (_kind, _search, enabled = true) => {
+    const [friends, updateFriends] = useState(home.friends);
+    home.updateFriends = updateFriends;
+    useEffect(() => {
+      home.readFriends = enabled;
+      return () => { home.readFriends = false; };
+    }, [enabled]);
+    return friends;
+  } };
+});
 jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), useColors: () => ({}), spacing: {}, typography: {}, radius: {} }));
 jest.doMock("@/test-ids", () => ({ testIds: {home: {}} }));
 
@@ -63,6 +74,7 @@ async function screen({ view = 'active', feed, friends, draft, upload = {}, unre
     draft,
     upload,
     feed: { ready: true, sections: [], search: '', ...feed },
+    readFriends: false,
     friends: { items: [], ...friends },
     actions: new Map(),
     panes: new Map(),
@@ -98,6 +110,14 @@ test('connections and unavailable friend data use neutral voting copy', async ()
       assert.equal(home.actions.has('Add friends'), true);
     } finally { await app.close(); }
   }
+});
+
+test('a friends refresh updates onboarding without rendering the feed again', async () => {
+  await screen({ friends: { loading: true } });
+  const list = home.list;
+  await act(async () => home.updateFriends({ items: [] }));
+  assert.ok(home.text.includes('Add your first friend'));
+  assert.ok(home.list === list);
 });
 
 test('empty My rounds can start a draft and still offers access to hidden rounds', async () => {
@@ -221,6 +241,7 @@ test('My rounds lets a host resume a saved draft and check an uncertain send', a
 test('My rounds shows measured transfer progress while a send is pending', async () => {
   await screen({ view: 'rounds', upload: { pending: true, progress: { percent: 42, message: 'Uploading photo…' } } });
   assert.equal(home.progress.percent, 42);
+  assert.equal(home.readFriends, false);
   assert.equal(home.actions.has('Start a draft'), false);
   home.actions.get('Open send status')();
   assert.deepEqual(home.links, ['/new-round']);

@@ -1,3 +1,4 @@
+import { TemplateQuestions } from '../template-questions';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -113,12 +114,7 @@ export function ListingCard(props: Props) {
       {(!position || podiumList) && <TemplateTags ids={row.tagIds} />}
     </View>}
     {expanded && detail && <View style={styles.expandedContent}>
-      <FormSection title="Questions in this set"><View>
-        {detail.questions.map((prompt, i) => <View key={i} style={[styles.prompt, i < detail.questions.length - 1 && styles.promptDivider]}
-          accessible accessibilityLabel={`Question ${i + 1}, ${prompt}`}>
-          <Text style={[styles.body, styles.fill]}>{prompt}</Text><Text style={styles.heading}>{i + 1}</Text>
-        </View>)}
-      </View></FormSection>
+      <TemplateQuestions compact prompts={detail.questions} />
       <View style={styles.expandedActions}>
         <ButtonRow>
           <Button label="Use template" disabled={working} onPress={() => void actions.save(true)} />

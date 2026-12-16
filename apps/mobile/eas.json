@@ -6,8 +6,7 @@
       "distribution": "internal",
       "ios": { "simulator": true },
       "env": {
-        "APP_PROFILE": "local",
-        "EXPO_PUBLIC_API_URL": "http://localhost:8080"
+        "APP_PROFILE": "local"
       }
     },
     "dev": {

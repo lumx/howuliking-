@@ -110,7 +110,7 @@ jest.doMock("../src/design-system/ui", () => {
     fixture.filterButton = filter;
     return null;
     }, Divider: () => null, SectionHeading: ({ title }) => createElement(require('react-native').Text,
-      { accessibilityRole: 'header', dynamicTypeRamp: 'title3' }, title), ErrorState: () => null, LoadingState: () => null, Button: props => {
+      { accessibilityRole: 'header', dynamicTypeRamp: 'title3' }, title), EmptyState: () => null, SearchEmpty: () => null, ErrorState: () => null, LoadingState: () => null, Button: props => {
       if (props.label === 'Set as my default') fixture.saveDefault = props;
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
       if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;
@@ -134,6 +134,7 @@ jest.doMock("../src/design-system/ui", () => {
       return null;
     }, useSelectionColors: () => ({}) };
 });
+jest.doMock('expo-network', () => ({ addNetworkStateListener: jest.fn() }));
 jest.doMock("@/client-policy", () => ({ searchDebounceMs: 1 }));
 jest.doMock("../src/features/templates/template-tags", () => ({ TagPicker: ({ onChange }) => { fixture.changeTags = onChange; return null; }, TemplateTags: () => null, templateTagLabel: id => id }));
 jest.doMock("../src/features/templates/template-art", () => ({ TemplateCover: () => null, TemplateThumbnail: ({ template }) => {
@@ -696,7 +697,7 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     browse = { promise: Promise.resolve({ items: [] }) };
     await act(async () => fixture.list.ListEmptyComponent.props.action.onPress());
     await settleSearch();
-    assert.equal(fixture.list.ListEmptyComponent.props.children[0].props.children, 'No matching templates.');
+    assert.equal(fixture.list.ListEmptyComponent.props.message, 'No matching templates.');
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -794,7 +795,7 @@ test('a minimum rating filters favourites across pages and reacts when a rating 
     await act(async () => fixture.done());
     await settleSearch();
     assert.deepEqual(fixture.list.data, []);
-    await act(async () => fixture.list.ListEmptyComponent.props.children[1].props.onPress());
+    await act(async () => fixture.list.ListEmptyComponent.props.onClear());
     await settleSearch();
     assert.equal(requests.at(-1).minRating, undefined);
     assert.equal(requests.at(-1).cursor, undefined);
@@ -908,9 +909,9 @@ test('Discover ranks follow the server order across pages and open a usable temp
     await act(async () => fixture.query('Unknown template'));
     await settleSearch();
     assert.equal(fixture.list.data.length, 0);
-    const clear = fixture.list.ListEmptyComponent.props.children[1];
-    assert.equal(clear.props.label, 'Clear search and filters');
-    await act(async () => clear.props.onPress());
+    const clear = fixture.list.ListEmptyComponent.props;
+    assert.equal(clear.clearLabel, 'Clear search and filters');
+    await act(async () => clear.onClear());
     await settleSearch();
     assert.equal(requests.at(-1).q, '');
     assert.equal(requests.at(-1).sort, 'used');

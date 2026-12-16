@@ -27,7 +27,16 @@ export async function cleanInterruptedPhotoUploads() {
   const referenced = new Set<string>();
   for (const [storageKey, value] of keys.length ? await encryptedStorage.multiGet(keys) : []) {
     if (value === null) continue;
-    const record = JSON.parse(value);
+    let record: Record<string, unknown>;
+    try {
+      record = JSON.parse(value);
+    } catch {
+      // Keep every candidate file when a durable record cannot be decoded.
+      return;
+    }
+    if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+    if (['photoName', 'photoDetailName', 'photoThumbnailName'].some(field =>
+      record[field] !== undefined && typeof record[field] !== 'string')) return;
     if (storageKey.startsWith(roundUploadStorageKey(''))
       && (typeof record?.key !== 'string' || !/^[a-f0-9-]{36}$/i.test(record.key))) return;
     if (typeof record?.key === 'string' && /^[a-f0-9-]{36}$/i.test(record.key)) pending.add(record.key.toLowerCase());
@@ -46,9 +55,10 @@ export async function clearPendingRoundUpload(accountId: string) {
   const saved = await encryptedStorage.getItem(key);
   await encryptedStorage.removeItem(key);
   if (!saved) return;
-  const pending = JSON.parse(saved);
+  let pending;
+  try { pending = JSON.parse(saved); } catch { return; }
   if (typeof pending?.id === 'string') await stopPhotoTransfer(pending.id).catch(() => {});
-  if (typeof pending?.key === 'string') discardUploadFiles(pending.key);
+  if (typeof pending?.key === 'string' && /^[a-f0-9-]{36}$/i.test(pending.key)) discardUploadFiles(pending.key);
 }
 
 export type RoundDraft = QuestionDraft & {

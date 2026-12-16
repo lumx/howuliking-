@@ -1,15 +1,14 @@
 import { isReviewAddress, validReviewPassword } from '@/store-review';
 import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { Redirect, useNavigation, useRouter } from 'expo-router';
-import { ActivityIndicator, Keyboard, Text, type TextInput } from 'react-native';
+import { Keyboard, Text, type TextInput } from 'react-native';
 import {
-  ActionFooter, Button, ButtonRow, Dialog, ErrorState, FormSection, Notice, ScreenHeader, ScrollScreen,
+  ActionFooter, Button, LoadingState, ButtonRow, Dialog, ErrorState, FormSection, Notice, ScreenHeader, ScrollScreen,
   VerificationCodeField,
 } from '@/design-system/ui';
 import { exitScreen } from '@/features/navigation/done-button';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
-import { useColors } from '@/design-system/tokens';
 import { useDataExport } from '@/use-data-export';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 
@@ -19,7 +18,6 @@ export default function DeleteAccount() {
   const session = useSession();
   const review = isReviewAddress(session.email);
   const styles = useSettingsStyles();
-  const colors = useColors();
   const { busy, error, setError, perform } = useSettingsAction();
   const { status: dataExport } = useDataExport(session.demoMode ? undefined : session.sessionId);
   const [code, setCode] = useState('');
@@ -70,7 +68,7 @@ export default function DeleteAccount() {
     <ScrollScreen keyboard accent="deletion">
       <ScreenHeader banner="deletion" title="Delete account"
         back={{ disabled: busy, onPress: back }} />
-      {session.loading ? <ActivityIndicator color={colors.action} accessibilityLabel="Loading your account" />
+      {session.loading ? <LoadingState message="Loading your account…" />
         : session.sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
         : <>

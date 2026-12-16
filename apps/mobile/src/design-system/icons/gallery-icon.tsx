@@ -31,16 +31,3 @@ export function GalleryIcon({ name, size, color, fill }: { name: GalleryIconName
   return <GlyphIcon glyph={glyphByName[name]} size={size} color={color}
     fill={fill ?? (name === 'star' || name === 'heart' ? color : 'none')} />;
 }
-
-const topics = new Map<string, Glyph>([
-  ['karaoke', 'karaoke'], ['games', 'games'], ['gym', 'gym'], ['cooking', 'cooking'], ['food', 'food'], ['brunch', 'brunch'],
-  ['friends', 'friends'], ['family', 'family'], ['couples', 'couples'], ['teammates', 'teammates'], ['daytime', 'daytime'],
-  ['night', 'night'], ['outdoors', 'outdoors'], ['at-home', 'home'], ['celebration', 'celebration'],
-  ['coffee', 'coffee'], ['drinks', 'drinks'], ['movies', 'movies'], ['music', 'music'], ['trivia', 'trivia'],
-  ['sports', 'sports'], ['walking', 'walking'], ['coworkers', 'coworkers'], ['birthday', 'birthday'],
-  ['date-night', 'date-night'], ['restaurant', 'restaurant'],
-]);
-
-export function TopicIcon({ id, color, size = 21 }: { id: string; color: string; size?: number }) {
-  return <GlyphIcon glyph={topics.get(id) ?? 'tag'} size={size} color={color} />;
-}

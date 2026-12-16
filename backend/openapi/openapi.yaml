@@ -1835,6 +1835,7 @@ paths:
           description: "Round thumbnail. Legacy rounds return their stored detail image."
           schema:
             "$ref": "#/components/schemas/MediaVariant"
+        - {name: X-Template-Share, in: header, description: Current share identifier for a link-only template cover., schema: {type: string, format: uuid}}
       responses:
         "200":
           description: "Success"
@@ -2530,6 +2531,7 @@ components:
       type: object
       required: [id, shareId, name, author, questionCount, ratingCount, starSum, favouriteCount, useCount, favourited, saved, owned, listed, tagIds]
       properties:
+        coverId: {type: string, format: uuid, description: Separate square TEMPLATE_COVER asset owned by the creator.}
         id: {type: string, format: uuid}
         shareId: {type: string, format: uuid}
         name: {type: string}
@@ -2567,6 +2569,7 @@ components:
     Template:
       type: "object"
       properties:
+        coverId: {type: string, format: uuid, description: Separate square TEMPLATE_COVER asset owned by the creator.}
         editRevision: {type: integer, format: int64, description: Revision of the editable content and sharing settings.}
         description: {type: string, maxLength: 160}
         tagIds: {type: array, maxItems: 3, uniqueItems: true, items: {type: string}}
@@ -2605,6 +2608,8 @@ components:
       description: "A template requires a nonblank name and 1–10 nonblank questions in display order."
       type: "object"
       properties:
+        coverId: {type: string, format: uuid, description: Separate square TEMPLATE_COVER asset owned by the creator.}
+        removeCover: {type: boolean, description: Remove the current cover. Omit both fields to preserve it.}
         visibility: {type: string, enum: [PRIVATE, LINK, LISTED]}
         description: {type: string, maxLength: 160}
         tagIds: {type: array, maxItems: 3, nullable: true, default: null, uniqueItems: true, items: {type: string}}
@@ -3318,7 +3323,7 @@ components:
         - "summary"
     MediaUploadKind:
       type: "string"
-      enum: ["ROUND", "AVATAR"]
+      enum: ["ROUND", "AVATAR", "TEMPLATE_COVER"]
     MediaVariant:
       type: "string"
       enum: ["THUMBNAIL"]

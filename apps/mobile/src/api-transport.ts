@@ -84,7 +84,7 @@ export function createApiTransport(
     }
   }
 
-  return async (url: string, init: RequestInit, credentials: Credentials, deadlineMs = timeoutMs): Promise<Response> => {
+  return async (url: string, init: RequestInit, credentials: Credentials, deadlineMs = timeoutMs) => {
     const target = new URL(url, baseUrl);
     if (target.origin !== origin || target.username || target.password) {
       throw new Error('The API request origin is not trusted.');
@@ -131,7 +131,13 @@ export function createApiTransport(
       response.json = read(response.json.bind(response));
       response.arrayBuffer = read(response.arrayBuffer.bind(response));
       response.text = read(response.text.bind(response));
-      return response;
+      return Object.assign(response, {
+        // Streaming must obey the same account checks, cancellation and body deadline.
+        pipeBodyTo: (destination: () => WritableStream<Uint8Array>) => read(async () => {
+          if (!response.body) throw new Error('Missing media body');
+          await response.body.pipeTo(destination(), { signal: controller.signal });
+        })(),
+      });
     }
 
     if ('anonymous' in credentials) return fetchBounded();

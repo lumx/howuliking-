@@ -1,61 +1,24 @@
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { PosterHalftone, Sticker, type StickerKind } from '@/design-system/art';
-import { GalleryIcon, TopicIcon } from '@/design-system/ui';
+import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { PosterHalftone } from '@/design-system/art';
+import { GalleryIcon } from '@/design-system/ui';
 import { radius, spacing, templateColors, typography, useColors } from '@/design-system/tokens';
+import { AuthenticatedImage } from '@/media';
+import { useSession } from '@/state';
 
-const karaokeId = '3ab566dd-2267-4b81-8cc6-324241ac64ab';
-const demoKaraokeId = 't-1';
-const featuredStarterIds = new Set([karaokeId, demoKaraokeId]);
-
-const starterArt = new Map<string, StickerKind>([
-  [karaokeId, 'tape'],
-  ['6986dde7-62c6-4560-8431-67f2d9eaecf6', 'dice'],
-  ['dbb933f2-8ba9-4a3b-9658-2ac04609c566', 'pizza'],
-  ['b3020e5b-1262-4105-b1f0-2a75ec4b6b3d', 'brunch-sticker'],
-  [demoKaraokeId, 'tape'],
-  ['t-2', 'pizza'],
-]);
-const topicArt = new Map<string, StickerKind>([
-  ['karaoke', 'tape'],
-  ['music', 'tape'],
-  ['games', 'dice'],
-  ['cooking', 'pizza'],
-  ['food', 'pizza'],
-  ['brunch', 'brunch-sticker'],
-  ['outdoors', 'outdoors-sticker'],
-]);
 const { posterInk } = templateColors;
-const stickerPaper = '#FFFCF0';
+type TemplateIdentity = { coverId?: string; localCover?: string; listed?: boolean; shareId?: string | null };
 
-type TemplateIdentity = { id: string; sourceId?: string; tagIds?: readonly string[] };
-
-export function isFeaturedStarter(id: string) {
-  return featuredStarterIds.has(id);
+export function TemplateThumbnail({ template, size = 32 }: { template: TemplateIdentity; size?: number }) {
+  const style = { width: size, height: size, borderRadius: Math.round(size * 0.2) };
+  if (template.localCover) return <Image source={{ uri: template.localCover }} style={style} />;
+  if (!template.coverId) return null;
+  return <OnlineCover assetId={template.coverId} style={style}
+    templateShare={template.listed ? undefined : template.shareId ?? undefined} />;
 }
 
-function artworkFor({ id, sourceId, tagIds }: TemplateIdentity): { kind: StickerKind; topic?: string } {
-  const topic = tagIds?.[0];
-  const starter = starterArt.get(id);
-  if (starter) return { kind: starter };
-  if (topic) return { kind: topicArt.get(topic) ?? 'topic-sticker', topic };
-  const source = sourceId ? starterArt.get(sourceId) : undefined;
-  return { kind: source ?? 'question-cards' };
-}
-
-export function TemplateThumbnail({ template, size = 32, backingColor }: {
-  template: TemplateIdentity; size?: number; backingColor?: string;
-}) {
-  const { kind, topic } = artworkFor(template);
-  const backing = kind === 'pizza' || kind === 'brunch-sticker' ? '#FFDBAF'
-    : kind === 'outdoors-sticker' ? '#ADF0D4' : kind === 'question-cards' ? '#BCE0FF' : '#C9B4F1';
-  return <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={[styles.thumbnail, { width: size, height: size, borderRadius: Math.round(size * 0.2),
-      borderWidth: size >= 72 ? 3 : 2, backgroundColor: backingColor ?? backing }]}>
-    <Sticker kind={kind} size={Math.round(size * 0.87)} />
-    {kind === 'topic-sticker' && topic && <View style={styles.topicGlyph}>
-      <TopicIcon id={topic} size={Math.round(size * 0.36)} color={posterInk} />
-    </View>}
-  </View>;
+function OnlineCover(props: React.ComponentProps<typeof AuthenticatedImage>) {
+  const { sessionId } = useSession();
+  return <AuthenticatedImage {...props} sessionId={sessionId} />;
 }
 
 export function TemplateCover({ template, title, count, onPreview }: {
@@ -66,10 +29,7 @@ export function TemplateCover({ template, title, count, onPreview }: {
   const available = width - 2 * spacing.md;
   const compact = available / fontScale < 275;
   const size = Math.round(Math.min(88, available * (compact ? 0.26 : 0.34)));
-  const { kind } = artworkFor(template);
-  const backgroundColor = kind === 'tape' ? colors.rose
-    : kind === 'pizza' || kind === 'brunch-sticker' ? '#FFC582'
-    : kind === 'outdoors-sticker' ? colors.mint : kind === 'dice' ? '#C9C8FF' : colors.lavender;
+  const backgroundColor = colors.lavender;
   const detail = `${count} ${count === 1 ? 'question' : 'questions'}`;
   const content = <>
     <PosterHalftone />
@@ -81,9 +41,9 @@ export function TemplateCover({ template, title, count, onPreview }: {
           {onPreview && <GalleryIcon name="chevron-forward" size={14} color={posterInk} />}
         </View>
       </View>
-      <View style={compact && styles.compactArt}>
+      {(template.coverId || template.localCover) && <View style={compact && styles.compactArt}>
         <TemplateThumbnail template={template} size={size} />
-      </View>
+      </View>}
     </View>
   </>;
   const coverStyle = [styles.cover, { backgroundColor }];
@@ -94,8 +54,6 @@ export function TemplateCover({ template, title, count, onPreview }: {
 }
 
 const styles = StyleSheet.create({
-  thumbnail: { alignItems: 'center', justifyContent: 'center', borderColor: stickerPaper, transform: [{ rotate: '-6deg' }] },
-  topicGlyph: { position: 'absolute' },
   cover: {
     minHeight: 144, padding: spacing.md, borderRadius: radius.surface, borderColor: templateColors.line, borderWidth: 1, overflow: 'hidden',
     justifyContent: 'center',

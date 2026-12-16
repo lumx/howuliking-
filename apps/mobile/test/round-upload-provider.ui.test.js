@@ -7,6 +7,10 @@ import { act } from 'react';
 // Render the provider with React. Device storage, app state, and server responses are fixtures.
 
 jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: fixture.storage }));
+jest.doMock("expo-network", () => ({ addNetworkStateListener(listener) {
+  fixture.network = listener;
+  return { remove() { if (fixture.network === listener) fixture.network = undefined; } };
+} }));
 jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
 jest.doMock("@/secure-local-storage", () => ({ encryptedStorage: {
   getItem: key => fixture.storage.getItem(key),
@@ -14,9 +18,12 @@ jest.doMock("@/secure-local-storage", () => ({ encryptedStorage: {
   removeItem: key => fixture.storage.removeItem(key),
 } }));
 jest.doMock("react-native", () => ({ AppState: {get currentState() {return fixture.appState ?? "background"}, addEventListener:(_, listener) => { fixture.reconcile = listener; return {remove(){}} }} }));
+jest.doMock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: { apiBaseUrl: 'https://api.example.test' } } } }));
+jest.doMock("expo/fetch", () => ({ fetch: (...args) => fixture.fetch(...args) }));
+jest.doMock("@/crash-correlation", () => ({ noteCrashCorrelation() {} }));
 jest.doMock("@/api", () => {
   const {api} = fixture;
-  return { api, isApiSessionCurrent: () => true };
+  return { api, isApiSessionCurrent: id => fixture.isCurrent?.(id) ?? true };
 });
 jest.doMock("@/state", () => ({ useSession: () => ({user:{id:"account"}, sessionId:"session", demoMode: fixture.demoMode}) }));
 jest.doMock("@/product-analytics", () => {
@@ -279,16 +286,23 @@ test('resuming a confirmed missing transfer checks the same reservation and does
     assert.equal(app.state.progress.recovery, 'resume-upload');
     assert.equal(app.state.progress.error, 'Photo upload interrupted.');
     assert.equal(fixture.puts, 1);
+    fixture.appState = 'active';
+    await act(async () => {
+      fixture.network({ isConnected: false });
+      fixture.network({ isConnected: true });
+    });
+    assert.equal(fixture.puts, 1);
+    assert.equal(app.state.progress.recovery, 'resume-upload');
     fixture.failedVariants = [];
     // A new reconciliation checks the status first, then requests the missing upload URLs.
     await act(async () => app.state.retry());
     assert.equal(new Set(keys).size, 1);
     assert.equal(fixture.puts, 2);
     assert.equal(JSON.parse(saved.get('job')).round.publishKey, draft.idempotencyKey);
-  } finally { fixture.failedVariants = []; await app.close(); }
+  } finally { fixture.appState = undefined; fixture.failedVariants = []; await app.close(); }
 });
 
-test('a pending send respects the server retry interval when the user taps Retry', async () => {
+test('reconnecting and tapping Retry both respect the server retry interval', async () => {
   saved.clear();
   let now = Date.now();
   jest.spyOn(Date, 'now').mockImplementation(() => now);
@@ -298,13 +312,20 @@ test('a pending send respects the server retry interval when the user taps Retry
     throw { status: 429, retryAfterSeconds: 60 };
   };
   const app = await mount();
-  await act(async () => app.state.start(draft, ['alice']));
-  now += 59_999;
-  await act(async () => app.state.retry());
-  assert.equal(reservations, 1);
-  now++;
-  await act(async () => app.state.retry());
-  assert.equal(reservations, 2);
+  fixture.appState = 'active';
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    now += 59_999;
+    await act(async () => {
+      fixture.network({ isConnected: false });
+      fixture.network({ isConnected: true });
+      app.state.retry();
+    });
+    assert.equal(reservations, 1);
+    now++;
+    await act(async () => app.state.retry());
+    assert.equal(reservations, 2);
+  } finally { fixture.appState = undefined; await app.close(); }
 });
 
 test('lost cancellation responses survive relaunch and resolve either cancellation or publication without another PUT', async () => {
@@ -391,6 +412,15 @@ test('upload bytes fill the bar and a full transfer waits for server confirmatio
     assert.equal(app.state.progress.percentUploaded, 0);
     await report(47);
     assert.equal(app.state.progress.percentUploaded, 47);
+    const unchanged = app.state;
+    await report(47);
+    assert.ok(app.state === unchanged, 'unchanged bytes should not redraw upload consumers');
+    fixture.appState = 'background';
+    await act(async () => fixture.reconcile('background'));
+    assert.equal(jest.getTimerCount(), 0);
+    fixture.appState = 'active';
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(jest.getTimerCount(), 1);
     await report(100);
     assert.equal(app.state.progress.photoStage, 'confirming');
     assert.equal(app.state.progress.percentUploaded, undefined);
@@ -435,7 +465,10 @@ test('demo startup discards only a legacy stuck remote upload and preserves the 
   } finally { fixture.demoMode = false; await app.close(); }
 });
 
-test.each(['{', '{}', 'null', '{"round":{},"key":"broken"}'])('damaged job %s restores the unsent draft without sending', async value => {
+test.each(['{', '{}', 'null', '{"round":{},"key":"broken"}', JSON.stringify({
+  key: '00000000-0000-4000-a000-000000000001', prepared: null,
+  round: { publishKey: 'key', title: 'Food', questions: ['Taste'], recipients: { friendIds: [], groupIds: [] } },
+})])('damaged job %s restores the unsent draft without sending', async value => {
   saved.clear();
   saved.set('job', value);
   saved.set('draft', JSON.stringify(draft));
@@ -522,4 +555,75 @@ test('a flagged photo never produces a receipt and returns to the saved draft', 
   await act(async () => app.state.cancel());
   assert.deepEqual(JSON.parse(saved.get('draft')), draft);
   assert.equal(saved.has('receipt'), false);
+});
+
+test('reconnect after a lost response checks the saved session and job once without sending again', async () => {
+  saved.clear();
+  fixture.puts = 0;
+  fixture.appState = 'active';
+  const client = jest.requireActual('@/api');
+  let current = 'session';
+  const remove = client.setApiAuthAdapter({
+    isCurrent: id => id === current,
+    getAccessToken: async () => 'synthetic',
+    refreshAccessToken: async () => 'renewed',
+  });
+  fixture.isCurrent = client.isApiSessionCurrent;
+  const previous = { ...fixture.api };
+  fixture.api.reserveMediaUpload = client.api.reserveMediaUpload;
+  fixture.api.mediaUpload = client.api.mediaUpload;
+  fixture.fetch = jest.fn()
+    .mockResolvedValueOnce(Response.json({ id: 'existing', status: 'UPLOADING' }))
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ id: 'existing', status: 'SUCCEEDED', roundId: 'published' }));
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    const network = fixture.network;
+    const reconnect = () => {
+      network({ isConnected: false });
+      network({ isConnected: true });
+      network({ isConnected: true });
+    };
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(app.state.progress.recovery, 'check-delivery');
+    fixture.appState = 'background';
+    await act(async () => reconnect());
+    assert.equal(fixture.fetch.mock.calls.length, 2);
+    fixture.appState = 'active';
+    current = 'other';
+    await act(async () => reconnect());
+    assert.equal(fixture.fetch.mock.calls.length, 2);
+    current = 'session';
+    await act(async () => reconnect());
+    const calls = fixture.fetch.mock.calls;
+    expect(calls.map(([url, init]) => [init.method, new URL(url).pathname, init.headers.get('Authorization')])).toEqual([
+      ['POST', '/v1/media/uploads', 'Bearer synthetic'],
+      ['GET', '/v1/media/uploads/existing', 'Bearer synthetic'],
+      ['GET', '/v1/media/uploads/existing', 'Bearer synthetic'],
+      ['GET', '/v1/media/uploads/existing', 'Bearer renewed'],
+    ]);
+    assert.equal(JSON.parse(calls[0][1].body).round.publishKey, draft.idempotencyKey);
+    assert.equal(fixture.puts, 1);
+    assert.equal(app.state.roundId, 'published');
+    assert.equal(saved.has('job'), false);
+    assert.equal(fixture.network, undefined);
+  } finally {
+    remove();
+    fixture.isCurrent = undefined;
+    Object.assign(fixture.api, previous);
+    fixture.appState = undefined;
+    await app.close();
+  }
+});
+
+test('corrupted receipts cannot produce an invalid round link', async () => {
+  saved.clear();
+  saved.set('receipt', JSON.stringify({ id: { broken: true }, title: 'Dinner' }));
+  const app = await mount();
+  try {
+    assert.equal(app.state.roundId, undefined);
+    assert.equal(app.state.roundTitle, undefined);
+  } finally { await app.close(); }
 });

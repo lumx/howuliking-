@@ -1,3 +1,4 @@
+import { TemplateCoverField } from './template-cover-field';
 import { Text, View } from 'react-native';
 import { Button, ChoiceRow, FormSection, Notice, RowGroup, Screen, ScreenHeader, TextField } from '@/design-system/ui';
 import { TagPicker } from '@/features/templates/template-tags';
@@ -30,6 +31,7 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
           <View style={styles.editorIntro}>
             <TextField ref={nameInput} label="Name" required spaceAfter={false} editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
               placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
+            <TemplateCoverField draft={draft} library={library} />
             <FormSection title="Questions" />
           </View>
         </>}

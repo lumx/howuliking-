@@ -28,6 +28,7 @@ type GestureOptions = {
   selected?: string;
   setSelected: (id?: string) => void;
   setEdits: (edits: Edits) => void;
+  previewLayers: (layers?: PhotoOverlay[]) => void;
   onInteracting: (interacting: boolean) => void;
   editLayer: (layer?: PhotoOverlay) => void;
   record: (before: Edits, next: Edits) => void;
@@ -36,7 +37,7 @@ type GestureOptions = {
 
 export function usePhotoGestures({
   current, textBefore, ready, hasLayers, mode, dimensions, oriented, crops, openingWidth, openingHeight,
-  atDrawingLimit, tool, color, penWidth, selected, setSelected, setEdits, onInteracting, editLayer, record, publish,
+  atDrawingLimit, tool, color, penWidth, selected, setSelected, setEdits, previewLayers, onInteracting, editLayer, record, publish,
 }: GestureOptions) {
   const [previewStroke, setPreviewStroke] = useState<PhotoStroke>();
   const inkPlacement = useRef<ReturnType<typeof photoPlacement>>(undefined);
@@ -56,6 +57,7 @@ export function usePhotoGestures({
   function queueRedraw() {
     redraw.current ??= requestAnimationFrame(() => {
       redraw.current = undefined;
+      if (gestureTarget.current) return previewLayers(current.current.layers);
       setEdits(current.current);
       setPreviewStroke(ink.current);
     });
@@ -107,6 +109,7 @@ export function usePhotoGestures({
     }
     const before = gestureBefore.current;
     gestureBefore.current = undefined;
+    if (gestureTarget.current) previewLayers();
     gestureTarget.current = undefined;
     if (before && before !== current.current) {
       if (!textBefore.current) record(before, current.current);
@@ -135,7 +138,7 @@ export function usePhotoGestures({
     } else {
       current.current = { ...old, frame: transformPhotoFrame(old.frame, 'detail', oriented, factor, degrees, from, to) };
     }
-    queueRedraw();
+    if (active.current.size) queueRedraw();
   }
 
   const drag = usePanGesture({

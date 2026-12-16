@@ -1,22 +1,31 @@
-import { type ComponentRef, type Ref, useEffect, useImperativeHandle, useMemo, useState } from 'react';
+import { type ComponentProps, type ComponentRef, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Keyboard, Pressable, Text, type TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { usePhotoHistory } from './photo-editor/use-photo-history';
 import { usePhotoGestures } from './photo-editor/use-photo-gestures';
-import { drawingTools, inkPalette, Palette, penWidths, textLooks, textPalette, typeOptions, widthOptions } from './photo-editor/controls';
+import { CaptionControls, DrawingControls, penWidths } from './photo-editor/controls';
 import { useStyles } from './photo-editor/styles';
 import {
-  ActionFooter, Button, ButtonRow, ChoiceRow, Dialog, IconButton, Input, RowGroup, Segments, useContentWidth,
+  ActionFooter, Button, ButtonRow, ChoiceRow, Dialog, IconButton, RowGroup, useContentWidth,
   useKeyboardVisible,
 } from '@/design-system/ui';
 import { CropPreview, usePhotoSize } from '@/features/photos/crop-preview';
 import { maxPhotoStrokes, type InkColor, type InkTool } from '@/photo-ink';
 import { centeredPhotoFrame, frameRectangles, homePosterCrop, photoSizeAfterRotation, rotatePhotoFrame, type PhotoFrame } from '@/photo-framing';
-import { layerLabel, maxOverlayText, maxPhotoOverlays, photoEmojis,
+import { layerLabel, maxPhotoOverlays, photoEmojis,
   type PhotoOverlay, type PhotoTextAppearance } from '@/photo-overlays';
 import { testIds } from '@/test-ids';
 import { radius } from '@/design-system/tokens';
+
+type LayerPreview = (layers?: PhotoOverlay[]) => void;
+
+// Keep the controls and small crops on the committed layers until the last pointer lifts.
+function WorkingCrop({ ref, ...props }: ComponentProps<typeof CropPreview> & { ref: Ref<LayerPreview> }) {
+  const [layers, setLayers] = useState<PhotoOverlay[]>();
+  useImperativeHandle(ref, () => setLayers, []);
+  return <CropPreview {...props} artworkLayers={layers ? props.overlays : undefined} overlays={layers ?? props.overlays} />;
+}
 
 export type RoundPhotoEditorHandle = { collapse: () => void };
 
@@ -128,7 +137,9 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
     setSelected(undefined);
   }
 
+  const layerPreview = useRef<LayerPreview>(null);
   const { gestures, active, previewStroke, adjustFromAccessibility } = usePhotoGestures({
+    previewLayers: layers => layerPreview.current?.(layers),
     current, textBefore, ready, hasLayers: layers.length > 0, mode, dimensions, oriented, crops, openingWidth, openingHeight,
     atDrawingLimit, tool, color, penWidth: penWidths[weight], selected, setSelected, setEdits, onInteracting, editLayer, record, publish,
   });
@@ -200,29 +211,15 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
             onAccessibilityAction={({ nativeEvent }) => {
               if (ready && mode !== 'draw') adjustFromAccessibility(nativeEvent.actionName);
             }}>
-            <CropPreview uri={uri} dimensions={dimensions} crop={crops.detail} frame={frame} overlays={layers}
+            <WorkingCrop ref={layerPreview} uri={uri} dimensions={dimensions} crop={crops.detail} frame={frame} overlays={layers}
               width={openingWidth} selected={mode === 'draw' ? undefined : selected} stroke={previewStroke} />
           </View>
         </GestureDetector>
         {mode !== 'draw' && <Text style={styles.hint}>{hint}</Text>}
-        {mode === 'text' && text && <View style={styles.panel}>
-          <Input ref={captionRef} key={text.id} accessibilityLabel="Text on photo" placeholder="Write on your photo" value={text.text}
-            autoFocus={focusText} maxLength={maxOverlayText} editable={ready}
-            onChangeText={value => changeText({ text: value })} returnKeyType="done"
-            onSubmitEditing={finishTool} />
-          <Segments options={text.look === 'italic' ? textLooks : typeOptions} value={text.look ?? 'label'}
-            onChange={look => changeText({ look })} disabled={!ready} minOptionWidth={68} />
-          <View style={styles.heading}>
-            <Palette colors={textPalette} value={text.color ?? 'cream'} onChange={next => changeText({ color: next })} disabled={!ready} />
-            {!!text.text.trim() && <IconButton label="Remove text" icon="trash-outline" disabled={!ready} onPress={() => removeLayer(text.id)} />}
-          </View>
-        </View>}
-        {mode === 'draw' && <View style={styles.panel}>
-          <Segments options={drawingTools} value={tool} onChange={setTool} disabled={!ready} minOptionWidth={78} />
-          <Palette colors={inkPalette} value={color} onChange={setColor} disabled={!ready} />
-          <Segments options={widthOptions} value={weight} onChange={setWeight} disabled={!ready} minOptionWidth={74} />
-          {atDrawingLimit && <Text style={styles.hint}>Undo a stroke to make room for more drawing.</Text>}
-        </View>}
+        {mode === 'text' && text && <CaptionControls text={text} captionRef={captionRef} focusText={focusText}
+          ready={ready} changeText={changeText} finishTool={finishTool} removeLayer={removeLayer} />}
+        {mode === 'draw' && <DrawingControls tool={tool} setTool={setTool} color={color} setColor={setColor}
+          weight={weight} setWeight={setWeight} ready={ready} atDrawingLimit={atDrawingLimit} />}
         <View style={styles.previews}>
           <Pressable accessibilityRole="button" accessibilityLabel="Preview thumbnail" onPress={() => setMenu('Thumbnail')}
             style={[styles.preview, compactPreviews && styles.previewStack]}>

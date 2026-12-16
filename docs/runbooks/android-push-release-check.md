@@ -56,7 +56,7 @@ Build the dev variant with the matching `GOOGLE_SERVICES_ANDROID` file and phone
 
 Apply every candidate Flyway migration to the direct primary, point the API and sender at the rehearsal primary and Redis, and enable `RATING_PUSH_ENABLED=true` on the API. On the dedicated sender use `SPRING_PROFILES_ACTIVE=dev`, `RATING_PUSH_WORKER_ENABLED=true`, the matching `RATING_FIREBASE_PROJECT_ID` and application default credentials authorized to send in that project. Confirm worker readiness and the private metrics scrape. Generate every event through the app or authenticated API so the test covers the producer and worker. [Deployment and recovery](../adr/done/0005-push-notification-service.md#deployment-recovery-and-scaling)
 
-For a USB-only local rehearsal select the physical serial explicitly with `./scripts/dev android:ports <serial>`. The local app reaches the API on 8080, Kratos on 4433 and staged uploads on 9090 over ADB. For the signed dev profile use the phone-reachable HTTPS API, auth and private bucket’s signed upload origin.
+Use the workstation through Cloudflare for emulator and phone checks. Only for undeployed backend changes, build the Local app with `MOBILE_BACKEND=local` and run `MOBILE_BACKEND=local ./scripts/dev android:ports <serial>` for API, Kratos and S3Mock.
 
 ## Run and record
 

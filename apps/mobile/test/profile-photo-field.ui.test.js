@@ -44,7 +44,7 @@ jest.doMock("@/prepare-photo", () => {
 });
 jest.doMock("@/photo-uploads", () => {
   class PhotoProcessingError extends Error {}
-  return { PhotoPendingError: class extends Error {}, PhotoProcessingError, discardUploadFiles: () => {}, prepareUpload: globalThis.avatarFixture.prepare, processAvatar: globalThis.avatarFixture.process };
+  return { PhotoPendingError: class extends Error {}, PhotoProcessingError, discardUploadFiles: () => {}, prepareUpload: globalThis.avatarFixture.prepare, processSquarePhoto: globalThis.avatarFixture.process };
 });
 const saveDemoAvatar = jest.fn(async (_, key) => key);
 const deleteDemoAvatar = jest.fn();

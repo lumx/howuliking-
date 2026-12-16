@@ -48,6 +48,7 @@ jest.doMock("@/features/voting/pending-ballot", () => ({ clearPendingBallots: as
 jest.doMock("@/group-attempt", () => ({ pendingGroupAttempts: { clear: async () => {} } }));
 jest.doMock("@/report-submission", () => ({ reportStoragePrefix: () => "" }));
 jest.doMock("@/features/rounds/round-draft", () => ({ cleanInterruptedPhotoUploads: async () => {}, clearPendingRoundUpload: async () => {}, roundReceiptStorageKey: id => "receipt:" + id, clearRoundDraft: async () => {} }));
+jest.doMock('expo-network', () => ({ addNetworkStateListener: jest.fn() }));
 jest.doMock("@/client-policy", () => ({ requestDeadlines: { authMs: 1000, signOutStepMs: 1000 } }));
 jest.doMock("@/crash-correlation", () => ({ clearCrashCorrelation: () => {} }));
 jest.doMock("@/diagnostic-events", () => ({ beginDiagnostic: () => undefined, stopDiagnosticSharing: () => {} }));
@@ -472,4 +473,20 @@ test('review sign-in fails closed without the signed claim and ordinary email ac
   await act(() => assert.rejects(app.state.verifyCode(fixture.email, 'x'.repeat(32)), /Restart/));
   assert.equal(fixture.opaqueToken, null);
   await app.close();
+});
+
+test('finishing an expired session cleanup cannot change a newer sign-in attempt', async () => {
+  const { createSessionRestore } = require('../src/session-auth');
+  const authAttempt = { current: 1 };
+  const updateView = jest.fn();
+  const clear = jest.fn(async () => { authAttempt.current += 1; });
+  globalThis.fixture = { fetch: async () => new Response('{}', { status: 401 }) };
+  const restore = createSessionRestore({
+    active: () => true, scope: { current: null }, signingOut: { current: false },
+    authAttempt, updateView, applySession: jest.fn(),
+    sessionStorage: { change: work => work(), read: async () => 'expired', clear },
+  });
+  await restore();
+  assert.equal(clear.mock.calls.length, 1);
+  assert.equal(updateView.mock.calls.length, 0);
 });

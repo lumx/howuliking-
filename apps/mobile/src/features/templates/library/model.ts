@@ -4,7 +4,7 @@ import { apiBaseUrl, createApiConfiguration, type Template } from '@/api';
 
 export type TemplateRow = Template & { builtIn: boolean; alsoOnline?: boolean };
 export type Destination = 'PHONE' | 'PRIVATE' | 'LINK' | 'LISTED';
-export type TemplateDraft = QuestionDraft & { original?: TemplateRow; title: string; description: string; tags: string[]; destination: Destination; sourceId?: string; conflictSourceId?: string };
+export type TemplateDraft = QuestionDraft & { cover?: { uri: string; key: string } | null; original?: TemplateRow; title: string; description: string; tags: string[]; destination: Destination; sourceId?: string; conflictSourceId?: string };
 export type PreviewState = { mode: 'library'; id: string } | {
   mode: 'saved' | 'latest'; id: string; item?: TemplateRow; error?: string; retryable?: boolean;
 };

@@ -8,7 +8,7 @@ The [launcher](../scripts/dev) selects an explicit argument, then `SPRING_PROFIL
 
 | Profile | Spring | Expo |
 | --- | --- | --- |
-| `local` | [Workstation Compose](../compose.yaml) with synthetic data, Kratos, Mailpit, S3Mock and fixture push | `.local` app ID suffix, `howuliking-local` scheme, loopback HTTP |
+| `local` | [Workstation Compose](../compose.yaml) with synthetic data, Kratos, Mailpit, S3Mock and fixture push | `.local` app ID suffix, `howuliking-local` scheme, Cloudflare by default |
 | `dev` | [Deployed settings](../backend/src/main/resources/application-deployed.yaml) and [dev override](../backend/src/main/resources/application-dev.yaml) | `.dev`, `howuliking-dev`, HTTPS. The `workstation` build targets the invited site. |
 | `prod` | Deployed settings with production identity | `com.howuliking.app`, `howuliking`, HTTPS. [Live store](adr/todo/0014-promote-the-running-workstation.md) keeps the persistent site and server-controlled admission. |
 
@@ -51,7 +51,7 @@ The invited profile keeps its existing connection settings until the owner enabl
 
 [Expo configuration](../apps/mobile/app.config.ts) resolves [EAS profiles](../apps/mobile/eas.json). Every `EXPO_PUBLIC_*` value is public. Rebuild for changes to native identity, schemes, entitlements, associated domains or Firebase files.
 
-- Set `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_AUTH_URL` separately. Use [demo mode](development.md#review-the-local-app) only for UI smoke. Use [signed sessions](development.md#signed-local-smoke) for authorization and keep credentials in SecureStore.
+- The workstation profile supplies the API and auth URL pair. Shell and dotenv URL overrides are ignored. Only the [explicit backend exception](../README.md#connect-a-local-client) selects disposable services. Use [demo mode](development.md#review-the-local-app) only for UI smoke. Use [signed sessions](development.md#signed-local-smoke) for authorization and keep credentials in SecureStore.
 - Drafts, pending round uploads, send receipts and Android picker recovery records use AES-GCM with a device-bound SecureStore key. Earlier records migrate on read when storage is available. If logout cannot save a revocation marker in either secure location, the app warns the user to sign back in before closing.
 - Match `GOOGLE_SERVICES_IOS` or `GOOGLE_SERVICES_ANDROID` to the build. Require installation opt-in before OS permission and token collection. Bound registration by session end and 30 days. Revoke affected bindings on logout or deletion. Check eligibility at event time and authorization before delivery. Keep private content out of notifications.
 - [Crash reporting](runbooks/android-push-release-check.md#mobile-crash-reporting) requires installation consent. Keep smoke controls off in distributed builds and symbol-upload tokens private. Diagnostics and [product measurement](adr/todo/0006-beta-product-analytics.md) have separate account choices. Verify tap ownership and deduplicate callbacks. Withdrawal rotates the analytics pseudonym and erases linked events in both stores.
@@ -85,7 +85,7 @@ The production `api` build omits Tesseract. Use `api-local` for Compose and `api
 
 | Workstation loopback | Ports |
 | --- | --- |
-| [Client-facing](../README.md#connect-a-local-client) | API 8080, Kratos 4433, S3Mock 9090 |
+| [Undeployed backend rehearsal](../README.md#connect-a-local-client) | API 8080, Kratos 4433, S3Mock 9090 |
 | Private dependencies | PostgreSQL 5437, PgDog 6432, Kratos admin 4434, Mailpit SMTP 1025 and UI 18025, moderation 8000 |
 | Optional monitoring | Grafana 3000, Prometheus 9091, Alertmanager 9094, OTLP 4318, GlitchTip 8010 |
 

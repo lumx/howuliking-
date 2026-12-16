@@ -51,6 +51,39 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class PhotoPublicationTest extends AppFlowFixture {
     @Test
+    void templateCoversRequireOwnershipAndCurrentVisibility() throws Exception {
+        UUID owner = profile("coverowner");
+        UUID viewer = profile("coverviewer");
+        byte[] image = jpeg(256, 256);
+        UUID cover = transferAndAwait(owner, UUID.randomUUID(), "TEMPLATE_COVER", image, null).getAssetId();
+        UUID avatar = transferAndAwait(owner, UUID.randomUUID(), "AVATAR", image, null).getAssetId();
+        var input = new HashMap<String, Object>();
+        input.put("name", "Dinner");
+        input.put("questions", List.of("Favourite dish?"));
+        input.put("coverId", avatar);
+        performJson(post("/v1/templates").with(as(owner)), input).andExpect(status().isNotFound());
+        input.put("coverId", cover);
+        performJson(post("/v1/templates").with(as(viewer)), input).andExpect(status().isNotFound());
+        var created = performJson(post("/v1/templates").with(as(owner)), input).andExpect(status().isOk())
+                .andExpect(jsonPath("$.coverId").value(cover.toString())).andReturn();
+        String id = field(created, "id");
+        http.perform(get("/v1/media/{id}", cover).with(as(owner))).andExpect(content().bytes(image));
+        http.perform(get("/v1/media/{id}", cover).with(as(viewer))).andExpect(status().isNotFound());
+        var published = http.perform(post("/v1/templates/{id}/publish", id).with(as(owner)))
+                .andExpect(status().isOk()).andReturn();
+        String share = field(published, "shareId");
+        http.perform(get("/v1/media/{id}", cover).with(as(viewer))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", cover).with(as(viewer)).header("X-Template-Share", share))
+                .andExpect(content().bytes(image));
+        input.remove("coverId");
+        input.put("removeCover", true);
+        performJson(put("/v1/templates/{id}", id).with(as(owner)).param("expectedRevision", field(published, "editRevision")), input)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.coverId").doesNotExist());
+        http.perform(get("/v1/media/{id}", cover).with(as(viewer)).header("X-Template-Share", share))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void approvedSweepResumesAfterFailureAndPreservesOwnedObjects() throws Exception {
         UUID owner = profile("sweepowner");
         UUID asset = UUID.randomUUID();

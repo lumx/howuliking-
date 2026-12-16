@@ -1,10 +1,12 @@
+import { ProfileAvatar } from '@/features/profile/profile-avatar';
+import { TemplateCover } from '@/features/templates/template-art';
 import scenes from './scenes.json';
 import { sceneNames, ScreenExample, type Scene } from './screen-examples';
 import { useGalleryScene } from './use-gallery-scene';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import {
-  ActionFooter, ActionRow, Button, ButtonRow, Card, ChoiceRow, Dialog, DialogPrompt, Divider,
+  ActionFooter, ActionRow, AvatarRow, Button, ButtonRow, Card, ChoiceRow, Dialog, DialogPrompt, Divider,
   ErrorState, FilterChip, FilterChipGroup, FormSection, GalleryIcon, Header, IconButton, IconLabel,
   Input, Notice, OptionsButton, RowGroup, ScreenHeader, ScreenModal, ScrollScreen, SearchEmpty,
   SearchField, SearchToggleButton, SectionHeading, Segments, StarPicker, StepList, TextField,
@@ -14,7 +16,10 @@ import { spacing, themedStyles, typography, useColors } from '@/design-system/to
 
 export default function ComponentGallery() {
   const { scene, open, request } = useGalleryScene();
-  return scene ? <ScreenExample key={request ?? scene} scene={scene} open={open} /> : <Controls key={request} open={open} />;
+  const styles = useStyles();
+  return <View style={styles.canvas}>
+    {scene ? <ScreenExample key={request ?? scene} scene={scene} open={open} /> : <Controls key={request} open={open} />}
+  </View>;
 }
 
 function Controls({ open }: { open: (scene: Scene) => void }) {
@@ -118,6 +123,14 @@ function Controls({ open }: { open: (scene: Scene) => void }) {
         </View>
       </Card>
 
+      <SectionHeading title="People" divided />
+      <Card>
+        <AvatarRow leading={<ProfileAvatar size={38} label="Mira" />} title="Mira" detail="@mira" />
+        <Divider />
+        <AvatarRow leading={<ProfileAvatar size={38} label="Sam" />} title="Sam" />
+      </Card>
+      <SectionHeading title="Template covers" divided />
+      <TemplateCover template={{}} title="A weekend away" count={3} />
       <SectionHeading title="Feedback" divided />
       <Card>
         <Notice tone="info" message="This is an information notice." />
@@ -152,6 +165,7 @@ function Controls({ open }: { open: (scene: Scene) => void }) {
 }
 
 const useStyles = themedStyles(colors => ({
+  canvas: { flex: 1, backgroundColor: colors.canvas },
   iconButtons: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
   iconRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', marginTop: spacing.md },
   spacer: { height: spacing.md },

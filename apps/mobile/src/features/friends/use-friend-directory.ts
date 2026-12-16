@@ -1,16 +1,15 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Keyboard, Platform, Share, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from 'expo-router';
 import { CommonActions } from 'expo-router/react-navigation';
 import { createURL } from 'expo-linking';
 import { type FriendDecision, type FriendRequest, type PersonLookup } from '@howuliking/api-client';
-import { useDirectory } from '@/use-directory';
+import { useFriendPages } from './use-friend-pages';
 import { type Person } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { useSession } from '@/state';
 import { spacing, listRowInsets } from '@/design-system/tokens';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
-import { useMarkActivityAfterLoad } from '@/activity-read';
 import { changeFriendRelationship, createFriendShareMessage, decideFriendRequest, updateFriendRelationship } from './friend-actions';
 
 export type FriendItem = { request: FriendRequest } | { person: Person };
@@ -30,24 +29,11 @@ export function useFriendDirectory({ view, requestId, openLookup, readNotificati
     if (openLookup) setAdding(true);
   }
   const [searching, setSearching] = useState(false);
-  const friendsPage = useDirectory('friends', search, view === 'friends' && !adding);
-  const requestsPage = useDirectory('requests', requestId ? '' : search, view === 'requests' && !adding, undefined, { requestId });
-  const page = view === 'friends' ? friendsPage : requestsPage;
-  useMarkActivityAfterLoad(readNotificationId, !adding && !page.loading && !page.error);
-  const [recentFriendId, setRecentFriendId] = useState<string>();
-  const people = useMemo(() => {
-    const friends = friendsPage.items;
-    if (!recentFriendId || search.trim() || friendsPage.error) return friends;
-    const recent = friends.find(friend => friend.id === recentFriendId);
-    return recent ? [recent, ...friends.filter(friend => friend.id !== recentFriendId)] : friends;
-  }, [friendsPage.items, friendsPage.error, recentFriendId, search]);
-  const requests = requestsPage.items;
+  const { friendsPage, requestsPage, page, people, requests, sections, matches, canSearch,
+    peopleSearch, setPeopleSearch, recentFriendId, setRecentFriendId } =
+    useFriendPages({ view, requestId, readNotificationId, adding, search, userId: user?.id });
   const { width, fontScale } = useWindowDimensions();
   const stackLookup = (width - 2 * (spacing.md + listRowInsets.paddingHorizontal)) / fontScale < 340;
-  const [peopleSearch, setPeopleSearch] = useState('');
-  const peopleQuery = peopleSearch.trim().replace(/^@/, '').trim();
-  const canSearch = Array.from(peopleQuery).length >= 3;
-  const matches = useDirectory('people', peopleQuery, adding && canSearch);
   const [refreshing, setRefreshing] = useState(false);
   const pendingAction = useRef(false);
   const [pending, setPending] = useState<'work' | 'share'>();
@@ -101,7 +87,7 @@ export function useFriendDirectory({ view, requestId, openLookup, readNotificati
     setNoticeError('');
     setRequestError(undefined);
     setRequestNotice('');
-  }, []));
+  }, [setPeopleSearch, setRecentFriendId]));
 
   useFocusEffect(useCallback(() => {
     if (!adding) return;
@@ -277,13 +263,6 @@ export function useFriendDirectory({ view, requestId, openLookup, readNotificati
       finish();
     }
   }
-
-  const sections = useMemo(() => view === 'friends'
-    ? [{ title: '', data: people.map((person) => ({ person })) }]
-    : [
-      { title: 'Received', data: requests.filter(r => r.recipient.id === user?.id).map(request => ({ request })) },
-      { title: 'Sent', data: requests.filter(r => r.recipient.id !== user?.id).map(request => ({ request })) },
-    ].filter(section => section.data.length), [view, people, requests, user?.id]);
 
   async function refreshFriends() {
     const current = capture();

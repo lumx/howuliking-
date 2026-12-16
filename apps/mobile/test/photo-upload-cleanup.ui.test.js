@@ -71,7 +71,7 @@ test('an unreadable pending job leaves durable photos for recovery', async () =>
   await cleanInterruptedPhotoUploads();
   assert.ok(detail.exists);
   storage.multiGet = async () => [[key, '{']];
-  await assert.rejects(cleanInterruptedPhotoUploads(), SyntaxError);
+  await cleanInterruptedPhotoUploads();
   assert.ok(detail.exists);
 });
 

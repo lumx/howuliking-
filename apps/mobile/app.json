@@ -7,7 +7,6 @@
     "scheme": "howuliking",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/app-icon.png",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.howuliking.app",

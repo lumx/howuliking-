@@ -26,7 +26,7 @@ public class TemplateService {
     private static String selectTemplate(String sourceColumn) {
         return """
             select t.updated_at page_key, t.id, t.name, t.description, t.visibility, t.public_token, t.created_at, t.updated_at, t.owner_id, t.create_fingerprint,
-                t.edit_revision,t.listed,t.first_listed_at,t.borrowed,%s as source_id,
+                t.edit_revision,t.cover_id,t.listed,t.first_listed_at,t.borrowed,%s as source_id,
                 array(select m.tag_id from template_tag_memberships m where m.template_id=t.id order by m.slot) as tags,
                 array(select q.prompt from template_questions q where q.template_id = t.id order by q.position) as questions
             from templates t
@@ -82,6 +82,7 @@ public class TemplateService {
         String fingerprint = request.description()==null && request.tagIds()==null && request.sourceId()==null
                 ? replay.fingerprint(request.name().trim(), request.questions())
                 : replay.fingerprint(request.name().trim(), request.questions(), request.description(), request.tagIds()==null ? null : new TreeSet<>(request.tagIds()), request.sourceId());
+        if (request.coverId() != null) fingerprint = replay.fingerprint(fingerprint, "cover", request.coverId());
         if (request.visibility() != null) fingerprint = replay.fingerprint(fingerprint, request.visibility());
         if (key != null) {
             var previous = previousWrite(owner, key, fingerprint);
@@ -99,16 +100,17 @@ public class TemplateService {
                     """, (row, index) -> row.getObject(1, UUID.class), request.sourceId(), owner, owner, owner, owner, owner)
                     .stream().findFirst().orElse(null);
             request = new TemplateRequest(request.name(), request.description(), request.questions(),
-                    request.tagIds(), source, request.visibility());
+                    request.tagIds(), source, request.visibility(), request.coverId(), request.removeCover());
         }
         return insert(owner, request, key, fingerprint, false);
     }
 
     private TemplateView insert(UUID owner, TemplateRequest request, String key, String fingerprint, boolean borrowed) {
+        requireCover(owner, request.coverId());
         var inserted = jdbc.query("""
-                insert into templates(owner_id,name,description,create_key,create_fingerprint,source_id,borrowed) values (?,?,?,?,?,?,?)
+                insert into templates(owner_id,name,description,create_key,create_fingerprint,source_id,borrowed,cover_id) values (?,?,?,?,?,?,?,?)
                 on conflict(owner_id,create_key) do nothing returning id
-                """, (row, index) -> row.getObject(1, UUID.class), owner, request.name().trim(), request.description(), key, fingerprint,request.sourceId(),borrowed);
+                """, (row, index) -> row.getObject(1, UUID.class), owner, request.name().trim(), request.description(), key, fingerprint,request.sourceId(),borrowed,request.coverId());
         if (inserted.isEmpty()) {
             return previousWrite(owner, key, fingerprint).orElseThrow(
                     () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
@@ -150,7 +152,9 @@ public class TemplateService {
         boolean visibilityChanged = request.visibility() != null && !request.visibility().equals(previousVisibility);
         boolean textChanged = questionsChanged || !previous.name().equals(request.name().trim())
                 || (request.description() != null && !request.description().equals(previous.description()));
-        boolean contentChanged = textChanged || tagsChanged;
+        UUID cover = request.removeCover() ? null : request.coverId() != null ? request.coverId() : previous.coverId();
+        boolean coverChanged = !java.util.Objects.equals(cover, previous.coverId());
+        boolean contentChanged = textChanged || tagsChanged || coverChanged;
         if ((contentChanged || visibilityChanged) && expectedRevision != null && expectedRevision != previous.editRevision())
             throw new ApiFailure(HttpStatus.CONFLICT, "TEMPLATE_CHANGED", "This template changed on another device.");
         if (previous.borrowed() || previous.everListed() && questionsChanged)
@@ -163,8 +167,9 @@ public class TemplateService {
         if (staysListed && request.description() != null && RoundText.isBlank(request.description())) throw descriptionRequired();
         boolean shared = request.visibility() == null ? previous.shareId() != null : shared(request.visibility());
         if (contentChanged) {
-            jdbc.update("update templates set name=?,description=coalesce(?,description),updated_at=now() where id=?",
-                    request.name().trim(), request.description(), id);
+            if (coverChanged) requireCover(owner, cover);
+            jdbc.update("update templates set name=?,description=coalesce(?,description),cover_id=?,updated_at=now() where id=?",
+                    request.name().trim(), request.description(), cover, id);
             if (questionsChanged) replaceQuestions(id, request.questions());
             if (tagsChanged) replaceTags(id, request.tagIds());
         }
@@ -357,7 +362,7 @@ public class TemplateService {
         return new TemplateView(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"),
                 rs.getString("public_token"), List.of((String[]) rs.getArray("questions").getArray()),rs.getObject("owner_id")==null,
                 rs.getBoolean("listed"),rs.getObject("first_listed_at")!=null,rs.getBoolean("borrowed"),rs.getObject("source_id",UUID.class),
-                new LinkedHashSet<>(Arrays.asList((String[])rs.getArray("tags").getArray())), rs.getLong("edit_revision"));
+                new LinkedHashSet<>(Arrays.asList((String[])rs.getArray("tags").getArray())), rs.getLong("edit_revision"), rs.getObject("cover_id", UUID.class));
     }
 
     private void replaceTags(UUID id, Set<String> tags) {
@@ -383,7 +388,19 @@ public class TemplateService {
                     questions.stream().map(String::trim).toArray()));
     }
 
+    private void requireCover(UUID owner, UUID cover) {
+        if (cover == null) return;
+        var found = jdbc.query("""
+                select id from media_assets where id=? and owner_id=? and kind='TEMPLATE_COVER'
+                    and ready and approved_upload and moderation_asset_visible(id) for update
+                """, (row, index) -> row.getObject(1, UUID.class), cover, owner);
+        if (found.isEmpty()) throw new ApiFailure(HttpStatus.NOT_FOUND, "PHOTO_NOT_FOUND",
+                "This cover is unavailable. Choose a new photo.");
+    }
+
     private void validate(TemplateRequest request) {
+        if (request != null && request.coverId() != null && request.removeCover())
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_COVER", "Choose or remove a cover, not both.");
         if (request == null || RoundText.isBlank(request.name())) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "TEMPLATE_NAME_REQUIRED", "Enter a template name.");
         }

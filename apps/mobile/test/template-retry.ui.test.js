@@ -100,3 +100,17 @@ test('an edited retry keeps a second phone’s committed edit when the first cre
   await assert.rejects(createOrRetryTemplate(client, { ...first, name: 'My edit' }, attempt), TemplateEditConflict);
   assert.equal(attempt.current.id, 'first');
 });
+
+test('removing a cover after a lost create response explicitly clears the committed cover', async () => {
+  const input = { name: 'Walk', questions: ['Best stop?'], coverId: 'original' };
+  const attempt = { current: null };
+  let saved;
+  const client = {
+    createTemplate: jest.fn().mockRejectedValueOnce(new Error('lost')).mockResolvedValue({ ...input, id: 'walk', editRevision: 4 }),
+    async saveTemplate(request) { saved = request; },
+  };
+  await assert.rejects(createOrRetryTemplate(client, input, attempt));
+  await createOrRetryTemplate(client, { ...input, coverId: undefined }, attempt);
+  assert.equal(saved.templateInput.removeCover, true);
+  assert.equal(saved.expectedRevision, 4);
+});

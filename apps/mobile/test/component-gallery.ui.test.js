@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import { createElement } from 'react';
 
 jest.mock('expo-file-system', () => ({ File: jest.fn(), Paths: {} }));
+jest.mock('@/state', () => ({ useSession: () => ({}) }));
 jest.mock('@/media', () => ({}));
 jest.mock('@/api', () => ({}));
 jest.mock('@howuliking/api-client', () => ({}));
@@ -12,6 +13,9 @@ const { default: ComponentGallery } = require('../dev/component-gallery.tsx');
 test('component gallery exposes each shared control family and representative states', async () => {
   await render(createElement(ComponentGallery));
 
+  expect(screen.getByText('@mira')).toBeOnTheScreen();
+  expect(screen.getByText('Sam')).toBeOnTheScreen();
+  expect(screen.getByText('A weekend away')).toBeOnTheScreen();
   expect(screen.getByText('Component gallery')).toBeOnTheScreen();
   expect(screen.getByRole('header', { name: 'Buttons' })).toBeOnTheScreen();
   expect(screen.getByRole('header', { name: 'Forms' })).toBeOnTheScreen();
@@ -120,5 +124,8 @@ test('offline retry opens a working ballot with zero separate from unanswered', 
   await fireEvent.press(review());
   expect(screen.getByLabelText('Your rating for Song choice, 0 out of 5 stars')).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: 'Back to gallery' }));
+  expect(screen.getByText('@mira')).toBeOnTheScreen();
+  expect(screen.getByText('Sam')).toBeOnTheScreen();
+  expect(screen.getByText('A weekend away')).toBeOnTheScreen();
   expect(screen.getByText('Component gallery')).toBeOnTheScreen();
 });

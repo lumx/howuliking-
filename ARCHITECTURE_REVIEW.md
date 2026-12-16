@@ -6,9 +6,22 @@ The Linux workstation hosts disposable development services and the persistent i
 
 ![Mobile clients and the Linux Compose backend](docs/diagrams/local.png)
 
-Android runs on any supported test host and the iOS Simulator runs on Mac. Both reach the same [Compose stack](compose.yaml). Kratos issues signed sessions and Nginx adds `Cache-Control: no-store` to identity responses. Mailpit catches email. S3Mock stores synthetic media. The fixture sender keeps external delivery disabled.
+Android runs on any supported test host and the iOS Simulator runs on Mac. Both default to the [Cloudflare route](#persistent-workstation-for-invited-and-public-releases). The diagram above applies only to undeployed backend changes tested with `MOBILE_BACKEND=local` against the [Compose stack](compose.yaml). Kratos issues signed sessions and Nginx adds `Cache-Control: no-store` to identity responses. Mailpit catches email. S3Mock stores synthetic media. The fixture sender keeps external delivery disabled.
 
 [OpenAPI](backend/openapi/openapi.yaml) generates the Spring interfaces and Expo client. Use Spring Security for JWT validation, JDBC transactions and PostgreSQL constraints for state changes, and existing MapStruct mappings where they fit. [Contract workflow](docs/development.md#api-contract-and-code-generation)
+
+## Mobile state and recovery
+
+Expo Router screens call feature hooks. The hooks use the [generated client and transport](apps/mobile/src/api.ts) for authenticated requests. When changing a flow, start with the owner of the state that must survive a retry.
+
+| State | Owner | What a change must preserve |
+| --- | --- | --- |
+| Sign-in and renewal | [Session provider](apps/mobile/src/session-state.tsx) and [authentication lifecycle](apps/mobile/src/session-auth.ts) | A delayed restore or token refresh must never replace a newer sign-in. Switching accounts rebuilds the data provider. |
+| Directories and template discovery | [Account-scoped TanStack Query client](apps/mobile/src/directory-query.ts) and [directory synchronization](apps/mobile/src/directory-sync.ts) | Readers of the same live query share a poll timer. Backgrounding pauses work, reconnect refreshes relationships, and the last focused reader releases the directory request. |
+| Private feed and voting | [Feed expiry](apps/mobile/src/features/feed/use-feed-expiration.ts) and [round recovery](apps/mobile/src/features/rounds/detail/use-round-recovery.ts) | Recheck access before showing expired private data. Preserve zero as an answered ballot. |
+| Publishing | [Upload journal](apps/mobile/src/features/rounds/round-upload-journal.ts), [view reducer](apps/mobile/src/features/rounds/round-upload-state.ts) and [execution hook](apps/mobile/src/features/rounds/use-round-upload-execution.ts) | Reconcile the original job after a lost response. Preserve the draft during audience review. Skip orphan cleanup when a durable record cannot be decoded. |
+
+[Private image downloads](apps/mobile/src/media-download.ts) share an in-flight stream only when the session, asset, variant and share context match. The last reader releases the temporary file. A later mount checks access again. React Native Image displays the file and Skia renders the editor layers. A caption drag must leave unchanged ink and prepared text alive until their own previews are replaced or unmounted.
 
 ## Persistent workstation for invited and public releases
 

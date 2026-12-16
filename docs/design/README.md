@@ -29,7 +29,7 @@ Start a local development client with `EXPO_PUBLIC_COMPONENT_GALLERY=true ./scri
 - Center Back and trailing actions vertically in the toolbar. Use the shared wordmark on Home and sign-in, with a separate padded question-mark tile on both backgrounds.
 - Keep the heading leading and the destination artwork trailing. Let the title wrap and drop decorative art when it runs out of room. Use the main banner on main destinations and the quieter tint on detail screens. [Banners](../../apps/mobile/src/design-system/icons/gallery-art.tsx)
 - Apply `listRowInsets` once. Let the label and detail wrap in a flexible column and center trailing controls and thumbnails against that column. Reserve a consistent 48 dp target for icon-only actions. [Theme](../../apps/mobile/src/design-system/tokens/index.ts) · [Rows](../../apps/mobile/src/design-system/primitives/action-row.tsx)
-- Use numbered gold, silver, and bronze medals beside the measured use counts on ranked templates. Match each card and thumbnail backing to its medal, with dark ink on the pale surfaces. Use the Templates blue for unranked highlights. Announce the rank and count with the template preview action. [Medal artwork](icon-taxonomy.md#editing-and-delivery)
+- Use numbered gold, silver, and bronze medals beside the measured use counts on ranked templates. Match each card to its medal, with dark ink on the pale surfaces. Use the creator’s cover photo when supplied and keep rows compact when there is no photo. Use the Templates blue for unranked highlights. Announce the rank and count with the template preview action. [Medal artwork](icon-taxonomy.md#editing-and-delivery)
 
 ## Horizontal dividers
 
@@ -49,7 +49,7 @@ Use the theme’s line colour at 1 dp so the rule remains visible on high-densit
 | Area | Boundaries to check |
 | --- | --- |
 | Home filters | Check Voting filters and Round filters. Separate status, sort, the date choices, and visibility. Keep Year and its optional Month choices together. Check the Reset and Apply footer with the filter sheet scrolled. |
-| Templates | In Discover and Favourites, check sort, minimum rating, tags, and the Done footer. In new, edit, and customize, check name, questions, save location, description and tags, and save. Check the standalone tag picker, the listing rating form, and template selection. |
+| Templates | In Discover and Favourites, check sort, minimum rating, tags, and the Done footer. In new, edit, and customize, check name, cover selection and removal, questions, save location, description and tags, and save. Check the standalone tag picker, the listing rating form, and template selection. |
 | Rounds and photos | Check photo and title, questions, voting deadline, preview, audience selection, and Send. In the deadline dialog, compare timer fields and shortcuts with the date shortcuts and manual picker. In photo and avatar editors, check the text prompt, layer choices, and apply actions. In voting and ballot review, check the break after the round context and before submission. |
 | People | Check friend lookup results and the share-link footer, the group name and member selector, and saved groups and friends in both recipient pickers. Check populated, empty, and filtered lists. |
 | Sign-in and profile | Check the email and code forms, sign-up, profile setup and editing, and terms consent. Keep related fields together and separate the main actions. |

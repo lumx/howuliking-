@@ -9,7 +9,7 @@ import { beginDiagnostic } from '@/diagnostic-events';
 import { signOutMarker } from './pending-sign-out';
 
 const authFetch = expoFetch as unknown as typeof fetch;
-export const authBaseUrl = Constants.expoConfig?.extra?.authBaseUrl ?? process.env.EXPO_PUBLIC_AUTH_URL;
+export const authBaseUrl = Constants.expoConfig?.extra?.authBaseUrl;
 const authOrigin = authBaseUrl ? new URL(authBaseUrl).origin : undefined;
 
 export type AuthJson = Record<string, any>;

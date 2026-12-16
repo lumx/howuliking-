@@ -162,3 +162,12 @@ test('stalled response bodies retain request correlation and produce one diagnos
     assert.equal(events[0].headers.get('X-Request-ID'), 'fixture');
   }
 });
+
+test('streamed media checks the session again after the last byte', async () => {
+  const { fetchApi, switchAccount } = fixture(async () => new Response(new Uint8Array([5, 6])));
+  const response = await fetchApi(path, {}, session);
+  const { WritableStream } = require('node:stream/web');
+  await assert.rejects(response.pipeBodyTo(() => new WritableStream({
+    write(chunk) { assert.deepEqual([...chunk], [5, 6]); switchAccount(); },
+  })), ApiSessionError);
+});

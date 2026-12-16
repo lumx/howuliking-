@@ -16,7 +16,7 @@ jest.doMock("react-native-gesture-handler", () => {
   const GestureDetector = ({children}) => children, ScrollView = GestureDetector,
       usePanGesture = ({enabled, onUpdate}) => { fixture.panEnabled = enabled; fixture.pan = onUpdate; },
       usePinchGesture = ({onUpdate}) => { fixture.pinch = onUpdate; },
-      useRotationGesture = ({onUpdate}) => { fixture.twist = onUpdate; },
+      useRotationGesture = ({onUpdate, onFinalize}) => { fixture.twist = onUpdate; fixture.finish = onFinalize; },
       useSimultaneousGestures = () => ({});
   return { GestureDetector, ScrollView, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures };
 });
@@ -33,66 +33,55 @@ jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => nul
 jest.doMock("@/render-photo-overlays", () => ({ photoOverlayPicture: () => ({dispose() {}}), photoOverlayAt: (layers, _, point) => layers.find(l => Math.hypot(l.x - point.x, l.y - point.y) < 0.02) }));
 jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), radius: {}, spacing: {md: 16}, typography: {} }));
 
+jest.doMock('react-native-worklets', () => ({ scheduleOnRN: fn => fn() }));
+jest.doMock('react-native-reanimated', () => ({
+  __esModule: true,
+  default: { Image: ({style}) => { fixture.placement = style[1]; return null; } },
+  useSharedValue(initial) {
+    const value = require('react').useRef(initial);
+    return { get: () => value.current, set: next => { value.current = next; } };
+  },
+  useAnimatedStyle: fn => fn,
+}));
+
 const { AvatarEditor } = require('../src/features/photos/avatar-editor.tsx');
 const initialFrame = centeredPhotoFrame('fixture');
 const twist = Math.PI / 18;
-globalThis.requestAnimationFrame = () => { throw new Error('Expected the test frame scheduler'); };
-globalThis.cancelAnimationFrame = () => { throw new Error('Expected the test frame scheduler'); };
 
 async function openEditor() {
   globalThis.fixture = { buttons: new Map() };
-  const callbacks = new Map();
-  let next = 0;
-  jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => {
-    const id = next++;
-    callbacks.set(id, callback);
-    return id;
-  });
-  jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => callbacks.delete(id));
-  const mounted = await mountProvider(AvatarEditor, () => null, {
-    uri: 'file:///fixture.jpg',
-    initialFrame,
-    onCancel() {},
+  return mountProvider(AvatarEditor, () => null, {
+    uri: 'file:///fixture.jpg', initialFrame, onCancel() {},
     onApply: frame => { fixture.applied = frame; },
   });
-  return { mounted, callbacks };
 }
 
-test('photo framing batches gestures by display frame and applies input before a pending redraw', async () => {
-  const { callbacks } = await openEditor();
-  assert.deepEqual(fixture.transform, [{ rotate: '0deg' }]);
-  await act(async () => {
+test('avatar motion updates placement without React renders and applies the final delta before commit', async () => {
+  const screen = await openEditor();
+  try {
+    const placement = fixture.placement;
+    assert.deepEqual(placement().transform, [{ rotate: '0deg' }]);
     for (let i = 0; i < 3; i++) fixture.twist({ rotationChange: twist, anchorX: 179, anchorY: 168 });
     fixture.pinch({ scaleChange: 1.2, focalX: 179, focalY: 168 });
     fixture.pan({ changeX: 8, changeY: 15 });
-  });
-  assert.equal(callbacks.size, 1);
-  assert.deepEqual(fixture.transform, [{ rotate: '0deg' }]);
-  const [frameId, redraw] = [...callbacks.entries()][0];
-  callbacks.delete(frameId);
-  await act(async () => redraw(8.33));
-  assert.deepEqual(fixture.transform, [{ rotate: '30deg' }]);
-
-  await act(async () => {
+    assert.equal(fixture.placement, placement);
+    assert.deepEqual(placement().transform, [{ rotate: '30deg' }]);
     fixture.twist({ rotationChange: twist, anchorX: 179, anchorY: 168 });
     fixture.buttons.get('Use this photo').onPress();
-  });
-  assert.equal(callbacks.size, 0);
-  assert.equal(fixture.applied.tilt, 40);
-  assert.equal(fixture.applied.thumbZoom, 1.2);
-  assert.deepEqual(fixture.transform, [{ rotate: '40deg' }]);
+    assert.equal(fixture.applied.tilt, 40);
+    assert.equal(fixture.applied.thumbZoom, 1.2);
+    await act(async () => fixture.finish());
+    assert.deepEqual(fixture.placement().transform, [{ rotate: '40deg' }]);
+  } finally { await screen.close(); }
 });
 
-test('reset and unmount discard a queued redraw', async () => {
-  const { mounted, callbacks } = await openEditor();
+test('a late gesture finalization cannot undo reset', async () => {
+  const screen = await openEditor();
   try {
-    await act(async () => fixture.twist({ rotationChange: twist, anchorX: 179, anchorY: 168 }));
-    assert.equal(callbacks.size, 1);
+    fixture.twist({ rotationChange: twist, anchorX: 179, anchorY: 168 });
     await act(async () => fixture.buttons.get('Reset').onPress());
-    assert.equal(callbacks.size, 0);
-    assert.deepEqual(fixture.transform, [{ rotate: '0deg' }]);
-    await act(async () => fixture.twist({ rotationChange: twist, anchorX: 179, anchorY: 168 }));
-    assert.equal(callbacks.size, 1);
-  } finally { await mounted.close(); }
-  assert.equal(callbacks.size, 0);
+    await act(async () => fixture.finish());
+    fixture.buttons.get('Use this photo').onPress();
+    assert.deepEqual(fixture.applied, initialFrame);
+  } finally { await screen.close(); }
 });

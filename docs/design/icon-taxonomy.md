@@ -8,20 +8,12 @@ This is the vocabulary for the beta. A destination, an action, and a template ta
 | Account and library | History, Templates, Friends, Groups, Settings and Privacy identify rows. Selection and confirmation use familiar check marks. |
 | Actions and states | Search, share, edit, reorder, crop, choose a photo, show or hide, and overflow use one outline family. A check, radio, or switch reports selection. Destructive actions retain their text label. |
 | Ratings | Five identical stars form a cumulative input. The ballot also offers an independent zero. Unanswered starts with no selection. Aggregates use a labeled numeric scale. |
-| Template topics | The directory supplies the tag ID, label, group, availability and order. Artwork is keyed to the stable ID. New or retired IDs can use the general tag glyph. |
-| Posters | The cassette, pizza, dice and sticker star belong to illustrated covers and celebrations. They do not stand in for navigation buttons or field labels. |
+| Template topics | The directory supplies the tag ID, label, group, availability and order. Show text labels and a check mark for selected filters. |
+| Posters | Use stickers for section banners and celebrations. They do not stand in for navigation buttons or field labels. |
 
 ## Template topics
 
-| Directory group | Tag and glyph |
-| --- | --- |
-| Company | Friends · two people, Family · people of different heights, Couples · heart, Teammates · jersey, Coworkers · briefcase |
-| Food & drink | Brunch · cup and saucer, Coffee · takeaway cup, Cooking · saucepan, Drinks · cocktail glass, Food · fork and knife |
-| Games & entertainment | Games · die, Karaoke · microphone, Movies · clapperboard, Music · musical notes, Trivia · question bubble |
-| Occasion | Birthday · cake, Celebration · party popper, Date night · heart and sparkle |
-| Setting | At home · house, Outdoors · mountains, Restaurant · serving dome |
-| Sports & fitness | Gym · dumbbell, Sports · ball, Walking · walking figure |
-| Time of day | Daytime · sun, Night · crescent |
+Use the directory label for each tag. A creator may add a separate square cover photo. Keep the title and question count visible with or without a cover. Never infer artwork from a tag, a starter ID or a poll photo. Keep the rank medals beside measured use counts.
 
 ## Editing and delivery
 
@@ -39,15 +31,16 @@ Every app-owned graphic has an editable SVG master in [mobile assets](../../apps
 
 After editing a glyph, sticker or texture, run `python3 scripts/export-ui-icons.py` from the repository root. Commit the master and its generated files together. The repository check runs `python3 scripts/export-ui-icons.py --check` to catch stale files and embedded bitmap layers. The gallery’s local stylesheet embeds the SVGs so the design folder still works when copied on its own.
 
-After changing the halftone master, regenerate its native texture from the repository root.
+The Android Profile tab uses a 420 px export of the star to avoid redrawing the patterned SVG on every switch. Other placements keep the SVG. After changing either master, regenerate the corresponding native artwork from the repository root.
 
 ```sh
+rsvg-convert -w 420 apps/mobile/assets/vectors/star.svg -o apps/mobile/assets/profile-star.png
 magick -background none -density 192 RSVG:apps/mobile/assets/vectors/poster-halftone.svg -strip -define png:compression-level=9 PNG32:apps/mobile/assets/poster-halftone.png
 ```
 
 [Open the editable SVG artboard](../../apps/mobile/assets/vectors/ui-icons.svg). Each named group holds a 24-unit glyph. Keep the rounded caps and joins, the two-unit stroke and generous interior spaces. Reuse existing artwork for shared meanings such as Friends and At home. Device and mock choose ink, muted and action colors from the surrounding surface. The rating control adds a contrasting outline around the yellow fill. Text labels and control states supply accessible names. Decorative SVGs stay out of the accessibility tree.
 
-The [directory seed](../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) and [beta tag expansion](../../db-migrations/src/main/resources/db/migration/V54__expand_template_tags.sql) define the topics. When the directory adds a tag, check the existing vocabulary before commissioning another glyph.
+The [directory seed](../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) and [beta tag expansion](../../db-migrations/src/main/resources/db/migration/V54__expand_template_tags.sql) define the topics. Adding a topic requires no new artwork.
 
 `GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. [Native renderer](../../apps/mobile/src/design-system/icons/gallery-icon.tsx)
 

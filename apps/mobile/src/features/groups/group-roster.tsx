@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import { FlatList, Text, View } from 'react-native';
+import { FlatList, View } from 'react-native';
 import type { GroupSummary } from '@howuliking/api-client';
-import { ActionFooter, Button, Divider, ErrorState, LoadingState, Header, Screen } from '@/design-system/ui';
+import { ActionFooter, AvatarRow, Button, Divider, ErrorState, LoadingState, Header, Screen } from '@/design-system/ui';
 import { api, isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { GalleryBack } from '@/design-system/art';
@@ -53,13 +53,8 @@ export function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () =
         <Header banner="groups" title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />
         {!unavailable && !error && <PageControls page={members} placement="header" section />}
       </>}
-      renderItem={({ item }) => <View style={styles.member}>
-        <ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} size={38} />
-        <View style={styles.tileCopy}>
-          <Text style={styles.memberName}>{item.displayName}</Text>
-          <Text style={styles.detail}>@{item.username}</Text>
-        </View>
-      </View>}
+      renderItem={({ item }) => <AvatarRow style={styles.member} title={item.displayName} detail={`@${item.username}`}
+        leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} size={38} />} />}
       ListFooterComponent={<>
         {unavailable ? <ErrorState message="This group is no longer available."
           action={{ label: 'Back to Groups', onPress: onClose }} />

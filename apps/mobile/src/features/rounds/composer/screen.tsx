@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { Redirect } from 'expo-router';
-import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, FieldError, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading } from '@/design-system/ui';
+import { Button, Dialog, Divider, ErrorState, LoadingState, Header, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading } from '@/design-system/ui';
 import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
 import { DoneButton, exitScreen } from '@/features/navigation/done-button';
 import { QuestionEditor } from '@/features/rounds/question-editor';
-import { AudienceCount, RecipientPicker } from '@/features/rounds/recipient-picker';
+import { AudienceScreen } from './audience-screen';
 import { RoundSendFooter } from '@/features/rounds/round-send-footer';
 import { useSession } from '@/state';
 import { audienceChanged, deliveryUnconfirmed } from '@/features/rounds/round-delivery';
@@ -14,7 +14,7 @@ import { RoundPhotoEditor } from '@/features/rounds/round-photo-editor';
 import { RoundDeadlineField } from '@/features/rounds/round-deadline-field';
 import { useStyles } from './styles';
 import { ReturnToRounds, SentRound } from './sent-round';
-import { MomentFields, MomentPreview, DraftPhotoPreview } from './moment';
+import { MomentFields, MomentPreview } from './moment';
 import { useRoundComposer } from './use-round-composer';
 import { reviewDraft } from './draft-review';
 import { roundActions } from './round-actions';
@@ -37,14 +37,14 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const [editingPhoto, setEditingPhoto] = useState(false);
   const {
     router, selection, sessionId, demoMode, background, draft,
-    choosingAudience, setChoosingAudience, audienceFooterLayout, showMomentErrors,
-    deadlineError, setDeadlineError, showQuestionErrors, showAudienceError,
-    setShowAudienceError, editor, titleField, captionField, audience, audienceState,
-    audienceIssue, remaining, checkAudience, loadFailed, retryLoad, retrySave,
+    choosingAudience, showMomentErrors,
+    deadlineError, setDeadlineError, showQuestionErrors,
+    editor, titleField, captionField, audience,
+    loadFailed, retryLoad, retrySave,
     saveFailed, stage, sendError, sent, observedUpload, photoError, setPhotoError,
     unsavedPhoto, photoEditor, collapsePhoto, photoGesturing, setPhotoGesturing,
     preparingPhoto, returnFromQuestions,
-    templateUnresolved, publishPending, update, closeAudience, updatePhotoEdits,
+    templateUnresolved, publishPending, update, updatePhotoEdits,
     pickPhoto,
   } = state;
 
@@ -211,59 +211,8 @@ function RoundComposer({ accountId }: { accountId: string }) {
     </Screen>
   );
 
-  if (choosingAudience) {
-    const { scrollFooter, measureViewport, measureFooter } = audienceFooterLayout;
-    const actions = (
-      <View onLayout={measureFooter} style={styles.measuredFooter}>
-        <ActionFooter pinned>
-          {audience ? <AudienceCount count={audience.length} remaining={remaining} /> : audienceState === 'checking'
-            ? <Text accessibilityLiveRegion="polite" style={styles.caption}>Checking audience…</Text> : null}
-          {showAudienceError && !audienceIssue && !hasRecipients && <FieldError message="Choose at least one friend." />}
-          <Button label={draft.publishPending ? 'Back to delivery' : audience?.length
-            ? `Send to ${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}` : 'Send round'} testID={testIds.draft.send}
-            disabled={busy || (!draft.publishPending && (audienceState === 'checking' || Boolean(audienceIssue) || templateUnresolved || draft.textRejected))}
-            onPress={() => {
-              if (!draft.publishPending) {
-                if (audienceIssue || !hasRecipients) { setShowAudienceError(true); return; }
-                if (!validateMoment()) { setChoosingAudience(false); return; }
-              }
-              setChoosingAudience(false);
-              if (!draft.publishPending) {
-                if (step === 'moment') update({ step: 'send' });
-                void publish(true);
-              }
-            }} />
-        </ActionFooter>
-      </View>
-    );
-    return <Screen accent="audience">
-      <KeyboardLayout>
-        <View style={styles.audienceLayout} onLayout={measureViewport}>
-          <RecipientPicker expanded audience={draft.publishPending ? undefined : audience} friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
-            intro={<>
-              <ScreenHeader banner="audience" title={draft.audienceReviewRequired ? 'Review audience' : 'Send to'}
-                back={{ onPress: closeAudience }} />
-              <View style={[styles.photoChoice, styles.audiencePhoto]}>
-                {displayedThumb && <DraftPhotoPreview photo={displayedThumb} compact label="Selected round photo" />}
-                <Text style={styles.audienceTitle}>{title}</Text>
-              </View>
-            </>}
-            header={<>
-              {audienceIssue && <Notice message={audienceIssue}
-                action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} />}
-              {draft.audienceReviewRequired && audience ? <>
-                {audience.length ? <Text accessibilityRole="header" style={styles.audienceHeading}>Friends who can receive invites</Text>
-                  : <Text style={styles.note}>Choose at least one friend who can still receive invites.</Text>}
-                {audience.map((friend) => <Text key={friend.id} style={styles.note}>{friend.displayName} · @{friend.username}</Text>)}
-              </> : null}
-            </>}
-            footer={scrollFooter ? actions : undefined}
-            setFriendIds={value => update({ friendIds: value })} setGroupIds={value => update({ groupIds: value })} />
-          {scrollFooter ? null : actions}
-        </View>
-      </KeyboardLayout>
-    </Screen>;
-  }
+  if (choosingAudience) return <AudienceScreen draft={draft} state={state} review={review}
+    validateMoment={validateMoment} publish={publish} />;
 
   return (
     <ScrollScreen accent="newRound" keyboard footer={footer}>

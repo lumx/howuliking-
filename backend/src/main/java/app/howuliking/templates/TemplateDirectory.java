@@ -72,7 +72,7 @@ class TemplateDirectory {
             from balances cross join changes
             """;
     private static final String SUMMARY = """
-            t.id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,
+            t.id,t.cover_id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,
             """ + RATING_COUNT + " as rating_count," + STAR_SUM + " as star_sum," + """
             t.use_count,t.favourite_count+coalesce(d.favourites,0) as favourite_count,
             t.owner_id=:viewer as owned,
@@ -262,7 +262,7 @@ class TemplateDirectory {
                 r.getString("username"),r.getInt("question_count"),r.getInt("rating_count"),r.getLong("star_sum"),
                 r.getInt("favourite_count"),r.getLong("use_count"),r.getBoolean("favourited"),r.getBoolean("saved"),r.getBoolean("owned"),
                 r.getBoolean("listed"),Arrays.asList((String[])r.getArray("tags").getArray()))
-                .privateCopyId(r.getObject("private_copy", UUID.class)).description(r.getString("description")).myRating(r.getObject("my_rating",Integer.class));
+                .coverId(r.getObject("cover_id", UUID.class)).privateCopyId(r.getObject("private_copy", UUID.class)).description(r.getString("description")).myRating(r.getObject("my_rating",Integer.class));
     }
 
     @Transactional

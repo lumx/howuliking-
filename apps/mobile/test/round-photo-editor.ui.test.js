@@ -204,3 +204,32 @@ test('Undo appears when caption editing makes a change and reverts the entire ed
   assert.deepEqual(fixture.committed.at(-1).layers, []);
   assert.equal(fixture.buttons.has('Undo photo edit'), false);
 });
+
+test('60 caption drag frames redraw only the working crop and commit all previews together', async () => {
+  const redraw = await open();
+  await click('Add text to photo');
+  await act(async () => fixture.input.onChangeText('Encore'));
+  await click('Done');
+  const initial = fixture.committed.at(-1).layers[0];
+  const point = { x: initial.x * 360, y: initial.y * 200 };
+  await act(async () => {
+    fixture.pan.onBegin(point);
+    fixture.pan.onActivate(point);
+  });
+  fixture.previews.length = 0;
+  for (let i = 1; i <= 60; i++) {
+    await act(async () => {
+      fixture.pan.onUpdate({ x: point.x + i, y: point.y, changeX: 1, changeY: 0 });
+      assert.equal(redraw(), 1);
+    });
+  }
+  assert.equal(fixture.previews.length, 60);
+  assert.equal(fixture.committed.length, 1);
+  const last = fixture.previews.at(-1).overlays[0];
+  assert.ok(last.x > initial.x);
+  await act(async () => fixture.pan.onFinalize({ ...point, canceled: false }));
+  assert.equal(fixture.committed.length, 2);
+  assert.ok(fixture.previews.slice(-3).every(preview => preview.overlays[0] === last));
+  await click('Undo photo edit');
+  assert.deepEqual(fixture.committed.at(-1).layers, [initial]);
+});

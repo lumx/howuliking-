@@ -23,17 +23,23 @@ jest.doMock("@/prepare-photo", () => {
 
 const fixture = {
   api: {},
-  Paths: { document: 'file:///documents' },
+  Paths: { document: 'file:///documents', cache: 'file:///cache' },
   Platform: { OS: 'ios' },
   File: class {
-    constructor(directory, name) { this.uri = directory + '/' + name; this.exists = true; }
-    async bytes() { return new Uint8Array(10); }
+    constructor(directory, name) { this.uri = directory + '/' + name; this.exists = directory !== 'file:///cache' || name === 'prepared.jpg'; }
+    async write(data, options) {
+      assert.equal(options.encoding, 'base64');
+      assert.equal(data, 'AQID');
+      await setImmediate();
+      this.exists = true;
+    }
+    async bytes() { assert.ok(this.exists); return new Uint8Array(10); }
     createUploadTask(url, { signal, onProgress }) {
       return { uploadAsync: () => fixture.put(url, signal, onProgress) };
     }
   },
 };
-const { prepareUpload, RoundPhotoTransfers, stopPhotoTransfer } = require('../src/photo-uploads.ts');
+const { uploadTemplateCover, prepareUpload, RoundPhotoTransfers, stopPhotoTransfer } = require('../src/photo-uploads.ts');
 const key = '00000000-0000-4000-a000-000000000001';
 const job = (urls, remaining = 60_000) => ({
   id: 'original-reservation', status: 'UPLOADING', uploadUntil: new Date(Date.now() + remaining),
@@ -197,4 +203,18 @@ test('Android reads bytes from unique background work and older native builds ca
   assert.deepEqual(names, ['photo-upload-original-reservation-DETAIL', 'photo-upload-original-reservation-THUMBNAIL']);
   fixture.android = {};
   assert.equal(await transfers.percentUploaded(status.id, sizes), undefined);
+});
+
+test('cover upload finishes writing before hashing and sends no round or avatar intent', async () => {
+  const reserve = fixture.api.reserveMediaUpload;
+  try {
+    fixture.api.reserveMediaUpload = async (id, input, sessionId) => {
+      assert.equal(id, key);
+      assert.equal(sessionId, 'creator');
+      assert.deepEqual(Object.keys(input).sort(), ['detail', 'kind']);
+      assert.equal(input.kind, 'TEMPLATE_COVER');
+      return { status: 'SUCCEEDED', assetId: 'approved' };
+    };
+    assert.equal(await uploadTemplateCover('data:image/jpeg;base64,AQID', key, 'creator'), 'approved');
+  } finally { fixture.api.reserveMediaUpload = reserve; }
 });

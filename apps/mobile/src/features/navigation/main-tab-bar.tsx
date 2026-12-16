@@ -16,7 +16,7 @@ const destinations = [
 ] as const;
 type Destination = typeof destinations[number]['key'];
 
-function DestinationBar({ active, onPress, onLongPress }: {
+export function DestinationBar({ active, onPress, onLongPress }: {
   active: Destination; onPress: (key: Destination) => void; onLongPress?: (key: Destination) => void;
 }) {
   const styles = useStyles();

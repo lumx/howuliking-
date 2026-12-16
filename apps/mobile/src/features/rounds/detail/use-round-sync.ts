@@ -6,20 +6,20 @@ import { useFocusedReload } from '@/use-focused-reload';
 import { ResponseError, type RoundResults } from '@howuliking/api-client';
 import { isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { readPendingBallot } from '@/features/voting/pending-ballot';
+import { useRoundRecovery } from './use-round-recovery';
 import { foregroundPush } from '@/foreground-notifications';
 import { celebrateRound, onRoundCelebrated } from '@/local-round-celebrations';
 import { allVotesIn, justReceivedAllVotes } from '@/features/voting/round-celebration';
-import { invitations } from './model';
 import { type RoundSession } from './use-round-session';
 
 export function useRoundSync(sessionState: RoundSession) {
+  const recover = useRoundRecovery(sessionState);
   const {
-    id, sessionId, accountId, setRound, setResults, setSavedBallot, setCelebrate, setScores,
-    setReviewing, setShowBallots, setBallotsError, requestBallotsRef, reloadResultsRef, unavailable,
-    signInRequired, setInviting, setInviteAttempt, ballotAttemptRef, rememberBallot, setBallotReadFailed,
-    busyNowRef, setOffline, setError, setActionError, setDialog, list, ballotOutcome,
-    currentReadRef, readRetryAtRef, access, watchingRef, confirmVote, clients, clearBallotAttempt,
+    id, sessionId, accountId, setRound, setResults, setSavedBallot, setCelebrate,
+    setShowBallots, setBallotsError, requestBallotsRef, reloadResultsRef, unavailable,
+    signInRequired,
+     setOffline, setError,  setDialog, list, ballotOutcome,
+    currentReadRef, readRetryAtRef, access, watchingRef, confirmVote, clients,
     clearPrivateRound, denyAccess,
   } = sessionState;
 
@@ -174,45 +174,8 @@ export function useRoundSync(sessionState: RoundSession) {
           denyAccess(404);
           return;
         }
-        if (value.role === 'HOST' && !busyNowRef.current) {
-          try {
-            const saved = await invitations.read(accountId, id);
-            if (signal.aborted) return;
-            if (!busyNowRef.current) {
-              setInviteAttempt(saved);
-              if (saved) setInviting(true);
-            }
-          } catch {
-            if (signal.aborted) return;
-            setActionError('Couldn’t check saved invites on this device. Try again before sending.');
-          }
-        }
-        let recoveredVote = false;
-        if (value.role === 'VOTER' && !busyNowRef.current) {
-          if (value.voted || value.status === 'CLOSED') {
-            recoveredVote = Boolean(value.voted && ballotAttemptRef.current);
-            if (ballotAttemptRef.current) setActionError('');
-            clearBallotAttempt();
-            setBallotReadFailed(false);
-            setReviewing(false);
-          } else if (!ballotAttemptRef.current) {
-            try {
-              const pending = await readPendingBallot(accountId, id);
-              if (signal.aborted) return;
-              if (!busyNowRef.current) {
-                setBallotReadFailed(false);
-                if (pending) {
-                  rememberBallot(pending);
-                  setScores(Object.fromEntries(pending.map(({ questionId, score }) => [questionId, score])));
-                  setReviewing(true);
-                }
-              }
-            } catch {
-              if (signal.aborted) return;
-              if (!busyNowRef.current) setBallotReadFailed(true);
-            }
-          }
-        }
+        const recoveredVote = await recover(value, signal);
+        if (signal.aborted) return;
         closed = value.status === 'CLOSED';
         const canReadResults = value.role === 'HOST' || value.voted;
         const bundledResults = canReadResults && !named ? initialResults : undefined;
@@ -306,11 +269,10 @@ export function useRoundSync(sessionState: RoundSession) {
       appState.remove();
     };
   }, [
-    id, sessionId, accountId, setRound, setResults, setSavedBallot, setCelebrate, setScores,
-    setReviewing, setShowBallots, setBallotsError, requestBallotsRef, reloadResultsRef, unavailable,
-    signInRequired, setInviting, setInviteAttempt, ballotAttemptRef, rememberBallot,
-    setBallotReadFailed, busyNowRef, setOffline, setError, setActionError, setDialog, list,
+    recover, id, sessionId, accountId, setRound, setResults, setSavedBallot, setCelebrate,
+    setShowBallots, setBallotsError, requestBallotsRef, reloadResultsRef, unavailable,
+    signInRequired, setOffline, setError, setDialog, list,
     ballotOutcome, currentReadRef, readRetryAtRef, access, watchingRef, confirmVote, clients,
-    clearBallotAttempt, clearPrivateRound, denyAccess,
+    clearPrivateRound, denyAccess,
   ]));
 }

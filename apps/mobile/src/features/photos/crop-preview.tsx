@@ -6,12 +6,12 @@ import { mediaColors, radius } from '@/design-system/tokens';
 import { photoPlacement, type PhotoFrame, type PhotoRect, type PhotoSize } from '@/photo-framing';
 import type { PhotoOverlay } from '@/photo-overlays';
 import type { PhotoStroke } from '@/photo-ink';
-import { photoOverlayPicture } from '@/render-photo-overlays';
+import { photoOverlayPicture, prepareOverlayArtwork } from '@/render-photo-overlays';
 
 const noOverlays: readonly PhotoOverlay[] = [];
 
-function OverlayPreview({ layers, detail, crop, opening, selected, frame, dimensions, stroke }: {
-  layers: readonly PhotoOverlay[]; detail: PhotoRect; crop: PhotoRect; opening: PhotoRect; selected?: string;
+function OverlayPreview({ artworkLayers, layers, detail, crop, opening, selected, frame, dimensions, stroke }: {
+  artworkLayers?: readonly PhotoOverlay[]; layers: readonly PhotoOverlay[]; detail: PhotoRect; crop: PhotoRect; opening: PhotoRect; selected?: string;
   frame?: PhotoFrame; dimensions?: PhotoSize; stroke?: PhotoStroke;
 }) {
   const { x, y, width, height } = opening;
@@ -25,11 +25,15 @@ function OverlayPreview({ layers, detail, crop, opening, selected, frame, dimens
   const liveInk = useMemo(() => stroke && placement
     ? photoOverlayPicture(noOverlays, detail, crop, { width, height }, undefined, { strokes: [stroke], placement }) : undefined,
   [crop, detail, height, placement, stroke, width]);
-  const captions = useMemo(() => layers.length ? photoOverlayPicture(layers, detail, crop, { width, height }, selected) : undefined,
-    [crop, detail, height, layers, selected, width]);
-  useEffect(() => () => inkPicture?.dispose(), [inkPicture]);
-  useEffect(() => () => liveInk?.dispose(), [liveInk]);
+  const prepared = useMemo(() => artworkLayers && prepareOverlayArtwork(artworkLayers, detail), [artworkLayers, detail]);
+  const captions = useMemo(() => layers.length ? photoOverlayPicture(layers, detail, crop, { width, height }, selected, undefined, prepared) : undefined,
+    [crop, detail, height, layers, prepared, selected, width]);
+  // The pictures change independently. A moving caption must not release
+  // static ink or the paragraph artwork shared by subsequent frames.
   useEffect(() => () => captions?.dispose(), [captions]);
+  useEffect(() => () => liveInk?.dispose(), [liveInk]);
+  useEffect(() => () => inkPicture?.dispose(), [inkPicture]);
+  useEffect(() => () => prepared?.dispose(), [prepared]);
   const canvas = useMemo(() => ({ position: 'absolute' as const, left: x, top: y, width, height }), [x, y, width, height]);
   return <Canvas style={canvas}>
     {inkPicture && <Picture picture={inkPicture} />}
@@ -76,9 +80,9 @@ export const PhotoLayer = memo(function PhotoLayer({ uri, dimensions, crop, open
   return <Image accessible={false} source={{ uri }} resizeMode="stretch" style={placement} />;
 });
 
-export const CropPreview = memo(function CropPreview({ uri, dimensions, crop, width, label, circle = false, cornerRadius = radius.surface, frame, overlays, detail = crop, selected, stroke }: {
+export const CropPreview = memo(function CropPreview({ uri, dimensions, crop, width, label, circle = false, cornerRadius = radius.surface, frame, overlays, artworkLayers, detail = crop, selected, stroke }: {
   uri: string; dimensions: PhotoSize; crop: PhotoRect; width: number; label?: string; circle?: boolean; cornerRadius?: number;
-  frame?: PhotoFrame; overlays?: readonly PhotoOverlay[]; detail?: PhotoRect; selected?: string; stroke?: PhotoStroke;
+  frame?: PhotoFrame; artworkLayers?: readonly PhotoOverlay[]; overlays?: readonly PhotoOverlay[]; detail?: PhotoRect; selected?: string; stroke?: PhotoStroke;
 }) {
   const height = crop.height * width / crop.width;
   const opening = useMemo(() => ({ x: 0, y: 0, width, height }), [width, height]);
@@ -87,7 +91,7 @@ export const CropPreview = memo(function CropPreview({ uri, dimensions, crop, wi
   }), [width, height, circle, cornerRadius]);
   return <View accessible={Boolean(label)} accessibilityRole={label ? 'image' : undefined} accessibilityLabel={label} style={previewStyle}>
     <PhotoLayer uri={uri} dimensions={dimensions} crop={crop} frame={frame} opening={opening} />
-    {(Boolean(overlays?.length || frame?.ink?.length) || stroke) && <OverlayPreview layers={overlays ?? noOverlays} detail={detail}
+    {(Boolean(overlays?.length || frame?.ink?.length) || stroke) && <OverlayPreview artworkLayers={artworkLayers} layers={overlays ?? noOverlays} detail={detail}
       crop={crop} opening={opening} frame={frame} dimensions={dimensions} selected={selected} stroke={stroke} />}
   </View>;
 });

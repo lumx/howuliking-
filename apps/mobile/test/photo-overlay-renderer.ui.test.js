@@ -23,8 +23,8 @@ jest.doMock("@shopify/react-native-skia", () => {
         pushStyle: style => record('style', style),
         addText: text => record('text', text),
         build: () => ({
-          layout() {}, getHeight: () => 100, getLongestLine: () => 200,
-          paint: (_, x, y) => record('caption', x, y), dispose() {},
+          layout() { fixture.layout?.(); }, getHeight: () => 100, getLongestLine: () => 200,
+          paint: (_, x, y) => record('caption', x, y), dispose() { record('release'); },
         }),
       }) },
       SVG: { MakeFromString: svg => svg },
@@ -101,4 +101,41 @@ test('source-relative ink follows rotation and the same drawing is rendered into
   assert.ok(fixture.operations.some(([name, angle]) => name === 'rotate' && angle === 90));
   assert.equal(fixture.operations.filter(([name]) => name === 'lineTo').length, 3);
   assert.ok(fixture.operations.some(([name]) => name === 'drawPath'));
+});
+
+test('dragging a stack reuses its paragraphs and releases them at the end of the gesture', () => {
+  globalThis.fixture = { operations: [] };
+  const { prepareOverlayArtwork } = require('../src/render-photo-overlays');
+  const prepared = prepareOverlayArtwork(layers, detail);
+  for (let frame = 0; frame < 60; frame++) {
+    const moved = layers.map(layer => ({ ...layer, x: layer.x + frame / 600, rotation: frame }));
+    photoOverlayPicture(moved, detail, detail, detail, 'caption', undefined, prepared).dispose();
+  }
+  assert.equal(fixture.operations.filter(([op]) => op === 'text').length, 2);
+  assert.equal(fixture.operations.filter(([op]) => op === 'caption').length, 120);
+  prepared.dispose();
+  assert.equal(prepared.items.size, 0);
+  assert.equal(fixture.operations.filter(([op]) => op === 'release').length, 2);
+});
+
+test('preparing repeated layer ids releases replaced artwork and is idempotent', () => {
+  globalThis.fixture = { operations: [] };
+  const { prepareOverlayArtwork } = require('../src/render-photo-overlays');
+  const prepared = prepareOverlayArtwork([layers[0], { ...layers[0], text: 'Replacement' }], detail);
+  assert.equal(prepared.items.size, 1);
+  assert.equal(fixture.operations.filter(([op]) => op === 'release').length, 1);
+  prepared.dispose();
+  prepared.dispose();
+  assert.equal(fixture.operations.filter(([op]) => op === 'release').length, 2);
+  assert.equal(prepared.items.size, 0);
+});
+
+test('failed caption layout releases the current and previously prepared paragraphs', () => {
+  const { prepareOverlayArtwork } = require('../src/render-photo-overlays');
+  let layouts = 0;
+  globalThis.fixture = { operations: [], layout() {
+    if (++layouts === 2) throw new Error('layout failed');
+  } };
+  assert.throws(() => prepareOverlayArtwork(layers, detail), /layout failed/);
+  assert.equal(fixture.operations.filter(([op]) => op === 'release').length, 2);
 });

@@ -34,6 +34,9 @@ function parseEntry(contents: string, id: string): PhoneTemplate | undefined {
         q && typeof q.id === 'string' && typeof q.prompt === 'string' && Number.isInteger(q.position))
       || (item.tagIds != null && !(Array.isArray(item.tagIds) && item.tagIds.every(t => typeof t === 'string')))
       || ![item.description, item.sourceId, item.sourceShareId].every(v => v == null || typeof v === 'string')) return;
+  if (typeof item.localCover !== 'string' || item.localCover.length > 132_000 ||
+      !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(item.localCover)) delete item.localCover;
+  delete item.coverId;
   return item as PhoneTemplate;
 }
 

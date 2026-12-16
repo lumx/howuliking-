@@ -10,6 +10,9 @@ Start with [setup and GitHub Actions](../README.md). Develop against the Linux w
 | --- | --- |
 | Understand a feature | [Product brief](../PRODUCT_BRIEF.md) · [Mobile design](design/README.md) · [Open work](../TODO.md) |
 | Run a client or troubleshoot sign-in | [Client setup](../README.md#connect-a-local-client) · [Signed smoke](development.md#signed-local-smoke) · [Token checks](../TOKEN_HANDLING_PLAN.md) |
+| Trace a mobile request or resume a send | [Mobile state and recovery](../ARCHITECTURE_REVIEW.md#mobile-state-and-recovery) · [Photo uploads](media.md#photo-uploads-and-storage) |
+| Test a mobile journey | [Device checks](development.md#native-journeys) · [Visual comparisons](design/native-visual-checks.md) |
+| Roll out template covers | [Schema, access and revocation checks](runbooks/template-directory.md#template-covers) |
 | Investigate a request | [Logs, graphs and traces](development.md#local-observability) · [Configuration](configuration.md) |
 | Change a service | [Architecture](../ARCHITECTURE_REVIEW.md) · [Diagrams](diagrams/README.md) · [API generation](development.md#api-contract-and-code-generation) · [Media](media.md) |
 | Check a change | [Local verification](../README.md#verify) · [CI workflow](../.github/workflows/checks.yml) |

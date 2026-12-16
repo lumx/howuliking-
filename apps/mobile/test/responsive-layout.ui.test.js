@@ -44,12 +44,12 @@ jest.doMock("react-native", () => {
     } }, TextInput, Text, ScrollView, Pressable, View };
 });
 jest.doMock("react-native-safe-area-context", () => ({
-  SafeAreaView: ({ children, edges }) => { fixture.nativeEdges = edges; return children; },
+  SafeAreaView: ({ children, edges, style }) => { fixture.nativeEdges = edges; fixture.modalStyle = style; return children; },
   useSafeAreaInsets: () => fixture.insets ?? { top: 0, bottom: 0, left: 0, right: 0 },
 }));
 jest.doMock("@/design-system/tokens", () => {
   const bannerInk = "#211B2B", themedStyles = factory => () => factory(useColors()),
-    useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
+    useColors = () => ({ canvas: '#141415', goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
       muted: '#C3C2CA', paper: '#282832', line: '#51505B', danger: '#FFADB6', dangerSoft: '#492C34' }),
     listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10, surface: 12}, spacing = {xs: 4, sm: 8, md: 16, lg: 24},
     typography = { button: { fontSize: 15, lineHeight: 20 }, item: { lineHeight: 22 }, caption: { lineHeight: 19 } };
@@ -75,7 +75,8 @@ test('new screen shells get the measured insets on their first render', async ()
     fixture.screenFrames = [];
     const mounted = await mountProvider(Shell, () => null, { accessibilityViewIsModal: true, ...props });
     await mounted.close();
-    const [{ paddingTop, paddingBottom, paddingStart, paddingEnd }] = fixture.screenFrames;
+    const [{ paddingTop, paddingBottom, paddingStart, paddingEnd, backgroundColor }] = fixture.screenFrames;
+    assert.equal(backgroundColor, undefined);
     return [paddingTop, paddingBottom, paddingStart, paddingEnd];
   }
 
@@ -88,6 +89,7 @@ test('new screen shells get the measured insets on their first render', async ()
 
   await mountProvider(() => createElement(ScreenModal, null, createElement(Screen)), () => null);
   assert.deepEqual(fixture.nativeEdges, ['top', 'left', 'right', 'bottom']);
+  assert.equal(fixture.modalStyle.backgroundColor, '#141415');
 });
 
 test('search shares the form field frame and aligns its icons on the same row', async () => {

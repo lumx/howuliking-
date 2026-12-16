@@ -1,0 +1,32 @@
+appId: com.howuliking.app.local
+name: Create a phone template with a separate cover and remove it
+---
+- openLink: howuliking-local://templates
+- tapOn: New template
+- tapOn: A night out
+- inputText: ${templateName}
+- hideKeyboard
+- tapOn: Add cover photo
+- tapOn: ${fixturePhoto}
+- runFlow:
+    when:
+      platform: Android
+      visible: Done
+    commands:
+      - tapOn: Done
+- tapOn: ${cropConfirm}
+- assertVisible: Change cover
+- tapOn: Question 1
+- inputText: Favourite stop?
+- hideKeyboard
+- tapOn: Save template
+- assertVisible: Template preview
+- assertVisible: ${templateName}
+- tapOn: Back to Templates
+- tapOn: Options for ${templateName}
+- tapOn: Edit template
+- tapOn: Remove cover
+- assertVisible: Add cover photo
+- tapOn: Save template
+- assertVisible: Template preview
+- assertVisible: Favourite stop\?

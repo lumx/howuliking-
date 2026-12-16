@@ -1,28 +1,29 @@
+import { useFeedExpiration } from '@/features/feed/use-feed-expiration';
 import { failedOffline, offlineMessage } from '@/load-feedback';
-import { backgroundRetryAt, privateViewTiming, searchDebounceMs } from '@/client-policy';
+import { backgroundRetryAt, searchDebounceMs } from '@/client-policy';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { addNetworkStateListener, getNetworkStateAsync } from 'expo-network';
 import {
-  ActivityApi, ResponseError, RoundsApi, type ActivityFeedView, type ActivityItem, type ActivityPage,
-  type ApiResponse, type ListActivityFeedRequest, type ListRoundsRequest, type RoundCard, type RoundPage,
+  ActivityApi, ResponseError, RoundsApi, type ActivityFeedView, type ActivityPage,
+  type ApiResponse, type ListActivityFeedRequest, type ListRoundsRequest, type RoundPage,
 } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { defaultRoundFilters, defaultVotingFilters, type HomeFilters, type HomeView, type RoundFilters } from '@/home-filters';
+import { defaultRoundFilters, defaultVotingFilters, type HomeFilters, type HomeView } from '@/home-filters';
 import { FeedPageError, feedItems, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, type FeedPage } from '@/feed-pages';
-import { demoFeedItems, type DemoRoundCard } from './demo-data.ts';
+import { demoFeedItems } from './demo-data.ts';
 import { useData, useSession } from '@/state';
 import { useRoundUpload } from '@/round-upload';
+import { feedSections, type FeedItem, type FeedRound, type FeedSection } from '@/features/feed/feed-sections';
 
-const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+export type { FeedItem, FeedSection } from '@/features/feed/feed-sections';
+
 const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export type ActivityView = 'active' | 'notifications' | 'submitted';
 type FeedView = HomeView | ActivityView;
-type FeedRound = RoundCard | DemoRoundCard;
-export type FeedItem = FeedRound | ActivityItem;
 type FeedPageMode = 'refresh' | 'poll' | 'more';
 type FeedError = {
   kind: 'initial' | 'refresh' | 'more' | 'denied';
@@ -36,7 +37,6 @@ type FeedWindow = {
   error?: FeedError;
 };
 type FeedWindows = Partial<Record<FeedView, FeedWindow>>;
-export type FeedSection = { title: string; data: FeedItem[] };
 type FeedViewport = { key: string; visible: Set<string> };
 
 const activityOptions = {
@@ -58,10 +58,10 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
   const activeKey = useRef<string>(undefined);
   const recheckVisible = useRef(false);
   const [markedReadAt, setMarkedReadAt] = useState<string>();
-  const [rowRevision, redrawVisibleRows] = useState(0);
   const { sessionId, demoMode } = useSession();
   const { demoRounds, hideDemoRound } = useData();
   const { roundId } = useRoundUpload();
+  const previousReceipt = useRef(roundId);
   const [pendingKey, setPendingKey] = useState<string>();
   const [windows, setWindows] = useState<FeedWindows>({});
   const [accessRevision, setAccessRevision] = useState(0);
@@ -277,7 +277,10 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
   }, [claimInboxOpening, demoMode, load, q]));
 
   useEffect(() => {
-    if (showingRounds && roundId) void load('refresh', focus.current?.signal);
+    // Focus and filter changes already schedule a read. Only a new receipt needs an extra refresh.
+    const published = roundId && previousReceipt.current !== roundId;
+    previousReceipt.current = roundId;
+    if (showingRounds && published) void load('refresh', focus.current?.signal);
   }, [load, roundId, showingRounds]);
 
   const changeVisibility = useCallback(async (round: FeedRound) => {
@@ -313,59 +316,13 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
 
   const current = windows[view]?.key === key && !demoMode ? windows[view] : undefined;
   const retryAt = current?.error?.retryAt;
-  useEffect(() => {
-    if (retryAt === undefined) return;
-    const deadline = retryAt;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function releaseRetry() {
-      const remaining = deadline - Date.now();
-      if (remaining > 0) timer = setTimeout(releaseRetry, Math.min(remaining, 2_147_483_647));
-      else redrawVisibleRows(value => value + 1);
-    }
-    releaseRetry();
-    return () => clearTimeout(timer);
-  }, [retryAt]);
-  useFocusEffect(useCallback(() => {
-    if (!current?.pages) return;
-    const deadlines = [...new Set(current.pages.map(page => (page.verifiedAt ?? 0) + privateViewTiming.maxAgeMs))].sort((a, b) => a - b);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function schedule() {
-      const now = performance.now();
-      const next = deadlines.find(deadline => deadline > now);
-      if (next !== undefined) timer = setTimeout(() => {
-        redrawVisibleRows(value => value + 1);
-        schedule();
-      }, Math.ceil(next - now));
-    }
-    schedule();
-    return () => clearTimeout(timer);
-  }, [current?.pages]));
-
+  const { verified, rowRevision, redrawVisibleRows } = useFeedExpiration(current?.pages, retryAt);
   const sections = useMemo<FeedSection[]>(() => {
     const items = demoMode ? demoFeedItems(demoRounds, view, q, homeFilters)
       : feedItems(current?.pages ?? []);
-    if (!items.length) return [];
-    if (!showingRounds || (sort === 'DATE' && month !== undefined)) return [{ title: '', data: items }];
-    const groups = new Map<string, FeedRound[]>();
-    for (const round of items) {
-      if ('kind' in round) continue;
-      const label = heading(round, sort);
-      const group = groups.get(label);
-      if (group) group.push(round);
-      else groups.set(label, [round]);
-    }
-    return [...groups].map(([title, data]) => ({ title, data }));
+    return feedSections(items, showingRounds, sort, month);
   }, [current, demoMode, demoRounds, homeFilters, month, q, showingRounds, sort, view]);
 
-  const verified = useMemo(() => {
-    const times = new Map<string, number>();
-    for (const page of current?.pages ?? []) {
-      for (const item of page.items) {
-        if (!times.has(item.id) && page.verifiedAt !== undefined) times.set(item.id, page.verifiedAt);
-      }
-    }
-    return times;
-  }, [current?.pages]);
   const getViewport = () => {
     if (activeKey.current !== key) return undefined;
     return viewports.current[view] ??= { key, visible: new Set() };
@@ -418,19 +375,4 @@ async function fetchPage(
     if (error instanceof ResponseError && error.response.status === 304) return;
     throw error;
   }
-}
-
-function heading(round: FeedRound, sort: RoundFilters['sort']) {
-  if (sort === 'DATE') return monthYear.format(round.openedAt);
-  if (sort === 'COMPLETION') {
-    if (round.invitedCount === 0) return 'No tracked invites';
-    const percent = Math.floor(100 * round.votedCount / round.invitedCount);
-    if (percent >= 100) return '100%';
-    const lower = Math.floor(percent / 10) * 10;
-    return `${lower}–${lower + 9}%`;
-  }
-  if (round.average == null) return 'No ratings yet';
-  if (round.average === 5) return '5.0 stars';
-  const lower = Math.floor(round.average * 2) / 2;
-  return `${lower.toFixed(1)}–${(lower + 0.4).toFixed(1)} stars`;
 }

@@ -32,7 +32,7 @@ jest.doMock("@howuliking/api-client", () => {
 jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.response?.status === 403 ? 403 : undefined, describeApiError: (...args) => fixture.describe(...args) }));
 jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session", demoMode: Boolean(fixture.demoRounds) }), useData: () => ({ demoRounds: fixture.demoRounds, hideDemoRound: fixture.hideDemoRound }) }));
-jest.doMock("@/round-upload", () => ({ useRoundUpload: () => ({}) }));
+jest.doMock("@/round-upload", () => ({ useRoundUpload: () => ({ roundId: fixture.roundId }) }));
 const { useHomeFeed } = require('../src/use-home-feed.ts');
 const { ResponseError } = require('@howuliking/api-client');
 
@@ -124,6 +124,26 @@ async function openHome() {
     }),
   };
 }
+
+test('a saved upload receipt does not bypass search debounce or duplicate My rounds requests', async () => {
+  fixture.roundId = 'published';
+  try {
+    const home = await openHome();
+    await home.advance(0);
+    await home.switchTo('rounds');
+    await home.advance(1);
+    assert.equal(home.calls.filter(call => call.view === 'rounds').length, 1);
+    await act(async () => home.feed.setSearch('pizza'));
+    assert.equal(home.calls.filter(call => call.q === 'pizza').length, 0);
+    await home.advance(1000);
+    assert.equal(home.calls.filter(call => call.q === 'pizza').length, 1);
+    fixture.roundId = 'next-round';
+    await home.setFilters({ ...defaultRoundFilters });
+    assert.equal(home.calls.filter(call => call.q === 'pizza').length, 2);
+  } finally {
+    fixture.roundId = undefined;
+  }
+});
 
 test('Home keeps each segment’s loaded pages and visible rows, with independent search and filter scopes', async () => {
   const home = await openHome();

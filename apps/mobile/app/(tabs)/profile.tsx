@@ -2,7 +2,7 @@ import { ActionRow, Divider, GalleryIcon, RowGroup, ScrollScreen } from '@/desig
 import { useRouter } from 'expo-router';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
-import { PosterHalftone, Sticker } from '@/design-system/art';
+import { PosterHalftone, ProfileStar } from '@/design-system/art';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { useSession } from '@/state';
 import { bannerFills, bannerInk, profileCardColors, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
@@ -42,7 +42,7 @@ export default function Profile() {
         <View pointerEvents="none" style={styles.shadow} />
         <View style={styles.poster}>
           <PosterHalftone />
-          <Sticker kind="star" size={starSize} style={[styles.star, stack && styles.compactStar]} />
+          <ProfileStar size={starSize} style={[styles.star, stack && styles.compactStar]} />
           <View style={styles.identityTop}>
             {user.avatarId && sessionId ? <ProfileAvatar label={name} assetId={user.avatarId} sessionId={sessionId} size={42} /> :
               <View style={styles.avatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

@@ -9,10 +9,10 @@ name: Submit zero and recover the saved ballot after relaunch
     id: auth-verify
 - scrollUntilVisible:
     element:
-      id: round-ballot-question-1-score-0
+      id: round-ballot-question-1-score-2
     direction: DOWN
 - tapOn:
-    id: round-ballot-question-1-score-0
+    id: round-ballot-question-1-score-2
 - scrollUntilVisible:
     element:
       id: round-ballot-question-2-score-5
@@ -25,6 +25,24 @@ name: Submit zero and recover the saved ballot after relaunch
     direction: DOWN
 - tapOn:
     id: round-ballot-question-3-score-4
+- scrollUntilVisible:
+    element:
+      id: round-ballot-review
+    direction: DOWN
+- tapOn:
+    id: round-ballot-review
+- scrollUntilVisible:
+    element:
+      id: round-ballot-edit
+    direction: DOWN
+- tapOn:
+    id: round-ballot-edit
+- scrollUntilVisible:
+    element:
+      id: round-ballot-question-1-score-0
+    direction: UP
+- tapOn:
+    id: round-ballot-question-1-score-0
 - scrollUntilVisible:
     element:
       id: round-ballot-review

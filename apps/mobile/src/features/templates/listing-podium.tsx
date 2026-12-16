@@ -22,11 +22,11 @@ type HighlightProps = PropsWithChildren<{
 }>;
 
 const medals = {
-  1: { sticker: 'gold-medal', paper: '#FCEDBA', edge: '#CCAA61', thumbnail: '#F6D778' },
-  2: { sticker: 'silver-medal', paper: '#E5EBF5', edge: '#A9B6CA', thumbnail: '#CDD9EB' },
-  3: { sticker: 'bronze-medal', paper: '#F5DCCD', edge: '#C1927A', thumbnail: '#E9BDA4' },
+  1: { sticker: 'gold-medal', paper: '#FCEDBA', edge: '#CCAA61' },
+  2: { sticker: 'silver-medal', paper: '#E5EBF5', edge: '#A9B6CA' },
+  3: { sticker: 'bronze-medal', paper: '#F5DCCD', edge: '#C1927A' },
 } as const;
-const libraryPaper = { paper: '#E4EFFA', edge: '#A1B8D1', thumbnail: '#CBDFF2' };
+const libraryPaper = { paper: '#E4EFFA', edge: '#A1B8D1' };
 const artworkSizes = { 1: 64, 2: 48, 3: undefined } as const;
 const { posterInk } = templateColors;
 const chevronSize = 16;
@@ -49,7 +49,8 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   const trailingChevron = !libraryPreview && !inlineChevron && !edgeChevron;
   const ink = templatePosterInk(position, useCount);
   const palette = useCount === undefined ? libraryPaper : medals[position];
-  const rowStyle = position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
+  const hasCover = Boolean(template.coverId || template.localCover);
+  const rowStyle = libraryPreview && !hasCover && position !== 3 ? styles.textHighlight : position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
   const chevron = <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'}
     size={chevronSize} color={ink ?? colors.muted} />;
 
@@ -73,9 +74,8 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
       {typeof detail === 'string' ? <Text style={[styles.detail, ink && styles.posterText]}>{detail}</Text> : detail}
       {children}
     </View>
-    {(!compact || trailingChevron) && <View style={styles.trailing}>
-      {!compact && <TemplateThumbnail template={template} size={artworkSizes[position]}
-        backingColor={ink ? palette.thumbnail : undefined} />}
+    {((!compact && hasCover) || trailingChevron) && <View style={styles.trailing}>
+      {!compact && <TemplateThumbnail template={template} size={artworkSizes[position]} />}
       {trailingChevron && chevron}
     </View>}
   </View>;
@@ -121,6 +121,7 @@ const useStyles = themedStyles(colors => ({
   previewContent: { paddingEnd: 0 },
   withEdgeChevron: { paddingEnd: spacing.xs },
   poster: { borderRadius: radius.surface, borderWidth: 1 },
+  textHighlight: { minHeight: 80 },
   first: { minHeight: 128 },
   second: { minHeight: 96 },
   third: { minHeight: 64, borderRadius: 2 },

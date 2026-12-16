@@ -1,6 +1,6 @@
 import { GalleryIcon, type GalleryIconName } from './gallery-icon';
 import { useState, type ReactElement } from 'react';
-import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import illustrations from '../../../assets/illustrations.json';
 import { bannerFills, bannerInk, radius, themedStyles, useColors } from '../tokens';
@@ -17,6 +17,13 @@ export function Sticker({ kind, size, style }: { kind: StickerKind; size: number
     style={[{ width: size, height: size }, style]}>
     <Illustration kind={kind} />
   </View>;
+}
+
+// Android recreates the patterned SVG bitmap whenever the Profile tab reattaches.
+export function ProfileStar({ size, style }: { size: number; style: StyleProp<ImageStyle> }) {
+  if (Platform.OS !== 'android') return <Sticker kind="star" size={size} style={style} />;
+  return <Image source={require('../../../assets/profile-star.png')} fadeDuration={0} pointerEvents="none"
+    accessible={false} importantForAccessibility="no-hide-descendants" style={[style, { width: size, height: size }]} />;
 }
 
 export function PosterHalftone() {

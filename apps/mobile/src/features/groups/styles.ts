@@ -12,6 +12,5 @@ export const useStyles = themedStyles((colors) => ({
   tileCopy: { flex: 1 },
   groupName: { ...typography.section, letterSpacing: -0.55, color: colors.ink },
   detail: { ...typography.caption, color: colors.muted },
-  member: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, minHeight: 53 },
-  memberName: { ...typography.item, color: colors.ink },
+  member: { ...listRowInsets, paddingVertical: 7, minHeight: 53 },
 }));

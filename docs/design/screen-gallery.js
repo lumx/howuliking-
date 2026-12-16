@@ -106,15 +106,15 @@ function templateHighlight(pack,position,action,detail,attrs="",ranking){
  return '<button class="template-highlight'+paper+'" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
    (ranking?.uses?'<small class="highlight-rank"><span class="visually-hidden">Rank '+position+', </span>'+sticker(templateMedals[position-1])+
     '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong>'+(ranking?.metadata??'<small>'+esc(metadata)+'</small>')+
-   (ranking?.rateCue??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
+   (ranking?.rateCue??'')+'</span>'+templateArt(pack,'highlight-art')+
    (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':icon('chev'))+'</button>';
 }
 const directoryExamples=[
- {...directoryPack,author:'mika',art:'dice',uses:42,score:49/11,ratingCount:11,tags:['Games','Friends']},
+ {...directoryPack,author:'mika',uses:42,score:49/11,ratingCount:11,tags:['Games','Friends']},
  {...packs[1],id:'kitchen',title:'Kitchen experiment',author:'lou',uses:28,score:4.8,ratingCount:5,tags:['Cooking','Food']},
  {...packs[0],id:'karaoke',title:'Karaoke',author:'jo',uses:13,score:4.5,ratingCount:2,tags:['Friends']},
- {id:'brunch',title:'Sunday brunch',author:'nia',topic:'brunch',prompts:packs[1].prompts,uses:5,tags:['Brunch','Food']},
- {id:'impressions',title:'First impressions',topic:'friends',prompts:packs[2].prompts,uses:0,tags:['Friends']},
+ {id:'brunch',title:'Sunday brunch',author:'nia',prompts:packs[1].prompts,uses:5,tags:['Brunch','Food']},
+ {id:'impressions',title:'First impressions',prompts:packs[2].prompts,uses:0,tags:['Friends']},
 ];
 const directorySorts=['Best match','Newest','Top rated','Most used'];
 const directoryMinimumRatings=[1,1.5,2,2.5,3,3.5,4,4.5,5];
@@ -171,7 +171,7 @@ function galleryDirectory(v,q){
   const rateAction=open?'':favourites?'View questions':p.id===v.personalTemplate?.id?'':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
   const rateCue=rateAction?'<small class="directory-rate-action">'+rateAction+'</small>':'';
   const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong>'+
-   metadata+(showUses?'<small>'+uses+'</small>':'')+rateCue+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
+   metadata+(showUses?'<small>'+uses+'</small>':'')+rateCue+'</span>'+templateArt(p,'highlight-art')+'</button>';
   const chevron=rank?'':button(icon(open?'up':'chev'),action,'directory-chevron','tabindex="-1" aria-hidden="true"');
   const authorLink=p.author?button('@'+esc(p.author),'searchDirectoryAuthor-'+esc(p.author),'ghost'):'';
   return '<article class="directory-card'+(rank?'':' plain-row')+'"><div class="template-listing'+paper+'" '+
@@ -212,7 +212,7 @@ function templateSortDialog(v){
   '<section class="directory-tag-section"><div class="spaced"><h4>Filter by tag</h4><span class="sub">'+v.directoryTags.length+' of 3 selected</span></div>'+
   directoryTagGroups.map(([group,tags])=>'<p class="sub">'+group+'</p><div class="mock-tags">'+tags.map(tag=>{
    const active=v.directoryTags.includes(tag);
-   return button(icon(active?'check':tag.toLowerCase())+tag,'directoryTag-'+tag,'secondary filter-chip','aria-pressed="'+active+'"'+
+   return button((active?icon('check'):'')+tag,'directoryTag-'+tag,'secondary filter-chip','aria-pressed="'+active+'"'+
     (!active&&v.directoryTags.length===3?' disabled':''));
   }).join('')+'</div>').join('')+'</section></div><div class="form-actions">'+button('Done','closeDirectorySort','secondary')+'</div></div></div>';
 }
@@ -398,7 +398,7 @@ function templateEditor(v){
   '<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('');
  const detailFields=formField(v,'Short description'+(listed?' (required)':''),v.templateDescription,'templateDescription')+
   button(v.templateTags.length?'Edit tags':'Choose tags','editTemplateTags','secondary')+
-  (v.templateTagsOpen?'<div class="mock-tags">'+['food','friends','cooking'].map(tag=>button(icon(v.templateTags.includes(tag)?'check':tag)+tag,'templateTag-'+tag,'secondary filter-chip',
+  (v.templateTagsOpen?'<div class="mock-tags">'+['food','friends','cooking'].map(tag=>button((v.templateTags.includes(tag)?icon('check'):'')+tag,'templateTag-'+tag,'secondary filter-chip',
    'aria-pressed="'+v.templateTags.includes(tag)+'"')).join('')+'</div>':v.templateTags.length?'<p class="sub">'+v.templateTags.map(esc).join(' · ')+'</p>':'');
  return glyphBanner(editing?'Edit template':'New template','sheets')+'<div class="template-form">'+formField(v,'Name (required)',v.templateName,'templateName')+
   templateGroup('Questions','<div>'+questionFields(v,'templateQ',v.templateQuestions)+button(icon('plus')+'Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+'</div>')+

@@ -1,5 +1,5 @@
 import { type PropsWithChildren, useContext } from 'react';
-import { I18nManager, View, type StyleProp, type ViewStyle } from 'react-native';
+import { I18nManager, Platform, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackScope } from '../feedback/feedback';
 import { sectionFill, type BannerSection } from '../icons/gallery-art';
@@ -33,7 +33,7 @@ export function Screen({ children, style, tab, bottomActions, accent, mainAccent
 
   // Use the navigator's measured insets in the first layout of every route. Native modals have their own window.
   return <ScreenAccent.Provider value={fill}>
-    {inModal ? <SafeAreaView edges={tab ? tabEdges : screenEdges} accessibilityViewIsModal={accessibilityViewIsModal} style={styles.screen}>
+    {inModal ? <SafeAreaView edges={tab ? tabEdges : screenEdges} accessibilityViewIsModal={accessibilityViewIsModal} style={styles.modalScreen}>
       {content}
     </SafeAreaView> : <View accessibilityViewIsModal={accessibilityViewIsModal}
       style={[styles.screen, { paddingTop: top, paddingBottom: tab ? 0 : bottom, paddingStart: start, paddingEnd: end }]}>
@@ -43,7 +43,9 @@ export function Screen({ children, style, tab, bottomActions, accent, mainAccent
 }
 
 const useStyles = themedStyles(colors => ({
-  screen: { flex: 1, backgroundColor: colors.canvas },
+  // Android route surfaces already paint the canvas. A native modal owns a separate window.
+  screen: { flex: 1, backgroundColor: Platform.OS === 'android' ? undefined : colors.canvas },
+  modalScreen: { flex: 1, backgroundColor: colors.canvas },
   screenContent: { flex: 1, minWidth: 0, paddingHorizontal: spacing.md },
   bottomActions: { paddingBottom: spacing.sm },
 }));

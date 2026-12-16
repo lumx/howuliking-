@@ -96,18 +96,15 @@
 .template-highlight[data-position="2"] strong{font-size:19px;line-height:25px;letter-spacing:-.2px}
 .template-highlight small,.directory-compact small{font-size:14px;line-height:19px}
 .highlight-art{width:32px;height:32px;display:grid;place-items:center;flex-shrink:0;border-radius:8px;background:var(--lav);color:#211b2b}
-.template-paper .highlight-art{background:var(--template-art-paper);border:2px solid #fffcf0;transform:rotate(-6deg)}
 .template-highlight[data-position="1"] .highlight-art{width:64px;height:64px}
 .template-highlight[data-position="2"] .highlight-art{width:48px;height:48px}
 .gallery .template{min-height:48px;gap:8px;padding-inline:8px}
-.gallery .template > :nth-child(2){order:-1;flex:1;min-width:0;overflow-wrap:anywhere}
+.gallery .template > .template-copy{order:-1;flex:1;min-width:0;overflow-wrap:anywhere}
 .gallery .template small{font-size:14px;line-height:19px;margin-top:4px}
 .gallery .miniart{width:32px;height:32px;border-radius:6px}
-.gallery .miniart .sticker{width:28px}
 .gallery .cover{min-height:144px;padding:16px;justify-content:center;border-radius:12px}
 .gallery .cover .coverTitle{font-size:22px;line-height:28px;letter-spacing:-.2px;font-weight:800;margin-bottom:4px}
-.gallery .cover .sticker{width:min(34%,88px);top:50%;right:16px;transform:translateY(-50%) rotate(5deg)}
-.gallery .cover:has(.sticker) .coverTitle{max-width:calc(100% - min(34%,88px) - 16px)}
+.gallery .cover:has(.coverPhoto) .coverTitle{max-width:calc(100% - min(34%,88px) - 16px)}
 .gallery .cover .meta{font-size:14px;line-height:19px}
 .gallery .phone [data-matches] > .section,.gallery .phone .audience-heading{font-size:19px;line-height:25px;font-weight:700;letter-spacing:-.2px}
 .directory-card{padding:8px 0}

@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import { RetainedTabs } from '@/features/navigation/retained-tabs';
 import { Redirect, Tabs, usePathname } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { MainTabBar } from '@/features/navigation/main-tab-bar';
@@ -18,6 +20,7 @@ export default function TabsLayout() {
   if (sessionError || !user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
   if (!user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
 
+  if (Platform.OS === 'android') return <RetainedTabs />;
   return (
     <Tabs screenOptions={screenOptions} tabBar={renderTabBar}>
       <Tabs.Screen name="index" options={{ title: 'Home' }} />

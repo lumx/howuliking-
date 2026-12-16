@@ -12,5 +12,14 @@ module.exports = defineConfig([
       }],
     },
   },
+  {
+    files: ['src/design-system/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{
+        group: ['**/features/**', '@/state', '@/api', '@howuliking/api-client'],
+        message: 'Pass data and callbacks into design system components.',
+      }] }],
+    },
+  },
   { ignores: ['dist/*'] },
 ]);

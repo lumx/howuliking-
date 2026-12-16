@@ -34,7 +34,7 @@ export function readPendingRoundUpload(value: string): PendingRoundUpload | unde
     || (pending.audienceReviewRequired !== undefined && typeof pending.audienceReviewRequired !== 'boolean')
     || [pending.photoName, pending.photoDetailName, pending.photoThumbnailName]
       .some(name => name !== undefined && typeof name !== 'string')) return;
-  if (pending.prepared !== undefined && (pending.prepared.kind !== 'ROUND'
+  if (pending.prepared !== undefined && (pending.prepared?.kind !== 'ROUND'
     || pending.prepared.round?.publishKey !== round.publishKey || !pending.prepared.detail)) return;
   if (round.closesAt !== undefined) {
     if (typeof round.closesAt !== 'string' || !Number.isFinite(Date.parse(round.closesAt))) return;
@@ -42,4 +42,13 @@ export function readPendingRoundUpload(value: string): PendingRoundUpload | unde
     if (pending.prepared?.round) pending.prepared.round.closesAt = round.closesAt;
   }
   return pending;
+}
+
+export function readSendReceipt(value: string | null): SendReceipt | undefined {
+  if (!value) return;
+  let receipt;
+  try { receipt = JSON.parse(value); } catch { return; }
+  if (typeof receipt?.id === 'string' && receipt.id && typeof receipt.title === 'string') {
+    return { id: receipt.id, title: receipt.title };
+  }
 }

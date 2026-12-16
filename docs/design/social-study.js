@@ -5,11 +5,11 @@ const photo='assets/karaoke.webp';
 const people=['Jules','Sam','Noor','Alex'];
 const groups=[{name:'Karaoke crew',members:['Jules','Sam']},{name:'Friday regulars',members:['Sam','Noor','Alex']}];
 const packs=[
- {id:'t-1',title:'Karaoke night',art:'tape',color:'karaoke',prompts:['Song choice','Sing-along value','Would sing again']},
- {id:'t-2',title:'Pizza night',art:'pizza',color:'food',prompts:['Flavor','Crust','Would order again']},
- {id:'6986dde7-62c6-4560-8431-67f2d9eaecf6',title:'Game night',art:'dice',color:'game',prompts:['First impressions','Fun with friends','Play again']}
+ {id:'t-1',title:'Karaoke night',cover:photo,prompts:['Song choice','Sing-along value','Would sing again']},
+ {id:'t-2',title:'Pizza night',prompts:['Flavor','Crust','Would order again']},
+ {id:'6986dde7-62c6-4560-8431-67f2d9eaecf6',title:'Game night',prompts:['First impressions','Fun with friends','Play again']}
 ];
-const directoryPack={id:'jules-game-night',title:'Game night',topic:'games',author:'jules',prompts:packs[2].prompts};
+const directoryPack={id:'jules-game-night',title:'Game night',author:'jules',prompts:packs[2].prompts};
 const menu=[['Voting history','activity','time'],['Friends','friends','friends'],['Groups','groups','groups'],['Templates','templates','sheets'],['Notification settings','preferences','bell'],['Settings and privacy','settings','settings']];
 const button=(label,action,cls='primary',attr='')=>'<button class="'+cls+'" data-act="'+action+'" '+attr+'>'+label+'</button>';
 const row=(label,detail,action,glyph='')=>'<button class="listbtn" data-act="'+action+'">'+(glyph?icon(glyph):'')+'<span><strong>'+esc(label)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</span>'+icon('chev')+'</button>';
@@ -39,11 +39,11 @@ const contentGroup=(heading,content,divided=false)=>'<section class="content-gro
 const favouriteButton=(active,action)=>button(icon('couples'),action,'template-heart'+(active?' is-favourite':''),
  'aria-label="'+(active?'Remove from favourites':'Add to favourites')+'"');
 const questionCount=p=>p.prompts.length+(p.prompts.length===1?' question':' questions');
-const templateArt=p=>p.art?sticker(p.art):icon(p.topic??'sheets');
+const templateArt=(p,cls='coverPhoto')=>p.cover?'<img alt="" class="'+cls+'" src="'+esc(p.cover)+'">':'';
 const cover=(p,interactive=false)=>'<'+(interactive?'button data-act="pick-'+p.id+'"':'div')+' class="cover '+(p.color??'plain')+'">'+
- (p.art?templateArt(p):'<span class="coverGlyph">'+templateArt(p)+'</span>')+
+ templateArt(p)+
  '<span class="coverTitle">'+esc(p.title)+'</span><span class="meta">'+questionCount(p)+(interactive?' · Preview '+icon('chev'):'')+'</span></'+(interactive?'button':'div')+'>';
-const smallPack=(p,action='pick-'+p.id,detail='',attrs='')=>'<button class="template" data-act="'+action+'" '+attrs+'><span class="miniart '+(p.color??'')+'">'+templateArt(p)+'</span><span><strong>'+esc(p.title)+'</strong><small>'+esc([questionCount(p),detail].filter(Boolean).join(' · '))+'</small></span>'+icon('chev')+'</button>';
+const smallPack=(p,action='pick-'+p.id,detail='',attrs='')=>'<button class="template" data-act="'+action+'" '+attrs+'>'+templateArt(p,'miniart')+'<span class="template-copy"><strong>'+esc(p.title)+'</strong><small>'+esc([questionCount(p),detail].filter(Boolean).join(' · '))+'</small></span>'+icon('chev')+'</button>';
 function profile(v){
  if(v.baseline)return '<div class="current"><div class="identity">'+avatar(v.name)+'<div><strong>'+esc(v.name)+'</strong><p class="sub">@'+esc(v.username)+'</p></div><span class="space"></span>'+button('Edit','edit','smallbtn')+'</div>'+menu.map(([l,a,i])=>row(l,'',a,i)).join('')+'</div>';
  return '<div class="poster">'+avatar(v.name)+button('Edit','edit','edit','aria-label="Edit profile"')+'<span class="name">'+esc(v.name)+'</span><span>@'+esc(v.username)+'</span>'+sticker('star')+'</div>'+

@@ -25,10 +25,10 @@ class MediaController implements MediaApi {
     }
 
     @Override
-    public ResponseEntity<Resource> getMedia(UUID id, MediaVariant variant) {
+    public ResponseEntity<Resource> getMedia(UUID id, MediaVariant variant, UUID xTemplateShare) {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
                 .cacheControl(CacheControl.noStore().cachePrivate())
-                .body(new ByteArrayResource(media.read(CurrentAccount.id(), id, variant == MediaVariant.THUMBNAIL)));
+                .body(new ByteArrayResource(media.read(CurrentAccount.id(), id, variant == MediaVariant.THUMBNAIL, xTemplateShare)));
     }
 
     @Override

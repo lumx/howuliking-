@@ -14,7 +14,7 @@ function sameQuestions(a: TemplateInput, b: TemplateInput) {
 }
 
 function sameInput(a: TemplateInput, b: TemplateInput) {
-  return a.name === b.name && a.visibility === b.visibility && a.description === b.description && a.sourceId === b.sourceId &&
+  return a.coverId === b.coverId && a.name === b.name && a.visibility === b.visibility && a.description === b.description && a.sourceId === b.sourceId &&
     [...(a.tagIds ?? [])].sort().join() === [...(b.tagIds ?? [])].sort().join() && sameQuestions(a, b);
 }
 
@@ -34,7 +34,7 @@ export async function createOrRetryTemplate(client: TemplatesApi, input: Templat
         original.changedSinceCreate = !sameInput(
           { ...submitted, name: submitted.name.trim(), questions: submitted.questions.map(q => q.trim()),
             visibility: submitted.visibility ?? 'PRIVATE', sourceId: undefined, description: submitted.description ?? '' },
-          { name: created.name, questions: created.questions, tagIds: created.tagIds, description: created.description ?? '',
+          { coverId: created.coverId, name: created.name, questions: created.questions, tagIds: created.tagIds, description: created.description ?? '',
             visibility: created.listed ? 'LISTED' : created.shareId ? 'LINK' : 'PRIVATE' },
         );
       }
@@ -53,7 +53,8 @@ export async function createOrRetryTemplate(client: TemplatesApi, input: Templat
     return createOrRetryTemplate(client, fork, attempt);
   }
   if (original.changedSinceCreate) throw new TemplateEditConflict();
-  const updated = await client.saveTemplate({ id: original.id, templateInput: desired, expectedRevision: original.editRevision });
+  const templateInput = original.saved.coverId && !desired.coverId ? { ...desired, removeCover: true } : desired;
+  const updated = await client.saveTemplate({ id: original.id, templateInput, expectedRevision: original.editRevision });
   original.editRevision = updated?.editRevision;
   original.saved = desired;
   original.everListed = updated?.everListed ?? original.everListed;

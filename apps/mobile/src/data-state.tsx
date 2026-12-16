@@ -1,3 +1,4 @@
+import { DirectoryProvider } from './directory-query';
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 import { randomUUID } from 'expo-crypto';
@@ -134,8 +135,8 @@ export function DataProvider({ children }: PropsWithChildren) {
     ...current, notificationPreferences: { ...current.notificationPreferences, [key]: value },
   }));
 
-  return <DataContext.Provider value={{ people, groups, templates: demo?.templates ?? [], setDemoTemplates,
+  return <DirectoryProvider><DataContext.Provider value={{ people, groups, templates: demo?.templates ?? [], setDemoTemplates,
     demoRounds, publishDemoRound, hideDemoRound, voteInDemoRound, demoPreferences: demo?.notificationPreferences ?? initialDemoPreferences, saveDemoPreference,
-    addGroup, editGroup, deleteGroup }}>{children}</DataContext.Provider>;
+    addGroup, editGroup, deleteGroup }}>{children}</DataContext.Provider></DirectoryProvider>;
 }
 export function useData() { const context = useContext(DataContext); if (!context) throw new Error('DataProvider is missing'); return context; }

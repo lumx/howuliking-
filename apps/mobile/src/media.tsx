@@ -1,9 +1,8 @@
 import { useCallback, useState, type ComponentProps, type ReactNode } from 'react';
 import { AppState, Image } from 'react-native';
-import { File, Paths } from 'expo-file-system';
-import { randomUUID } from 'expo-crypto';
 import type { MediaVariant } from '@howuliking/api-client';
-import { fetchMedia, isApiSessionCurrent } from '@/api';
+import { readMedia } from './media-download';
+import { isApiSessionCurrent } from '@/api';
 import { useFocusedReload } from '@/use-focused-reload';
 
 type ImageProps = ComponentProps<typeof Image>;
@@ -12,42 +11,42 @@ type AuthenticatedImageProps = ImageProps & {
   assetId: string;
   sessionId?: string;
   variant?: MediaVariant;
+  templateShare?: string;
   fallback?: ReactNode | ((status: ImageStatus, retry: () => void) => ReactNode);
 };
-const cachePrefix = 'hul-media-';
+export { clearAuthenticatedImageCache } from './media-download';
 
-function newCacheFile() {
-  return new File(Paths.cache, `${cachePrefix}${randomUUID()}.jpg`);
-}
-
-function deleteCacheFile(file?: File) {
-  try { file?.delete(); } catch { /* Cache cleanup is best effort. */ }
-}
-
-export function clearAuthenticatedImageCache() {
-  try {
-    for (const entry of Paths.cache.list()) {
-      if (entry instanceof File && entry.name.startsWith(cachePrefix)) deleteCacheFile(entry);
+// One native subscription for all currently focused images, including lists.
+const listeners = new Set<(active: boolean) => void>();
+let subscription: ReturnType<typeof AppState.addEventListener> | undefined;
+function observeImages(listener: (active: boolean) => void) {
+  listeners.add(listener);
+  subscription ??= AppState.addEventListener('change', state => {
+    for (const handle of listeners) handle(state === 'active');
+  });
+  listener(AppState.currentState === 'active' || AppState.currentState === null);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) {
+      subscription?.remove();
+      subscription = undefined;
     }
-  } catch { /* The cache directory may be unavailable at launch. */ }
+  };
 }
 
 export function AuthenticatedImage(props: AuthenticatedImageProps) {
-  return <SessionImage key={`${props.sessionId}:${props.assetId}:${props.variant}`} {...props} />;
+  return <SessionImage key={`${props.sessionId}:${props.assetId}:${props.variant}:${props.templateShare}`} {...props} />;
 }
 
-function SessionImage({ assetId, sessionId, variant, fallback, onError, ...props }: AuthenticatedImageProps) {
+function SessionImage({ assetId, sessionId, variant, templateShare, fallback, onError, ...props }: AuthenticatedImageProps) {
   const [uri, setUri] = useState<string>();
   const [status, setStatus] = useState<ImageStatus>('loading');
   const retry = useFocusedReload(useCallback(() => {
     if (!sessionId) return;
     let request: AbortController | undefined;
-    let display: File | undefined;
     const clear = () => {
       request?.abort();
       request = undefined;
-      deleteCacheFile(display);
-      display = undefined;
       setUri(undefined);
     };
     const load = async () => {
@@ -57,39 +56,30 @@ function SessionImage({ assetId, sessionId, variant, fallback, onError, ...props
       setStatus('loading');
       const current = () => !next.signal.aborted && isApiSessionCurrent(sessionId);
       try {
-        const response = await fetchMedia(assetId, sessionId, next.signal, variant);
-        if (!response.ok) {
-          if (current()) setStatus('unavailable');
-          return;
-        }
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (!current()) return;
-        display = newCacheFile();
-        display.write(bytes);
-        setUri(display.uri);
+        const source = await readMedia(assetId, sessionId, next.signal, variant, templateShare);
+        if (current()) setUri(source);
+        else next.abort();
       } catch {
         if (!current()) return;
-        deleteCacheFile(display);
-        display = undefined;
+        next.abort();
         setStatus('unavailable');
       }
     };
-    const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void load();
+    const unsubscribe = observeImages(active => {
+      if (active) void load();
       else clear();
     });
-    if (AppState.currentState === 'active' || AppState.currentState === null) void load();
     return () => {
-      listener.remove();
+      unsubscribe();
       clear();
     };
-  }, [assetId, sessionId, variant]));
+  }, [assetId, sessionId, variant, templateShare]));
   if (!uri) {
     return typeof fallback === 'function'
       ? fallback(sessionId ? status : 'unavailable', retry)
       : fallback ?? null;
   }
-  return <Image {...props} source={{ uri }} onError={(event) => {
+  return <Image resizeMethod="resize" {...props} source={{ uri }} onError={(event) => {
     setUri(undefined);
     setStatus('unavailable');
     onError?.(event);

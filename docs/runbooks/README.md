@@ -4,6 +4,7 @@ The owner operates the Linux workstation. Start with the target. For disposable 
 
 | Task | Procedure |
 | --- | --- |
+| Check mobile connectivity | [Cloudflare defaults and local backend exception](../../README.md#connect-a-local-client) |
 | Finish the private beta security rollout | [Workstation handover for image scans, Redis TLS and off-host recovery](workstation-security-handover.md) |
 | Check the private beta before store enrollment | [Pre-enrollment check](releases.md#check-the-private-beta-before-enrollment) · [Store reviewer access](application-chart.md#store-reviewer-access) · [Photo checks before sharing](releases.md#store-beta-photo-checks) · [Malware scanning](application-chart.md#private-photo-scanner) · [Owner settings](../../apps/moderation/README.md#beta-settings) · [Preview and verify public pages](releases.md#check-store-pages) · [Public settings](../../config/workstation/store-pages.json) |
 | Open public registration | [Public admission, release fingerprint and evidence](releases.md#public-admission) · [Image review](releases.md#release-image-review) · [Independent restore](production-secrets.md#verify-an-off-host-recovery-set) · [Media ownership preflight](releases.md#media-ownership-preflight) |
@@ -11,7 +12,7 @@ The owner operates the Linux workstation. Start with the target. For disposable 
 | Investigate a failure | [Empty graphs](workstation-observability.md#diagnose-an-empty-graph) · [Grafana timeouts](workstation-observability.md#investigate-a-grafana-timeout) · [Logs and traces](workstation-observability.md#find-an-event-in-loki) · [Private alerts](workstation-observability.md#private-alert-inbox) · [Monitoring upgrades and pressure signals](workstation-observability.md#monitoring-upgrades-and-pressure-signals) · [Origin checks](#cloudflare-tunnel-and-origin-troubleshooting) |
 | Change capacity | [Sustained uploads](workstation-benchmarks.md#measure-sustained-uploads) · [OCR and SingGuard trials](workstation-benchmarks.md#compare-ocr-and-singguard) · [Shared resources](workstation-resource-budget.md) · [Tuning](workstation-production-tuning.md) · [API startup and burst limits](workstation-production-tuning.md#api-burst-admission) · [PostgreSQL and indexes](workstation-postgres.md) |
 | Release mobile | [Android upgrade](android-push-release-check.md#verify-an-in-place-android-upgrade) · [Push](android-push-release-check.md) · [Crash reports](android-push-release-check.md#mobile-crash-reporting) |
-| Handle requests | [Exports and erasure](gdpr-requests.md) · [Moderation](releases.md#asynchronous-moderation-rollout) · [Templates](template-directory.md) · [Umami](umami.md) |
+| Handle requests | [Exports and erasure](gdpr-requests.md) · [Moderation](releases.md#asynchronous-moderation-rollout) · [Templates](template-directory.md) · [Cover rollout](template-directory.md#template-covers) · [Umami](umami.md) |
 | Prepare another environment | [Fresh native K3s](#fresh-native-k3s-workstation) · [Disposable rehearsal](#disposable-rehearsal) · [Cloud cutover](#cloud-cutover) |
 
 ## Existing persistent k3d beta

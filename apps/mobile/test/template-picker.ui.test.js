@@ -65,7 +65,7 @@ jest.doMock("@/features/templates/save-template", () => {
 });
 jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => ({ message: error.message, code: error.code }) }));
-jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => ({ templates: [] }) }));
+jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => ({ templates: fixture.templates ?? [] }) }));
 jest.doMock("@/use-focused-action-scope", () => ({ useFocusedActionScope: () => ({ capture: () => () => true }) }));
 jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), useColors: () => ({}), listRowInsets: {}, spacing: {}, typography: {} }));
 
@@ -203,4 +203,19 @@ test('Discover rejection keeps the template open for editing without changing vi
     assert.match(fixture.notice, /only in a private round/);
     assert.equal(fixture.choices.get('Anyone signed in with the link').checked, true);
   } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('restored demo templates show their device storage location', async () => {
+  const fixture = globalThis.fixture = {
+    params: {}, buttons: new Map(), session: { user: { id: 'demo' }, demoMode: true },
+    templates: [{ id: 'created', title: 'Studio', questions: [] }],
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    const { libraryStatus } = require('../src/features/templates/library/model');
+    assert.equal(libraryStatus(fixture.sections[0].data[0]), 'On this phone');
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
 });

@@ -34,7 +34,7 @@ jest.doMock("@/api", () => ({ api: { clients: () => ({
   groups: { pageGroups: params => fixture.read(params.cursor) },
   templates: { pageTemplates: params => fixture.read(params.cursor) },
 }) } }));
-jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session" }) }));
+jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: fixture.sessionId ?? "session" }) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.status, describeApiError: async cause => ({ message: cause.message }) }));
 jest.doMock("@/design-system/ui", () => ({ Button: () => null, ErrorState: props => { fixture.feedback.push({ type: 'screen', ...props }); return null; }, Notice: props => { fixture.feedback.push({ type: 'banner', ...props }); return null; } }));
 const { PageControls, useDirectory } = require('../src/use-directory.tsx');
@@ -263,6 +263,100 @@ test('non-relationship directories do not poll while active', async () => {
     assert.deepEqual(calls, [1]);
   } finally {
     await screen?.close();
+    jest.useRealTimers();
+  }
+});
+
+test('denial removes previously loaded rows and retries from the beginning', async () => {
+  const calls = [];
+  const fixture = globalThis.fixture = { read(cursor) {
+    calls.push(cursor);
+    if (cursor) throw Object.assign(new Error('Revoked'), { status: 403 });
+    return { items: [{ id: 'private' }], nextCursor: 'second' };
+  } };
+  const screen = await mountProvider(() => { fixture.page = useDirectory('friends', ''); return null; }, () => {});
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    await act(async () => fixture.page.more());
+    assert.deepEqual(fixture.page.items, []);
+    assert.equal(fixture.page.errorKind, 'initial');
+    await act(async () => fixture.page.retry());
+    assert.deepEqual(calls, [undefined, 'second', undefined]);
+  } finally { await screen.close(); }
+});
+
+test('changing accounts cancels an outstanding directory read and ignores its late result', async () => {
+  const late = Promise.withResolvers();
+  let signal;
+  const fixture = globalThis.fixture = { sessionId: 'old', read(_, request) {
+    if (fixture.sessionId === 'old') { signal = request; return late.promise; }
+    return { items: [{ id: 'new' }] };
+  } };
+  const { renderHook } = require('@testing-library/react-native');
+  const screen = await renderHook(() => useDirectory('friends', ''));
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    fixture.sessionId = 'new';
+    await screen.rerender();
+    assert.ok(signal.aborted);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    await act(async () => late.resolve({ items: [{ id: 'old' }] }));
+    assert.deepEqual(screen.result.current.items, [{ id: 'new' }]);
+  } finally { await screen.unmount(); }
+});
+
+test('focused readers share one request and the last reader releases it on account change', async () => {
+  const { DirectoryProvider } = require('../src/directory-query');
+  const { render } = require('@testing-library/react-native');
+  const requests = [];
+  globalThis.fixture = { read: (_, signal) => new Promise(resolve => requests.push({ signal, resolve })) };
+  const rows = {};
+  function Reader({ id }) {
+    rows[id] = useDirectory('friends', '').items;
+    return null;
+  }
+  const screen = (account, both) => createElement(DirectoryProvider, { key: account },
+    both && createElement(Reader, { id: 'first' }), createElement(Reader, { id: 'second' }));
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 15)); });
+  const view = await render(screen('one', true));
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.equal(appStateListeners.length, 1);
+  assert.equal(networkListeners.size, 1);
+  await view.rerender(screen('one', false));
+  assert.equal(requests[0].signal.aborted, false);
+  await act(async () => requests[0].resolve({ items: [{ id: 'old' }] }));
+  assert.deepEqual(rows.second, [{ id: 'old' }]);
+  await view.rerender(screen('two', false));
+  assert.deepEqual(rows.second, []);
+  await settle();
+  assert.equal(requests.length, 2);
+  await view.unmount();
+  assert.equal(requests[1].signal.aborted, true);
+  assert.equal(appStateListeners.length, 0);
+  assert.equal(networkListeners.size, 0);
+});
+
+test('one live poll survives its first reader leaving and stops after the last', () => {
+  jest.useFakeTimers();
+  const { createDirectorySync } = require('../src/directory-sync');
+  const observe = createDirectorySync();
+  const first = { read: jest.fn(), pause: jest.fn() };
+  const last = { read: jest.fn(), pause: jest.fn() };
+  const leaveFirst = observe('friends', 'session', first);
+  const leaveLast = observe('friends', 'session', last);
+  try {
+    assert.equal(jest.getTimerCount(), 1);
+    jest.advanceTimersByTime(15_000);
+    assert.equal(first.read.mock.calls.length + last.read.mock.calls.length, 1);
+    leaveFirst();
+    jest.advanceTimersByTime(15_000);
+    assert.equal(last.read.mock.calls.length, 1);
+    leaveLast();
+    assert.equal(jest.getTimerCount(), 0);
+    assert.equal(networkListeners.size, 0);
+    assert.equal(appStateListeners.length, 0);
+  } finally {
     jest.useRealTimers();
   }
 });

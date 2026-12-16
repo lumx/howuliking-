@@ -31,7 +31,7 @@ type Variant = typeof variants[number];
 
 function uploadFile(key: string, variant: Variant, kind: MediaUploadKind) {
   if (!/^[a-f0-9-]{36}$/i.test(key)) throw new Error('Invalid photo upload key.');
-  return new File(kind === 'AVATAR' ? Paths.cache : Paths.document, `photo-upload-${key}-${variant}.jpg`);
+  return new File(kind === 'ROUND' ? Paths.document : Paths.cache, `photo-upload-${key}-${variant}.jpg`);
 }
 
 async function describe(file: File) {
@@ -99,7 +99,7 @@ async function transfer(job: MediaUploadStatus, key: string, target: MediaUpload
   if (existing) return existing.completion;
   const file = uploadFile(key, target.variant, kind);
   if (!file.exists) {
-    if (kind === 'AVATAR') throw new PhotoPreparationError();
+    if (kind !== 'ROUND') throw new PhotoPreparationError();
     throw new Error('The prepared photo is no longer on this device.');
   }
   if (Platform.OS === 'android') {
@@ -260,10 +260,10 @@ export class PhotoProcessingError extends Error {
   }
 }
 
-export async function processAvatar(upload: PreparedUpload, sessionId: string, onChecking?: () => void) {
+export async function processSquarePhoto(upload: PreparedUpload, sessionId: string, onChecking?: () => void) {
   let job = await api.reserveMediaUpload(upload.key, upload.input, sessionId);
   if (job.status === 'UPLOADING') {
-    await Promise.all((job.transfers ?? []).map((target) => transfer(job, upload.key, target, 'AVATAR')));
+    await Promise.all((job.transfers ?? []).map((target) => transfer(job, upload.key, target, upload.input.kind)));
   }
   const deadline = Date.now() + 60_000;
   while (uploadPending(job) && isApiSessionCurrent(sessionId) && Date.now() < deadline) {
@@ -275,6 +275,36 @@ export async function processAvatar(upload: PreparedUpload, sessionId: string, o
   if (job.status === 'SUCCEEDED' && job.assetId) return job.assetId;
   if (uploadPending(job)) throw new PhotoPendingError(job.status === 'PROCESSING'
     ? 'Your photo is still being checked. Save again to check its progress.'
-    : 'The profile photo is still uploading. Save again to check its progress.');
+    : 'The photo is still uploading. Save again to check its progress.');
   throw new PhotoProcessingError(job.errorCode);
+}
+
+// Phone templates keep only the bounded, re-encoded square, never the picker URI or original metadata.
+export async function prepareTemplateCover(uri: string) {
+  const { file } = await preparePhoto(uri, 'TEMPLATE_COVER');
+  try {
+    return 'data:image/jpeg;base64,' + await file.base64();
+  } finally {
+    deletePhotoFile(file);
+  }
+}
+
+export async function uploadTemplateCover(uri: string, key: string, sessionId: string) {
+  const kind = 'TEMPLATE_COVER';
+  const file = uploadFile(key, 'DETAIL', kind);
+  let staged = file.exists;
+  try {
+    if (!staged) {
+      await file.write(uri.slice('data:image/jpeg;base64,'.length), { encoding: 'base64' });
+      staged = true;
+    }
+    const detail = await describe(file);
+    const id = await processSquarePhoto({ key, input: { kind, detail } }, sessionId);
+    deletePhotoFile(file);
+    return id;
+  } catch (cause) {
+    // Android may still be reading a queued upload when the status request times out.
+    if (!staged || Platform.OS !== 'android' || cause instanceof PhotoProcessingError) deletePhotoFile(file);
+    throw cause;
+  }
 }

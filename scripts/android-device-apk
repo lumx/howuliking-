@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the signed internal APK for the USB rehearsal or the invite-only workstation.
+# Build the signed internal APK for the invite-only workstation.
 set -euo pipefail
 if [[ $OSTYPE == linux* && -z ${RAM_BUILD_SCRATCH_DIR:-} && -x "$HOME/.local/bin/ram-build" ]]; then
     exec "$HOME/.local/bin/ram-build" gradle bash "$0" "$@"
@@ -36,18 +36,12 @@ if [[ ! -x "${JAVA_HOME:-}/bin/javac" || -z ${JAVA_HOME:-} ]]; then
 fi
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production MOBILE_PUSH_REQUIRED=true MOBILE_FIREBASE_ANDROID_ENABLED=true
 export MOBILE_SOURCE_SHA256="$(python3 "$repo/scripts/workstation-release-settings.py" hash-mobile "$repo")"
-profile=${1:-usb}
+profile=${1:-workstation}
 output_dir="$repo/.dev/mobile"
 stage_root=${TMPDIR:-"$output_dir"}
 if [[ "$stage_root" == "${RAM_BUILD_SCRATCH_DIR:-}" ]]; then stage_root=$output_dir; fi
 stage_root=${MOBILE_ANDROID_STAGE_ROOT:-$stage_root}
 case "$profile" in
-    usb)
-        : "${MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV:?Set the MacBook TLS directory}"
-        export EXPO_PUBLIC_API_URL=https://localhost:18443 EXPO_PUBLIC_AUTH_URL=https://localhost:18444
-        architectures=${MOBILE_ANDROID_ABI:-arm64-v8a}
-        filename=android-dev-fcm.apk
-        ;;
     workstation)
         unset SELF_REGISTRATION_POLICY
         export SELF_REGISTRATION_OPEN=false CRASH_REPORTS_ENABLED=true CRASH_REPORTS_SMOKE=false
@@ -66,7 +60,7 @@ process.stdout.write(value);
         architectures=arm64-v8a,x86_64
         filename=android-workstation.apk
         ;;
-    *) echo "Usage: scripts/android-device-apk [usb|workstation]" >&2; exit 2 ;;
+    *) echo "Usage: scripts/android-device-apk [workstation]" >&2; exit 2 ;;
 esac
 
 # Expo prebuild and native modules write into the source and dependency trees.
@@ -100,52 +94,31 @@ cd apps/mobile
 GOOGLE_SERVICES_ANDROID="$firebase_config" pnpm exec expo prebuild --platform android --no-install
 cd android
 gradle_options=()
-if [[ "$profile" == usb ]]; then
-    install -d app/src/main/res/{raw,xml}
-    cp "$MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV/ca.pem" app/src/main/res/raw/mac_rehearsal_ca.pem
-    cat >app/src/main/res/xml/mac_rehearsal_network.xml <<'XML'
-<network-security-config>
-  <domain-config cleartextTrafficPermitted="false">
-    <domain includeSubdomains="false">localhost</domain>
-    <trust-anchors><certificates src="@raw/mac_rehearsal_ca"/></trust-anchors>
-  </domain-config>
-</network-security-config>
-XML
-    python3 - <<'PY'
-from pathlib import Path
-p = Path('app/src/main/AndroidManifest.xml')
-manifest = p.read_text()
-if manifest.count('<application ') != 1 or 'android:networkSecurityConfig=' in manifest:
-    raise SystemExit('Check the generated application network security configuration.')
-p.write_text(manifest.replace('<application ', '<application android:networkSecurityConfig="@xml/mac_rehearsal_network" ', 1))
-PY
-else
-    # Give R8 room for both native targets and bound the build's memory use.
-    gradle_heap=5120m
-    gradle_processors=8
-    gradle_workers=4
-    gradle_parallel=false
-    gradle_metaspace=1536m
-    if [[ -n ${RAM_BUILD_SCRATCH_DIR:-} ]]; then
-        gradle_heap=4096m
-        gradle_metaspace=1024m
-        gradle_processors=2
-        gradle_workers=1
-    elif [[ ${MOBILE_ANDROID_FAST_BUILD:-false} == true ]]; then
-        gradle_heap=6144m
-        gradle_processors=16
-        gradle_workers=8
-        gradle_parallel=true
-    fi
-    gradle_jvmargs="-Xmx${gradle_heap} -XX:MaxMetaspaceSize=${gradle_metaspace} -XX:ActiveProcessorCount=${gradle_processors}"
-    if [[ -n ${RAM_BUILD_SCRATCH_DIR:-} ]]; then gradle_options+=("-Dorg.gradle.jvmargs=$gradle_jvmargs"); fi
-    cat >>gradle.properties <<PROPERTIES
+# Give R8 room for both native targets and bound the build's memory use.
+gradle_heap=5120m
+gradle_processors=8
+gradle_workers=4
+gradle_parallel=false
+gradle_metaspace=1536m
+if [[ -n ${RAM_BUILD_SCRATCH_DIR:-} ]]; then
+    gradle_heap=4096m
+    gradle_metaspace=1024m
+    gradle_processors=2
+    gradle_workers=1
+elif [[ ${MOBILE_ANDROID_FAST_BUILD:-false} == true ]]; then
+    gradle_heap=6144m
+    gradle_processors=16
+    gradle_workers=8
+    gradle_parallel=true
+fi
+gradle_jvmargs="-Xmx${gradle_heap} -XX:MaxMetaspaceSize=${gradle_metaspace} -XX:ActiveProcessorCount=${gradle_processors}"
+if [[ -n ${RAM_BUILD_SCRATCH_DIR:-} ]]; then gradle_options+=("-Dorg.gradle.jvmargs=$gradle_jvmargs"); fi
+cat >>gradle.properties <<PROPERTIES
 
 org.gradle.jvmargs=${gradle_jvmargs}
 org.gradle.workers.max=${gradle_workers}
 org.gradle.parallel=${gradle_parallel}
 PROPERTIES
-fi
 ./gradlew "${gradle_options[@]}" app:assembleRelease "-PreactNativeArchitectures=$architectures"
 signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -r | head -1)
 apk="$stage/$filename"

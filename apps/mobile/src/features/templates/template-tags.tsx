@@ -3,7 +3,7 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import { DiscoveryApi, type TemplateTag } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
-import { Button, Dialog, Divider, FilterChip, filterChipRow, GalleryIcon, IconLabel, Notice, TopicIcon } from '@/design-system/ui';
+import { Button, Dialog, Divider, FilterChip, filterChipRow, GalleryIcon, Notice } from '@/design-system/ui';
 
 const maxTags = 3;
 
@@ -14,12 +14,9 @@ export function templateTagLabel(id: string) {
 
 export function TemplateTags({ ids, labels }: { ids?: readonly string[]; labels?: ReadonlyMap<string, string> }) {
   const styles = useStyles();
-  const colors = useColors();
   if (!ids?.length) return null;
   return <View style={styles.badges}>
-    {ids.map(id => <IconLabel key={id} label={labels?.get(id) ?? templateTagLabel(id)}
-      icon={<TopicIcon id={id} size={14} color={colors.muted} />} iconSize={14} lineHeight={typography.caption.lineHeight}
-      style={styles.badge} labelStyle={styles.badgeLabel} compact />)}
+    {ids.map(id => <Text key={id} style={[styles.badge, styles.badgeLabel]}>{labels?.get(id) ?? templateTagLabel(id)}</Text>)}
   </View>;
 }
 
@@ -72,8 +69,8 @@ export function TagPicker({ value, onChange, sessionId, inline = false, disabled
         if (current.includes(id)) return current.filter(tag => tag !== id);
         return current.length < maxTags ? [...current, id] : current;
       })}
-      icon={(size, color) => checked ? <GalleryIcon name="checkmark" size={size} color={color} />
-        : <TopicIcon id={id} size={size} color={color} />} />;
+      icon={checked ? (size, color) => <GalleryIcon name="checkmark" size={size} color={color} />
+        : undefined} />;
   }
 
   const choices = <View style={[styles.groups, inline && styles.inline]}>

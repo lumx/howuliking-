@@ -1,5 +1,5 @@
 import { type FriendRequest } from '@howuliking/api-client';
-import { Button, ButtonRow, Notice } from '@/design-system/ui';
+import { AvatarRow, Button, ButtonRow, Notice } from '@/design-system/ui';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { type Person } from '@/api';
 import { Text, View } from 'react-native';
@@ -39,12 +39,7 @@ export function FriendRow({ displayName, username, avatarId, sessionId, showHand
   Pick<Person, 'displayName' | 'username' | 'avatarId'> & { sessionId?: string; showHandle?: boolean }) {
   const styles = useStyles();
   return (
-    <View style={styles.person}>
-      <ProfileAvatar size={38} label={displayName} assetId={avatarId} sessionId={sessionId} />
-      <View style={styles.friendCopy}>
-        <Text style={styles.name}>{displayName}</Text>
-        {showHandle && <Text style={styles.username}>@{username}</Text>}
-      </View>
-    </View>
+    <AvatarRow style={styles.person} title={displayName} detail={showHandle ? `@${username}` : undefined}
+      leading={<ProfileAvatar size={38} label={displayName} assetId={avatarId} sessionId={sessionId} />} />
   );
 }

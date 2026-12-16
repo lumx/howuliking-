@@ -13,6 +13,19 @@ Saving an unchanged template preserves its author and labels it as a saved copy.
 
 Customization produces an independent edition. Each edition has at most one immediate source. Public detail resolves a single title and link when that source is currently listed and visible to the caller. An edition can itself be the source of later editions. Discovery never walks a chain. Deleting a parent clears the reference and preserves descendants. Unlisting, blocking or a moderation action hides inaccessible credit. A previously listed edition retains its first-listing date and cannot change its ordered questions in place.
 
+## Template covers
+
+Creators can add, replace or remove a separate square image. A template without an image uses a text card. A saved copy does not inherit the creator’s image, and using a template still requires a round photo. See [image limits and moderation](../media.md#photo-uploads-and-storage).
+
+For an online edit, send the current `expectedRevision`. Omit both cover fields to keep the image, send `coverId` to attach an approved creator-owned `TEMPLATE_COVER`, or send `removeCover: true` to detach it. The [API contract](../../backend/openapi/openapi.yaml) defines the request and response fields.
+
+### Verify the upgrade
+
+1. On the isolated workstation, test [V82](../../db-migrations/src/main/resources/db/migration/V82__template_cover.sql) against both a fresh database and an upgraded one. Confirm existing templates open without covers and that the moderation view still excludes held revisions.
+2. Run `./scripts/dev backend:verify -pl backend -am -Dtest=PhotoPublicationTest` and `./scripts/dev check`. The [cover test](../../backend/src/test/java/app/howuliking/PhotoPublicationTest.java) checks that another owner’s asset and an avatar are rejected. A private image must be unavailable to an unrelated viewer.
+3. For link access, confirm that a signed-in viewer can read the cover with the active `X-Template-Share` header and receives 404 without it. Remove the cover, then repeat the original request with the same header. Expect 404 for the detached image. Keep the header value out of evidence.
+4. Verify the migration and API support on the target before distributing clients that upload covers. The [phone-only editor journey](../development.md#native-journeys) exercises local storage independently of these server checks.
+
 ## Search and statistics
 
 Discover opens on **Most used** by default. In **Filter and sort**, the selected sort's description appears between the sort choices and **Set as my default**. Choose **Newest**, **Top rated**, or **Most used**, then tap the button to save that order for your account on this device. The app confirms the save and marks your default. Changing the sort without saving applies to the current visit. A title search starts with **Best match**. An author search starts with **Newest**. Clearing search restores the browsing sort. In Discover and Favourites, tags and **Minimum rating** apply to the current visit. The minimum uses the one-decimal average shown on the card and excludes unrated listings. Discover uses the same podium and compact rows for every sort, search and filter. The first three results show their positions in the current order. Every result shows its measured use count, including zero.

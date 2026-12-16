@@ -1,3 +1,4 @@
+import { TemplateQuestions } from '../template-questions';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Text, View } from 'react-native';
 import { TemplateCover } from '@/features/templates/template-art';
@@ -67,12 +68,7 @@ export function TemplatePreview({ item, sessionId, latest, saved, error, onRetry
             {item.description ? <Text style={styles.previewDetails}>{item.description}</Text> : null}
             <TemplateTags ids={item.tagIds} />
           </View>
-          <FormSection title="Questions in this set"><View>
-            {item.questions.map((question, index) => <View key={question.id} style={[styles.prompt, index < item.questions.length - 1 && styles.promptDivider]}
-              accessible accessibilityLabel={`Question ${index + 1}, ${question.prompt}`}>
-              <Text style={styles.promptText}>{question.prompt}</Text><Text style={styles.promptNumber}>{index + 1}</Text>
-            </View>)}
-          </View></FormSection>
+          <TemplateQuestions prompts={item.questions.map(question => question.prompt)} />
           {item.sourceId && sessionId && <SourceCredit key={`${sessionId}:${item.sourceId}`} sourceId={item.sourceId} sessionId={sessionId}
             rateOriginal={!latest && item.borrowed} onOpen={onSource} />}
           <Button label={latest ? 'Apply my edits to this version'

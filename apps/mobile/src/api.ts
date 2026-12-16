@@ -57,7 +57,7 @@ export type Person = {
   avatarId?: string | null; acceptedTermsVersion?: number;
 };
 export type Group = { id: string; name: string; members: Person[]; memberIds: string[] };
-export type Template = { id: string; title: string; questions: Question[]; isPublic?: boolean; shareId?: string | null;
+export type Template = { coverId?: string; localCover?: string; id: string; title: string; questions: Question[]; isPublic?: boolean; shareId?: string | null;
   description?: string; tagIds?: string[]; borrowed?: boolean; sourceId?: string; sourceShareId?: string;
   listed?: boolean; everListed?: boolean; editRevision?: number; phone?: boolean };
 type CreateRoundInput = {
@@ -209,7 +209,8 @@ export const api = {
 
 export const apiBaseUrl = baseUrl;
 
-export async function fetchMedia(id: string, sessionId: string, signal: AbortSignal, variant?: MediaVariant) {
+export async function fetchMedia(id: string, sessionId: string, signal: AbortSignal, variant?: MediaVariant, templateShare?: string) {
   const query = variant ? `?variant=${encodeURIComponent(variant)}` : '';
-  return fetchApi(`${baseUrl}/v1/media/${encodeURIComponent(id)}${query}`, { method: 'GET', signal }, { sessionId });
+  return fetchApi(`${baseUrl}/v1/media/${encodeURIComponent(id)}${query}`, { method: 'GET', signal,
+    headers: templateShare ? { 'X-Template-Share': templateShare } : undefined }, { sessionId });
 }

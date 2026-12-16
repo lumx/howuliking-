@@ -4,7 +4,6 @@ import { BackHandler, Platform, type TextInput } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { useRouter, useLocalSearchParams, useFocusEffect, useNavigation, useCanGoBack, type NativeStackNavigationProp } from 'expo-router';
 import { templateRow as mapTemplate, useDirectory } from '@/use-directory';
-import { isFeaturedStarter } from '@/features/templates/template-art';
 import { accessDenialStatus } from '@/api-errors';
 import { phoneTemplate, sameSnapshot } from '@/features/templates/phone-templates';
 import { readRoundDraft } from '@/features/rounds/round-draft';
@@ -73,7 +72,7 @@ export function useTemplateLibrary() {
   const items = useMemo<TemplateRow[]>(() => {
     if (!rowsReady) return [];
     if (demoMode) return demoTemplates.filter(t => [t.title, ...t.questions.map(q => q.prompt)].join(' ').toLowerCase().includes(search.toLowerCase()))
-      .map(t => ({ ...t, builtIn: t.id.startsWith('t-') }));
+      .map(t => ({ ...t, phone: true, builtIn: t.id.startsWith('t-') }));
     const online = page.items.map(mapTemplate);
     const borrowed = new Map(online.filter(t => t.borrowed && t.sourceId).map(t => [t.sourceId, t]));
     const merged = new Set<string>();
@@ -149,7 +148,7 @@ export function useTemplateLibrary() {
     const starters = selecting ? [] : items.filter(item => item.builtIn);
     return [
       { key: 'personal', data: personal },
-      { key: 'starters', data: [...starters.filter(item => isFeaturedStarter(item.id)), ...starters.filter(item => !isFeaturedStarter(item.id))] },
+      { key: 'starters', data: starters },
     ].filter(({ data }) => data.length);
   }, [items, selecting]);
 

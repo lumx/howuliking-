@@ -9,9 +9,13 @@ Start with [client setup](../README.md#connect-a-local-client). For JavaScript c
 | Need | Command |
 | --- | --- |
 | Relaunch with saved data | `./scripts/dev mobile:relaunch PLATFORM [device-id]` |
-| Refresh Android forwards | `./scripts/dev android:ports [serial]` |
+| Refresh Android forwards for undeployed backend changes only | `MOBILE_BACKEND=local ./scripts/dev android:ports [serial]` |
 | Local APK without Metro | `./scripts/dev android:apk` then `./scripts/dev android:install [serial]`. Use `--prebuild` after native changes, `--offline` with cached dependencies and `MOBILE_ANDROID_ABI` to match the device. |
 | iOS Simulator without Metro | `./scripts/dev ios:release [simulator-udid]` on Mac. For stale Keychain entitlements, refresh with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --platform ios` first. |
+
+### Mobile dependencies
+
+Prefer existing Expo and React Native APIs for platform behavior, JavaScript for small calculations and shared components for repeated UI. Keep product rules in feature code. Before adding infrastructure, compare maintenance cost, reliability and release bundle size. Benchmark native modules in a representative build for binary size, startup and memory. Keep the generated API client and design system as the common interfaces.
 
 ## Debug the API on the workstation
 
@@ -19,7 +23,7 @@ Use the [disposable stack](../README.md#workstation-setup). Flyway connects to t
 
 Run `./scripts/dev deps:up` on the workstation to stop the containerized API and start its dependencies. Launch `./scripts/dev backend local` in a dedicated terminal. Stop that process before restoring the Compose API with `./scripts/dev up`.
 
-Local builds leave external push delivery off. For a synthetic registration check, the operator sets `RATING_PUSH_ENABLED=true` on the disposable API. Build with `LOCAL_PUSH_FIXTURE=true ./scripts/dev ios:release` or `LOCAL_PUSH_FIXTURE=true ./scripts/dev android:apk --prebuild`. The fixture uses the OS permission dialog and a synthetic token. Omit the fixture flag to check push-unavailable behavior. Notification preferences and the Activity feed still work.
+Local builds leave external push delivery off. For a synthetic registration check, the operator sets `RATING_PUSH_ENABLED=true` on the disposable API. Build with `MOBILE_BACKEND=local LOCAL_PUSH_FIXTURE=true ./scripts/dev ios:release` or `MOBILE_BACKEND=local LOCAL_PUSH_FIXTURE=true ./scripts/dev android:apk --prebuild`. The fixture uses the OS permission dialog and a synthetic token. Omit the fixture flag to check push-unavailable behavior. Notification preferences and the Activity feed still work.
 
 The Compose API writes structured logs to `/app-logs/backend.log` inside the container. A host API defaults to `backend/.data/logs/backend.log`. With `RATING_LOG_FILE_FORMAT=logstash`, the host launcher defaults to `.data/logs/backend.log` under the checkout or the configured `OBS_APP_LOG_DIR`. The operator can filter terminal errors while retaining the rotating file.
 
@@ -44,12 +48,34 @@ Use shared Expo Router controls, 16-point gutters, 48-unit targets and visible f
 
 **UI smoke.** Start `EXPO_PUBLIC_DEMO_MODE=true ./scripts/dev mobile local`. Enter a synthetic email and any six-digit code. Demo edits persist on the device until demo account deletion or storage reset. Try **Karaoke warm-up** for the third ballot, **Sunday sing-along** for hidden averages, **Throwback playlist** for missed voting and **Open mic rehearsal** for hiding an unrated round.
 
-**Signed review.** Disable demo mode. Run `node scripts/test-local-auth.mjs --seed-review` on the isolated workstation backend. Search [Mailpit](http://127.0.0.1:18025) for the printed suffix to find the synthetic host, voter, outsider and deletion accounts. Sign in with fresh codes. Use only the deletion account for erasure, then confirm the other three accounts can still exercise the original round links.
+**Signed review of undeployed backend changes.** Disable demo mode and build with `MOBILE_BACKEND=local`. Keep synthetic credentials off the persistent site. Run `node scripts/test-local-auth.mjs --seed-review` on the isolated workstation backend. Search [Mailpit](http://127.0.0.1:18025) for the printed suffix to find the synthetic host, voter, outsider and deletion accounts. Sign in with fresh codes. Use only the deletion account for erasure, then confirm the other three accounts can still exercise the original round links.
 
 1. Reopen the app to check session restore. As voter, find the saved **Karaoke playlist** ballot in Profile and **Last song of the night** under To vote.
 2. As host, send a photo with ordered template questions. Interrupt and resume the upload. Check signed invitation return and denied outsider access.
 3. Vote with a zero. Recover a lost reply, reopen the saved ballot and verify named host results. Report or block the sender and verify access loss after blocking.
 4. For account changes, check [deletion](http://127.0.0.1:8080/delete-account) with a fresh code on a disposable account. Verify actual [haptics](runbooks/android-push-release-check.md#haptic-feedback-on-a-phone) on a handset during release qualification.
+
+### Native journeys
+
+Run `./scripts/dev mobile:verify` first. It checks generated client code, icons, types, lint and automated tests. Run device journeys separately. A release fixture can demonstrate UI behavior. Only a signed run can verify permissions, revocation and server recovery.
+
+For a signed-in Android **Local** build with Home available and no unsaved draft, run the following from the repository root with one connected test device. This journey opens Profile on a cold launch, opens New round, then uses Back twice to reach Home.
+
+```sh
+maestro test apps/mobile/e2e/android-tabs.yaml
+```
+
+Use disposable accounts and synthetic photos for the remaining [Maestro flows](../apps/mobile/e2e). Supply the named inputs using Maestro environment variables. Keep sign-in codes and private details out of logs. For undeployed backend work, follow the [isolated stack instructions](#signed-local-smoke).
+
+| Flow | Starting state and inputs | Pass condition |
+| --- | --- | --- |
+| `create-group.yaml` | An accepted friend matching `friendLabel` and an unused `groupName` | The group survives a restart. |
+| `template-cover.yaml` | A synthetic photo in the system picker, its `fixturePhoto` label, the platform’s `cropConfirm` label and a new `templateName` | The phone template saves, then reopens for cover removal without losing its question. |
+| `publish-photo.yaml` | A prepared photo draft with a question, `roundTitle` and an eligible `friendLabel` | The rotated photo sends and the expected round opens. |
+| `retry-delivery.yaml` | Interrupt a disposable upload first, restore connectivity and supply `roundTitle` | The original draft reaches the sent screen. Check the original job and single publication separately on the server. |
+| `switch-account.yaml` then `verify-next-account.yaml` | Two accounts with distinct private templates. Supply `privateName` and `secondEmail`, then the fresh `secondCode`, `secondPrivateName` and `privateName` | Only the second account’s private template appears. |
+
+For a rendering comparison, keep the phone, build mode, fixture, appearance and gesture sequence fixed. Confirm the selected tab after a cold launch before counting frames. Alternate baseline and candidate runs, then compare slow frames, p95 frame time, CPU, process memory, graphics memory and surface count. Record sample sizes and distinguish a change in React render counts from a measured change on the device.
 
 ## Local observability
 
@@ -98,12 +124,12 @@ For a separate 30-minute capacity check, dispatch the same workflow with only `s
 
 When the smoke uploads photos, give the runner at least 25 minutes. The signed PUT window and staging grace alone take about 20 minutes, followed by the worker sweep and final assertions. The API denies the deleted account immediately.
 
-Use a distinct Compose project, identity volume and key directory for an isolated rehearsal. If its loopback ports differ from the defaults, point the script at them with `LOCAL_AUTH_CHECK_API_PORT`, `LOCAL_AUTH_CHECK_AUTH_PORT`, `LOCAL_AUTH_CHECK_ADMIN_PORT` and `LOCAL_AUTH_CHECK_MAIL_PORT`. Point the Local app at the same stack.
+Use a distinct Compose project, identity volume and key directory for an isolated rehearsal. If its loopback ports differ from the defaults, point the script at them with `LOCAL_AUTH_CHECK_API_PORT`, `LOCAL_AUTH_CHECK_AUTH_PORT`, `LOCAL_AUTH_CHECK_ADMIN_PORT` and `LOCAL_AUTH_CHECK_MAIL_PORT`. For mobile testing the device host must already expose that stack on the standard [client ports](../README.md#connect-a-local-client).
 
-For the native smoke, install a release-mode Local build on a dedicated, unlocked Android Emulator or iOS Simulator. Start with the app signed out and Maestro on PATH. Use `./scripts/dev android:ports [serial]` for the Android forwards. Run from the device host’s repository root. The test runner also needs access to the disposable Kratos admin listener for fixture cleanup. Verify that private access before running the harness on another host. The app itself only needs the [client ports](../README.md#connect-a-local-client).
+Only for undeployed backend changes, install a release-mode Local build compiled with `MOBILE_BACKEND=local` on a dedicated, unlocked Android Emulator or iOS Simulator. Start with the app signed out and Maestro on PATH. Use `MOBILE_BACKEND=local ./scripts/dev android:ports [serial]` for the Android forwards. Run from the device host’s repository root. The test runner also needs access to the disposable Kratos admin listener for fixture cleanup. Verify that private access before running the harness on another host. The app itself only needs the [client ports](../README.md#connect-a-local-client).
 
 ```sh
-MAESTRO_DEVICE=emulator-5554 node scripts/test-local-auth.mjs --mobile-smoke
+MOBILE_BACKEND=local MAESTRO_DEVICE=emulator-5554 node scripts/test-local-auth.mjs --mobile-smoke
 ```
 
 On macOS, substitute the booted iOS Simulator UUID. The script seeds a private invitation, reads the sign-in code from Mailpit, and checks the saved zero immediately and after relaunch. It also checks the host summary and completion activity, then accepts a request and removes the friendship through the signed API while the corresponding native directories stay open. It verifies recipient eligibility at each stage. Leave teardown of the workstation stack to the operator. Qualify handset push delivery using the signed release procedure. [Mobile verification evidence](adr/done/mobile-rehearsal-evidence.md#test-harness-verification--8-december-2026) · [Handset checks](runbooks/android-push-release-check.md#private-beta-release)

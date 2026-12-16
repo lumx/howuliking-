@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Text, View } from 'react-native';
 import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
-import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/design-system/ui';
+import { Button, LoadingState, ErrorState, Header, Notice, ScrollScreen } from '@/design-system/ui';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { GalleryBack, IdentityPoster } from '@/design-system/art';
 import { exitScreen } from '@/features/navigation/done-button';
@@ -15,7 +15,6 @@ import { useFocusedReload } from '@/use-focused-reload';
 export default function FriendLink() {
   const router = useRouter();
   const styles = useStyles();
-  const colors = useColors();
   const { token } = useLocalSearchParams<{ token: string }>();
   const { sessionId, demoMode, user, loading, sessionError, reloadProfile } = useSession();
   const home = () => router.dismissTo('/(tabs)');
@@ -31,7 +30,7 @@ export default function FriendLink() {
     {!token || loading || sessionError || signedOut ? <Header banner={banner} title="Friend invitation" /> : null}
     {!token ? <ErrorState message="This friend link is no longer available."
       action={{ label: 'Back to Home', onPress: home }} />
-      : loading ? <ActivityIndicator accessibilityLabel="Loading your account" color={colors.action} />
+      : loading ? <LoadingState message="Loading your account…" />
       : sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
         action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} />
       : signedOut ? <>

@@ -1,0 +1,20 @@
+appId: com.howuliking.app.local
+name: Request a code for the second account
+---
+- openLink: howuliking-local://templates
+- assertVisible: .*${privateName}.*
+- openLink: howuliking-local://settings
+- scrollUntilVisible:
+    element: Sign out
+    direction: DOWN
+- tapOn: Sign out
+- tapOn:
+    id: auth-email
+- inputText: ${secondEmail}
+- hideKeyboard
+- tapOn:
+    id: auth-request-code
+- extendedWaitUntil:
+    visible:
+      id: auth-code
+    timeout: 15000

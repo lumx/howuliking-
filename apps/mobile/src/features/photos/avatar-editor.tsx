@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { GestureDetector, ScrollView, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionFooter, Button, ButtonRow, Header, Notice, Screen, useContentWidth, useFooterLayout } from '@/design-system/ui';
 import { GalleryBack } from '@/design-system/art';
-import { centeredPhotoFrame, frameRectangles, MAX_FRAME_ZOOM, photoSizeAfterRotation, transformPhotoFrame, type PhotoFrame } from '@/photo-framing';
+import { centeredPhotoFrame, frameRectangles, MAX_FRAME_ZOOM, photoPlacement, photoSizeAfterRotation, transformPhotoFrame, type PhotoFrame } from '@/photo-framing';
 import { mediaColors, radius, spacing, themedStyles, typography } from '@/design-system/tokens';
-import { AvatarGuide, PhotoLayer, usePhotoSize } from './crop-preview';
+import { AvatarGuide, usePhotoSize } from './crop-preview';
 
 const zoomStep = 1.25;
 const hint = 'Drag to move. Pinch to resize. Twist with two fingers to rotate.';
@@ -20,11 +22,7 @@ export function AvatarEditor({ uri, initialFrame, onCancel, onApply }: {
   const { onLayout: measureStage, availableWidth: measuredStageWidth } = useContentWidth();
   const { scrollFooter, measureViewport, measureFooter } = useFooterLayout();
   const [frame, setFrame] = useState(initialFrame);
-  const latestFrame = useRef(initialFrame);
-  const redraw = useRef<number | undefined>(undefined);
-  useEffect(() => () => {
-    if (redraw.current !== undefined) cancelAnimationFrame(redraw.current);
-  }, []);
+  const live = useSharedValue(initialFrame);
   const { dimensions, imageError } = usePhotoSize(uri);
 
   const stage = {
@@ -43,50 +41,56 @@ export function AvatarEditor({ uri, initialFrame, onCancel, onApply }: {
   const canPanY = rectangles && rectangles.detail.height - rectangles.thumb.height > 0.5;
   const zoom = frame.thumbZoom ?? 1;
 
-  function showFrame(next: PhotoFrame, deferred = false) {
-    latestFrame.current = next;
-    if (deferred) {
-      // Preserve every gesture delta and render at most once per display frame.
-      redraw.current ??= requestAnimationFrame(() => {
-        redraw.current = undefined;
-        setFrame(latestFrame.current);
-      });
-      return;
-    }
-    if (redraw.current !== undefined) {
-      cancelAnimationFrame(redraw.current);
-      redraw.current = undefined;
-    }
+  // The UI thread owns continuous motion. Buttons and export read the latest
+  // frame synchronously, including a tap immediately after the final delta.
+  const placement = useAnimatedStyle(() => {
+    if (!dimensions || !oriented) return {};
+    const current = live.get();
+    const crop = frameRectangles(oriented.width, oriented.height, current).thumb;
+    const { centerX, centerY, drawWidth, drawHeight, degrees } = photoPlacement(dimensions, current, crop, opening);
+    return {
+      width: drawWidth, height: drawHeight, left: opening.x + centerX - drawWidth / 2,
+      top: opening.y + centerY - drawHeight / 2, transform: [{ rotate: `${degrees}deg` }],
+    };
+  });
+  function showFrame(next: PhotoFrame) {
+    live.set(next);
     setFrame(next);
   }
-
-  function change(factor: number, degrees: number, {
-    from, to, deferred,
-  }: { from?: { x: number; y: number }; to?: { x: number; y: number }; deferred?: boolean } = {}) {
-    if (!oriented) return;
-    showFrame(transformPhotoFrame(latestFrame.current, 'thumb', oriented, factor, degrees, from, to), deferred);
+  function commit() {
+    setFrame(live.get());
   }
-
-  function pan(dx: number, dy: number, deferred = false) {
-    change(1, 0, { to: { x: 0.5 + dx / opening.width, y: 0.5 + dy / opening.height }, deferred });
+  function finish() {
+    'worklet';
+    scheduleOnRN(commit);
   }
-
   function anchor(x: number, y: number) {
+    'worklet';
     return { x: (x - opening.x) / opening.width, y: (y - opening.y) / opening.height };
   }
-
-  // Native recognizers supply deltas. Apply them to the same frame used by the buttons and JPEG exporter.
   const drag = usePanGesture({
-    enabled: editable, disableReanimated: true, minDistance: 1, averageTouches: true,
-    onUpdate: event => pan(event.changeX, event.changeY, true),
+    enabled: editable, minDistance: 1, averageTouches: true, onFinalize: finish,
+    onUpdate: event => {
+      'worklet';
+      if (oriented) live.set(transformPhotoFrame(live.get(), 'thumb', oriented, 1, 0, undefined,
+        { x: 0.5 + event.changeX / opening.width, y: 0.5 + event.changeY / opening.height }));
+    },
   });
   const pinch = usePinchGesture({
-    enabled: editable, disableReanimated: true,
-    onUpdate: event => change(event.scaleChange, 0, { from: anchor(event.focalX, event.focalY), deferred: true }),
+    enabled: editable, onFinalize: finish,
+    onUpdate: event => {
+      'worklet';
+      if (oriented) live.set(transformPhotoFrame(live.get(), 'thumb', oriented, event.scaleChange, 0,
+        anchor(event.focalX, event.focalY)));
+    },
   });
   const twist = useRotationGesture({
-    enabled: editable, disableReanimated: true,
-    onUpdate: event => change(1, event.rotationChange * 180 / Math.PI, { from: anchor(event.anchorX, event.anchorY), deferred: true }),
+    enabled: editable, onFinalize: finish,
+    onUpdate: event => {
+      'worklet';
+      if (oriented) live.set(transformPhotoFrame(live.get(), 'thumb', oriented, 1, event.rotationChange * 180 / Math.PI,
+        anchor(event.anchorX, event.anchorY)));
+    },
   });
   const gestures = useSimultaneousGestures(drag, pinch, twist);
 
@@ -97,7 +101,7 @@ export function AvatarEditor({ uri, initialFrame, onCancel, onApply }: {
           <Button label="Reset" accessibilityLabel="Reset framing" variant="secondary" disabled={!dimensions}
             onPress={() => showFrame(centeredPhotoFrame(frame.sourceRevision, frame.shape))} />
           <Button label="Use this photo" disabled={!dimensions}
-            onPress={() => { showFrame(latestFrame.current); onApply(latestFrame.current); }} />
+            onPress={() => onApply(live.get())} />
         </ButtonRow>
       </ActionFooter>
     </View>
@@ -120,17 +124,17 @@ export function AvatarEditor({ uri, initialFrame, onCancel, onApply }: {
               ...(editable ? [{ name: 'rotate', label: 'Rotate clockwise' }] : []),
             ]}
             onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-              if (!editable) return;
+              if (!oriented) return;
               const x = actionName === 'left' ? -opening.width / 8 : actionName === 'right' ? opening.width / 8 : 0;
               const y = actionName === 'up' ? -opening.height / 8 : actionName === 'down' ? opening.height / 8 : 0;
               const factor = actionName === 'zoomIn' ? zoomStep : actionName === 'zoomOut' ? 1 / zoomStep : 1;
               const rotation = actionName === 'rotate' ? 90 : 0;
-              if (x || y) pan(x, y);
-              else change(factor, rotation);
+              showFrame(transformPhotoFrame(live.get(), 'thumb', oriented, factor, rotation, undefined,
+                { x: 0.5 + x / opening.width, y: 0.5 + y / opening.height }));
             }}>
             {dimensions && editorCrop ?
               <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                <PhotoLayer uri={uri} dimensions={dimensions} frame={frame} crop={editorCrop} opening={opening} />
+                <Animated.Image accessible={false} source={{ uri }} resizeMode="stretch" style={[styles.photo, placement]} />
                 <AvatarGuide stage={stage} opening={opening} />
               </View> : <Text style={styles.onStage}>Opening photo…</Text>}
           </View>
@@ -143,6 +147,7 @@ export function AvatarEditor({ uri, initialFrame, onCancel, onApply }: {
 }
 
 const useStyles = themedStyles(colors => ({
+  photo: { position: 'absolute' },
   layout: { flex: 1 },
   footer: { flexShrink: 0 },
   content: { gap: spacing.sm, paddingBottom: spacing.md },
