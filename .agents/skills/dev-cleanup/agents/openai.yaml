@@ -1,0 +1,3 @@
+interface:
+  display_name: "Development Storage Cleanup"
+  short_description: "Audit Git, package caches and old container builds"
