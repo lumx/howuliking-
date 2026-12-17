@@ -86,7 +86,7 @@ class TransientPhotoTransferError extends Error {}
 
 // A reservation can start two variants and be reconciled several times.
 const signalledUploads = new Set<string>();
-function signalUpload(id: string) {
+export function signalUploadSuccess(id: string) {
   if (signalledUploads.has(id)) return;
   if (signalledUploads.size >= 128) signalledUploads.delete(signalledUploads.values().next().value!);
   signalledUploads.add(id);
@@ -105,14 +105,12 @@ async function transfer(job: MediaUploadStatus, key: string, target: MediaUpload
   if (Platform.OS === 'android') {
     await androidTransfers().enqueue(name, file.uri, target.url, target.headers['x-amz-checksum-sha256'],
       Number(target.headers['content-length']), job.uploadUntil.getTime(), diagnosticEpoch() ?? null);
-    signalUpload(job.id);
     return;
   }
   const controller = new AbortController();
   let bytesSent = 0;
   const completion = putPhoto(file, target, job, controller.signal, bytes => { bytesSent = bytes; })
     .finally(() => iosTransfers.delete(name));
-  signalUpload(job.id);
   iosTransfers.set(name, { controller, completion, get bytesSent() { return bytesSent; } });
   return completion;
 }
@@ -272,7 +270,10 @@ export async function processAvatar(upload: PreparedUpload, sessionId: string, o
     job = await api.mediaUpload(job.id, sessionId);
     if ((await failedPhotoTransfers(job, false)).length) break;
   }
-  if (job.status === 'SUCCEEDED' && job.assetId) return job.assetId;
+  if (job.status === 'SUCCEEDED' && job.assetId) {
+    if (isApiSessionCurrent(sessionId)) signalUploadSuccess(job.id);
+    return job.assetId;
+  }
   if (uploadPending(job)) throw new PhotoPendingError(job.status === 'PROCESSING'
     ? 'Your photo is still being checked. Save again to check its progress.'
     : 'The profile photo is still uploading. Save again to check its progress.');

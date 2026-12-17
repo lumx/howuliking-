@@ -5,9 +5,9 @@ import {
   localDateTimeValue, parseLocalDateTime, splitVotingDuration, votingDurationFromParts, votingTimeLeft,
 } from '../src/features/rounds/round-deadline.ts';
 
-test('voting timers preserve minute precision and the 14-day default', () => {
-  assert.equal(defaultVotingDurationMinutes, 20160);
-  assert.equal(deadlineLabel(), '14 days after publication');
+test('voting timers preserve minute precision and the one-hour default', () => {
+  assert.equal(defaultVotingDurationMinutes, 60);
+  assert.equal(deadlineLabel(), '1 hour after publication');
   assert.equal(deadlineLabel(undefined, 1), '1 minute after publication');
   assert.equal(deadlineLabel(undefined, 90), '1 hour 30 minutes after publication');
   assert.deepEqual(splitVotingDuration(1501), { days: 1, hours: 1, minutes: 1 });

@@ -2781,7 +2781,7 @@ components:
         closesAt:
           type: string
           format: date-time
-          description: "Future voting deadline. Specify either this field or votingDurationMinutes. Omit both to close voting 14 days after publication."
+          description: "Future voting deadline. Specify either this field or votingDurationMinutes. Omit both to close voting 1 hour after publication."
         votingDurationMinutes:
           type: integer
           format: int32
@@ -3164,7 +3164,7 @@ components:
         closesAt:
           type: string
           format: date-time
-          description: "Future voting deadline, checked again when the round publishes. Specify either this field or votingDurationMinutes. Omit both to close voting 14 days after publication."
+          description: "Future voting deadline, checked again when the round publishes. Specify either this field or votingDurationMinutes. Omit both to close voting 1 hour after publication."
         votingDurationMinutes:
           type: integer
           format: int32

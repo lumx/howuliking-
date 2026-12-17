@@ -30,7 +30,7 @@ jest.doMock("react-native-svg", () => {
 jest.doMock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 24 }) }));
 jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
-  const router = { dismissTo: route => { fixture.destination = route; } };
+  const router = { push: route => { fixture.destination = route; }, dismissTo: route => { fixture.destination = route; } };
   return { useRouter: () => router, useLocalSearchParams: () => fixture.params ?? {}, Redirect: () => null, useFocusEffect: effect => useEffect(effect,[effect]) };
 });
 jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
@@ -358,6 +358,15 @@ test('a missing saved photo continues to show one recovery message when validati
   await act(async () => fixture.buttons.get('Choose friends').onPress());
   assert.deepEqual(fixture.errors, ['Choose your photo again to continue.']);
   assert.equal(fixture.picker, undefined);
+});
+
+test('the Questions action opens the template picker from a fresh round', async () => {
+  await openDraft({}, {}, { draft: undefined });
+  const button = fixture.buttons.get('Use a template');
+  assert.equal(button.variant, 'secondary');
+  assert.equal(button.icon, 'documents-outline');
+  await act(async () => button.onPress());
+  assert.deepEqual(fixture.destination, { pathname: '/templates', params: { picker: '1' } });
 });
 
 test('a fresh round needs only a photo and title before choosing recipients', async () => {

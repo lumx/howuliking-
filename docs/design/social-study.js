@@ -43,7 +43,9 @@ const templateArt=p=>p.art?sticker(p.art):icon(p.topic??'sheets');
 const cover=(p,interactive=false)=>'<'+(interactive?'button data-act="pick-'+p.id+'"':'div')+' class="cover '+(p.color??'plain')+'">'+
  (p.art?templateArt(p):'<span class="coverGlyph">'+templateArt(p)+'</span>')+
  '<span class="coverTitle">'+esc(p.title)+'</span><span class="meta">'+questionCount(p)+(interactive?' · Preview '+icon('chev'):'')+'</span></'+(interactive?'button':'div')+'>';
-const smallPack=(p,action='pick-'+p.id,detail='',attrs='')=>'<button class="template" data-act="'+action+'" '+attrs+'><span class="miniart '+(p.color??'')+'">'+templateArt(p)+'</span><span><strong>'+esc(p.title)+'</strong><small>'+esc([questionCount(p),detail].filter(Boolean).join(' · '))+'</small></span>'+icon('chev')+'</button>';
+const templateSamples=(p,detail)=>p.prompts.slice(0,2).map(q=>'<span class="sample-prompt">'+esc(q)+'</span>').join('')+
+ (detail?'<small>'+esc(detail)+'</small>':'')+'<b class="preview-questions">Preview '+(p.prompts.length>2?'all ':'')+questionCount(p)+'</b>';
+const smallPack=(p,action='pick-'+p.id,detail='',attrs='')=>'<button class="template" data-act="'+action+'" '+attrs+'><span class="miniart '+(p.color??'')+'">'+templateArt(p)+'</span><span><strong>'+esc(p.title)+'</strong>'+templateSamples(p,detail)+'</span>'+icon('chev')+'</button>';
 function profile(v){
  if(v.baseline)return '<div class="current"><div class="identity">'+avatar(v.name)+'<div><strong>'+esc(v.name)+'</strong><p class="sub">@'+esc(v.username)+'</p></div><span class="space"></span>'+button('Edit','edit','smallbtn')+'</div>'+menu.map(([l,a,i])=>row(l,'',a,i)).join('')+'</div>';
  return '<div class="poster">'+avatar(v.name)+button('Edit','edit','edit','aria-label="Edit profile"')+'<span class="name">'+esc(v.name)+'</span><span>@'+esc(v.username)+'</span>'+sticker('star')+'</div>'+
@@ -116,7 +118,7 @@ function templates(v){
   (v.gallery&&v.tab===0?button('New template','newTemplate','primary new-template'):'')+
   '<div data-matches>'+libraryItems(v)+'</div>';
 }
-const templateQuestions=p=>'<section class="template-form-section"><h3>Questions in this set</h3><div>'+p.prompts.map((q,i)=>read(q,String(i+1))).join('')+'</div></section>';
+const templateQuestions=p=>'<section class="template-form-section"><h3>Questions in this set</h3><div>'+p.prompts.map((q,i)=>'<div class="scorerow template-question"><strong>'+(i+1)+'.</strong><span>'+esc(q)+'</span></div>').join('')+'</div></section>';
 function draft(v){
  const photoSection=v.gallery?'<section class="draft-canvas-reference'+(v.photoCollapsed?' compact':'')+'"><div class="hrow draft-canvas-toolbar"><strong>Round photo</strong><span>Text &nbsp; Draw &nbsp; '+icon('more')+'</span></div>'+
   '<img src="'+photo+'" class="draft-canvas-photo" alt="Selected karaoke microphone photo">'+
@@ -128,7 +130,7 @@ function draft(v){
   '<div class="draft-compact"><img src="'+photo+'" alt="Selected karaoke microphone photo">'+button(icon('edit')+'Edit photo','editPhoto','secondary')+'</div></section>'
   :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
  return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('What are we rating?',v.draftTitle,'draftTitle')+
- '<div class="hrow spaced section section-break">Questions'+button('Templates','templates','ghost draft-templates')+'</div>'+
+ '<div class="hrow spaced section section-break">Questions'+button('Use a template','templates','secondary draft-templates')+'</div>'+
  questionFields(v,'q',v.draftPrompts)+button(v.draftPrompts.length?'Add another question':'Add a question','add','ghost',v.draftPrompts.length>=10?'disabled':'')+
  (v.gallery?button(icon('time')+(v.roundDeadline?'Closes ':'Closes in ')+esc(closingLabel(v).replace(' after publication','')),'openClosing','ghost closing-trigger section-break'):'')+
  '<div class="draft-next">'+button(v.chosen.size?'Review recipients':'Choose friends','audience','primary',validDraft(v)?'':'disabled')+'</div>';
@@ -164,7 +166,7 @@ function screenContent(v,s){
  case 'result':return result(v,false);
  case 'hostresult':return result(v,true);
  case 'templates':return templates(v);
- case 'preview':return cover(v.pack)+templateQuestions(v.pack)+button('Use '+questionCount(v.pack),'import');
+ case 'preview':return cover(v.pack)+templateQuestions(v.pack)+button('Use template','import');
  case 'draft':return draft(v);
  case 'audience':return audience(v);
  case 'sent':return '<div class="sent">'+sticker('star').replace('sticker ','sticker successArt ')+title('Round sent')+'<h3>'+esc(v.committed.title)+'</h3><p class="hint">Invited '+v.committed.to.length+(v.committed.to.length===1?' friend.':' friends.')+'</p>'+button('Go to My rounds','my-rounds')+'</div>';

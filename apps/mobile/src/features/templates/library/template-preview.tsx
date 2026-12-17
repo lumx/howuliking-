@@ -1,7 +1,8 @@
+import { TemplateQuestions } from '../template-questions';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Text, View } from 'react-native';
 import { TemplateCover } from '@/features/templates/template-art';
-import { Button, ErrorState, FormSection, Notice, ScreenModal, ScrollScreen } from '@/design-system/ui';
+import { ActionFooter, Button, ErrorState, FormSection, Notice, ScreenModal, ScrollScreen } from '@/design-system/ui';
 import { GalleryBack } from '@/design-system/art';
 import { OwnedTemplateFavourite } from '@/features/templates/template-favourite';
 import { TemplateTags } from '@/features/templates/template-tags';
@@ -51,7 +52,9 @@ export function TemplatePreview({ item, sessionId, latest, saved, error, onRetry
     if (title.current) AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
     setShown(true);
   }}>
-    <ScrollScreen accent="templates" accessibilityViewIsModal>
+    <ScrollScreen accent="templates" accessibilityViewIsModal footer={item && <ActionFooter pinned>
+      <Button label={latest ? 'Apply my edits to this version' : 'Use template'} onPress={onUse} />
+    </ActionFooter>}>
       <View style={styles.previewContent}>
         <View style={styles.previewTop}>
           <GalleryBack label={latest ? 'Back to editing' : 'Back to Templates'} onPress={onClose} />
@@ -64,19 +67,12 @@ export function TemplatePreview({ item, sessionId, latest, saved, error, onRetry
           <View style={styles.previewMetadata}>
             <TemplateCover template={item} title={item.title} count={item.questions.length} />
             {!item.builtIn && <Text style={styles.previewDetails}>{libraryStatus(item)}</Text>}
-            {item.description ? <Text style={styles.previewDetails}>{item.description}</Text> : null}
+            {item.description ? <Text style={styles.description}>{item.description}</Text> : null}
             <TemplateTags ids={item.tagIds} />
           </View>
-          <FormSection title="Questions in this set"><View>
-            {item.questions.map((question, index) => <View key={question.id} style={[styles.prompt, index < item.questions.length - 1 && styles.promptDivider]}
-              accessible accessibilityLabel={`Question ${index + 1}, ${question.prompt}`}>
-              <Text style={styles.promptText}>{question.prompt}</Text><Text style={styles.promptNumber}>{index + 1}</Text>
-            </View>)}
-          </View></FormSection>
+          <TemplateQuestions prompts={item.questions.map(question => question.prompt)} />
           {item.sourceId && sessionId && <SourceCredit key={`${sessionId}:${item.sourceId}`} sourceId={item.sourceId} sessionId={sessionId}
             rateOriginal={!latest && item.borrowed} onOpen={onSource} />}
-          <Button label={latest ? 'Apply my edits to this version'
-            : `Use ${item.questions.length} ${item.questions.length === 1 ? 'question' : 'questions'}`} onPress={onUse} />
         </> : error ? <ErrorState message={error} action={onRetry ? { label: 'Retry', onPress: onRetry } : undefined} />
           : <ActivityIndicator accessibilityLabel="Loading template" color={colors.action} />}
       </View>

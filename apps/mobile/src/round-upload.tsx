@@ -8,7 +8,7 @@ import { beginDiagnostic } from '@/diagnostic-events';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
-  stopPhotoTransfer, uploadPending } from '@/photo-uploads';
+  signalUploadSuccess, stopPhotoTransfer, uploadPending } from '@/photo-uploads';
 import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, readRoundDraft, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/features/rounds/round-draft';
 import { encryptedStorage } from '@/secure-local-storage';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/features/rounds/round-delivery';
@@ -118,6 +118,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     let byteSample: { id: string; input: MediaUploadInput } | undefined;
     let sampling = false;
     let progressTimer: ReturnType<typeof setInterval> | undefined;
+    const startedAt = Date.now();
     let delay = 1_500;
     let timer: ReturnType<typeof setTimeout>;
     const active = () => !stopped && !cancelling.current
@@ -255,6 +256,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             if (status.roundId && failedUpload.current?.key === pending.key) failedUpload.current.record('RETRY_SUCCEEDED');
             failedUpload.current = undefined;
             if (sent) {
+              if (!pending.cancelRequested) signalUploadSuccess(status.id);
               setReceipt(sent);
               setShowReceipt(true);
             }
@@ -296,7 +298,8 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             void measureTransfer();
           }
         }
-        delay = 2_500;
+        // Check promptly while short uploads finish, then ease off for longer checks.
+        delay = Date.now() - startedAt < 10_000 ? 1_000 : 2_500;
       } catch (cause) {
         stopMeasuring();
         if (!active()) return;

@@ -419,7 +419,7 @@ class RoundBallotApiTest extends AppFlowFixture {
                 .andExpect(status().isOk()).andReturn();
         String round = field(published, "id");
         assertThat(OffsetDateTime.parse(field(published, "closesAt")).toInstant())
-                .isEqualTo(OffsetDateTime.parse(field(published, "openedAt")).toInstant().plusSeconds(14 * 24 * 3600));
+                .isEqualTo(OffsetDateTime.parse(field(published, "openedAt")).toInstant().plusSeconds(3600));
         http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "karaoke-once")
                 .contentType(MediaType.APPLICATION_JSON).content(draft))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(round));

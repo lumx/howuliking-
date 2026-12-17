@@ -1,3 +1,4 @@
+import { TemplateQuestions } from '../template-questions';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -47,7 +48,7 @@ export function ListingCard(props: Props) {
   const count = `${row.questionCount} ${row.questionCount === 1 ? 'question' : 'questions'}`;
   const rating = row.listed ? ratingSummary('Template', row.starSum, row.ratingCount) : undefined;
   const canRate = row.listed && !row.owned;
-  const previewAction = expanded ? undefined : keepActionsVisible ? 'View questions'
+  const previewAction = expanded ? undefined : (picker || keepActionsVisible) ? 'View questions'
     : canRate ? (row.myRating ? 'Edit your rating' : 'Rate template') : undefined;
   const saveToRate = canRate && !row.saved;
   const uses = `${row.useCount.toLocaleString()} measured ${row.useCount === 1 ? 'use' : 'uses'}`;
@@ -113,12 +114,7 @@ export function ListingCard(props: Props) {
       {(!position || podiumList) && <TemplateTags ids={row.tagIds} />}
     </View>}
     {expanded && detail && <View style={styles.expandedContent}>
-      <FormSection title="Questions in this set"><View>
-        {detail.questions.map((prompt, i) => <View key={i} style={[styles.prompt, i < detail.questions.length - 1 && styles.promptDivider]}
-          accessible accessibilityLabel={`Question ${i + 1}, ${prompt}`}>
-          <Text style={[styles.body, styles.fill]}>{prompt}</Text><Text style={styles.heading}>{i + 1}</Text>
-        </View>)}
-      </View></FormSection>
+      <TemplateQuestions prompts={detail.questions} />
       <View style={styles.expandedActions}>
         <ButtonRow>
           <Button label="Use template" disabled={working} onPress={() => void actions.save(true)} />

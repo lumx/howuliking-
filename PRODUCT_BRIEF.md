@@ -32,7 +32,7 @@ Groups are private named lists of accepted friends. A send captures the selected
 ### Create and share
 
 1. Ask for camera permission at first use. Require a photo, nonblank title and 1–10 ordered questions. Keep framing, text and emoji editable locally until send. Preserve drafts across navigation, relaunch and failed uploads.
-2. Choose a timer of 1 minute to 14 days, defaulting to 14 days from publication, or a future closing date and time.
+2. Choose a timer of 1 minute to 14 days, defaulting to 1 hour from publication, or a future closing date and time.
 3. Select friends or groups. Preview the unique count and remaining space for up to 100 active recipients. If nobody qualifies, offer to add friends and resume the draft.
 4. Show preparation, upload and publication progress. Reconcile a lost reply before retrying. Confirm the send once in the app and Activity.
 5. Publication fixes the photo, title and questions. While open, a host can add recipients, share a link with existing recipients, send one reminder to eligible nonvoters or end voting early.

@@ -118,7 +118,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
   }
 
   const confirmation = mode === 'timer'
-    ? keepDefault ? 'Keep 14 days' : timer ? 'Set timer · ' + units.filter(unit => Number(duration[unit])).map(unit => Number(duration[unit]) + unit[0]).join(' ') : 'Set timer'
+    ? keepDefault ? 'Keep ' + durationLabel() : timer ? 'Set timer · ' + units.filter(unit => Number(duration[unit])).map(unit => Number(duration[unit]) + unit[0]).join(' ') : 'Set timer'
     : closingDate ? 'Set closing time · ' + formatDate.format(closingDate) + ' ' + formatTime.format(closingDate) : 'Set closing time';
   const shortcutRows = mode === 'timer' ? timerShortcutRows : dateShortcutRows;
   const rows = textWidth >= 320 ? [shortcutRows.flat()] : shortcutRows;
@@ -142,7 +142,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
           setPickerError(undefined);
         }} />
         {mode === 'timer' ? <>
-          <Text style={styles.hint}>{keepDefault ? 'Voting closes 14 days after publication. Add time below to set a different timer.' : 'The timer starts when the round is published.'}</Text>
+          <Text style={styles.hint}>{keepDefault ? 'Voting closes ' + deadlineLabel() + '. Add time below to set a different timer.' : 'The timer starts when the round is published.'}</Text>
           <View style={[styles.units, textWidth < 248 && styles.stackedUnits]}>
             {units.map(unit => <View key={unit} style={styles.unit}>
               <TextField label={unitLabels[unit]} value={duration[unit]} placeholder="0" keyboardType="number-pad" spaceAfter={false}

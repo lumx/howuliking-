@@ -3,11 +3,12 @@ const formatDeadline = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium',
 const minutesPerHour = 60;
 const minutesPerDay = 24 * minutesPerHour;
 const millisecondsPerMinute = 60_000;
-export const defaultVotingDurationMinutes = 14 * minutesPerDay;
+export const defaultVotingDurationMinutes = minutesPerHour;
+const maxVotingDurationMinutes = 14 * minutesPerDay;
 export const deadlinePassedMessage = 'Choose a closing date and time in the future.';
 
 export function isVotingDurationMinutes(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= defaultVotingDurationMinutes;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxVotingDurationMinutes;
 }
 
 export function deadlineIssue(value?: string, now = Date.now()) {

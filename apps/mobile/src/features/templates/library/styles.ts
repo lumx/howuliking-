@@ -1,4 +1,3 @@
-import { StyleSheet } from 'react-native';
 import { iconButtonSize } from '@/design-system/ui';
 import { listRowInsets, themedStyles, spacing, typography } from '@/design-system/tokens';
 
@@ -20,11 +19,9 @@ export const useStyles = themedStyles((colors) => ({
   previewTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   previewHeading: { flex: 1, minWidth: 0 },
   previewMetadata: { gap: spacing.sm },
+  description: { ...typography.body, color: colors.ink },
+  previewAction: { ...typography.body, fontWeight: '700', color: colors.action, marginTop: spacing.xs },
   previewDetails: { ...typography.caption, color: colors.muted },
-  prompt: { flexDirection: 'row', alignItems: 'baseline', minHeight: 44, gap: spacing.sm, paddingVertical: spacing.sm },
-  promptDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
-  promptText: { ...typography.body, flex: 1, color: colors.ink },
-  promptNumber: { ...typography.body, color: colors.ink, fontWeight: '700' },
   copyColumn: { flex: 1, minWidth: 0, gap: spacing.xs },
   cardTitle: { color: colors.ink, ...typography.item },
   count: { ...typography.caption, color: colors.muted },

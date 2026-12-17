@@ -96,6 +96,7 @@ function Library() {
                 } }} />
                 <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
               </>}
+              {params.picker && !selecting && <Text style={styles.description}>Preview the questions, then choose Use template. You can edit them before sending.</Text>}
               <SearchField label="Search templates" value={search} onChangeText={setSearch} editable={!selecting} />
               {!selecting && <Button label="New template" onPress={startNew} />}
               <PageControls page={page} placement="header" />
@@ -104,7 +105,7 @@ function Library() {
           }
           ItemSeparatorComponent={selecting || search.trim() ? Divider : undefined}
           renderSectionHeader={({ section }) => section.key === 'personal' && !selecting ? <View style={styles.selection}>
-            <Button label="Select" variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
+            <Button label="Select for deletion" icon="trash-outline" variant="secondary" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
           </View> : section.key === 'starters' ? <View style={styles.startersHeader}>
             {sections[0]?.key === 'personal' && <Divider />}
             <Text accessibilityRole="header" dynamicTypeRamp="title3" style={styles.startersHeading}>Starter templates</Text>

@@ -125,7 +125,7 @@ For each case, check the action through the normal app or authenticated API. If 
 
 Use a native build on a phone with system haptics enabled. In **Profile → Settings and privacy → Haptic feedback**, compare Light, Medium and Strong using the same **Try** button. Leave one pattern off, relaunch, and trigger its event to check that the choice persists. Turn off **In-app haptics** and confirm previews and automatic patterns are silent.
 
-With haptics enabled again, start a photo upload and feel for one rising pulse as the transfer starts. Confirm a ballot on the voter’s phone. On the host’s phone, receive an ordinary foreground notification, then keep results open as the last invited voter submits. Check for one distinct celebration and reopen results to verify the **All votes in** sticker remains quiet. Check background tray vibration separately using the phone’s system notification settings. Record the phone model, OS, selected intensity and which patterns you could distinguish.
+With haptics enabled again, send a photo and feel for one rising pulse when the app confirms success. Check that transfer, moderation, cancellation and rejection stay quiet. Confirm a ballot on the voter’s phone. On the host’s phone, receive an ordinary foreground notification, then keep results open as the last invited voter submits. Check for one distinct celebration and reopen results to verify the **All votes in** sticker remains quiet. Check background tray vibration separately using the phone’s system notification settings. Record the phone model, OS, selected intensity and which patterns you could distinguish.
 
 ### Correlating evidence
 

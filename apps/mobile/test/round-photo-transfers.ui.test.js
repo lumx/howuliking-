@@ -33,7 +33,7 @@ const fixture = {
     }
   },
 };
-const { prepareUpload, RoundPhotoTransfers, stopPhotoTransfer } = require('../src/photo-uploads.ts');
+const { prepareUpload, processAvatar, RoundPhotoTransfers, stopPhotoTransfer } = require('../src/photo-uploads.ts');
 const key = '00000000-0000-4000-a000-000000000001';
 const job = (urls, remaining = 60_000) => ({
   id: 'original-reservation', status: 'UPLOADING', uploadUntil: new Date(Date.now() + remaining),
@@ -41,6 +41,8 @@ const job = (urls, remaining = 60_000) => ({
 });
 
 test('a new round caches only its detail and uploads just that JPEG', async () => {
+  const signals = [];
+  fixture.signal = kind => signals.push(kind);
   const copies = [];
   const thumbnailCrop = { x: 0.25, y: 0, width: 0.5, height: 1 };
   const source = new fixture.File('file:///cache', 'prepared.jpg');
@@ -60,6 +62,7 @@ test('a new round caches only its detail and uploads just that JPEG', async () =
   transfers.sendMissing(status, key);
   await setImmediate();
   assert.deepEqual(puts, ['signed-detail']);
+  assert.deepEqual(signals, []);
   assert.equal(await transfers.percentUploaded(status.id, prepared.input), 100);
 });
 
@@ -197,4 +200,17 @@ test('Android reads bytes from unique background work and older native builds ca
   assert.deepEqual(names, ['photo-upload-original-reservation-DETAIL', 'photo-upload-original-reservation-THUMBNAIL']);
   fixture.android = {};
   assert.equal(await transfers.percentUploaded(status.id, sizes), undefined);
+});
+
+test('avatar confirmation pulses once per successful reservation and stays silent on rejection', async () => {
+  const signals = [];
+  fixture.signal = kind => signals.push(kind);
+  const upload = { key, input: { kind: 'AVATAR' } };
+  fixture.api.reserveMediaUpload = async () => ({ id: 'rejected', status: 'FAILED', errorCode: 'PHOTO_FLAGGED' });
+  await assert.rejects(processAvatar(upload, 'session'), { code: 'PHOTO_FLAGGED' });
+  assert.deepEqual(signals, []);
+  fixture.api.reserveMediaUpload = async () => ({ id: 'avatar', status: 'SUCCEEDED', assetId: 'approved' });
+  assert.equal(await processAvatar(upload, 'session'), 'approved');
+  assert.equal(await processAvatar(upload, 'session'), 'approved');
+  assert.deepEqual(signals, ['upload']);
 });

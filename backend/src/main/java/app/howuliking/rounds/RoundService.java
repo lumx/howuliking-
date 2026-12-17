@@ -37,7 +37,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class RoundService {
     private static final int AUDIENCE_LIMIT = 100;
-    private static final int DEFAULT_VOTING_MINUTES = 14 * 24 * 60;
+    private static final int DEFAULT_VOTING_MINUTES = 60;
+    private static final int MAX_VOTING_MINUTES = 14 * 24 * 60;
     private static final String ROUND_ACCESS = """
                 from rounds r join active_profiles a on a.id = r.owner_id
                 join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
@@ -392,7 +393,7 @@ public class RoundService {
                 throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "ROUND_DEADLINE_INVALID",
                         "Choose either a voting timer or a closing date and time.");
             }
-            if (durationMinutes < 1 || durationMinutes > DEFAULT_VOTING_MINUTES) {
+            if (durationMinutes < 1 || durationMinutes > MAX_VOTING_MINUTES) {
                 throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "ROUND_DEADLINE_INVALID",
                         "Set a voting timer between 1 minute and 14 days.");
             }

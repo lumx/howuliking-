@@ -185,7 +185,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
               setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} />
           </View>
           <SectionHeading title="Questions" divided action={
-            <Button label="Templates" variant="ghost" disabled={busy || publishPending}
+            <Button label="Use a template" icon="documents-outline" compact variant="secondary" disabled={busy || publishPending}
               onPress={() => { collapsePhoto(); router.push({ pathname: '/templates', params: { picker: '1' } }); }} />
           } />
         </>}

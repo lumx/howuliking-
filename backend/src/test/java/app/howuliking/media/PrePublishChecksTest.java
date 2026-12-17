@@ -92,8 +92,8 @@ class PrePublishChecksTest {
         verify(uploads, never()).publish(any(), any(), any());
     }
 
-    @Test void bothVariantsRequireThreeConcurrentChecksBeforePublication() {
-        var together = new CyclicBarrier(3);
+    @Test void allSixVariantChecksOverlapBeforePublication() {
+        var together = new CyclicBarrier(6);
         when(images.observeBytes(any())).thenAnswer(call -> { together.await(3, TimeUnit.SECONDS); return allowed; });
         when(visual.checkSingGuard(anyString(), any())).thenAnswer(call -> { together.await(3, TimeUnit.SECONDS); return clear; });
         when(visual.checkOcr(anyString(), any(), any())).thenAnswer(call -> { together.await(3, TimeUnit.SECONDS); return "read"; });

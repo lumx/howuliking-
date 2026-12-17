@@ -39,13 +39,13 @@ jest.doMock("@/photo-uploads", () => {
       percentUploaded() { return fixture.percent?.(); }
       sendMissing() { this.started = true; fixture.puts++; }
     }
-  return { discardUploadFiles: (key) => fixture.discarded.push(key), failedPhotoTransfers: async () => fixture.failedVariants, stopPhotoTransfer: async () => {}, prepareUpload: (...args) => fixture.prepareUpload(...args), prepareUploadFromFiles: (...args) => fixture.prepareUploadFromFiles(...args), uploadPending: ({status}) => ['UPLOADING','PROCESSING'].includes(status), PhotoProcessingError, RoundPhotoTransfers };
+  return { signalUploadSuccess: id => fixture.signals.push(id), discardUploadFiles: (key) => fixture.discarded.push(key), failedPhotoTransfers: async () => fixture.failedVariants, stopPhotoTransfer: async () => {}, prepareUpload: (...args) => fixture.prepareUpload(...args), prepareUploadFromFiles: (...args) => fixture.prepareUploadFromFiles(...args), uploadPending: ({status}) => ['UPLOADING','PROCESSING'].includes(status), PhotoProcessingError, RoundPhotoTransfers };
 });
 
 const saved = new Map();
 const fixture = {
   api: { reserveMediaUpload: async () => ({ id: 'job-id', status: 'UPLOADING' }) },
-  puts: 0, events: [], failedVariants: [], discarded: [],
+  puts: 0, signals: [], events: [], failedVariants: [], discarded: [],
   prepareUpload: async (uri, key, round) => ({ input: { kind: 'ROUND', detail: { byteLength: 10, sha256: 'digest' }, round } }),
   prepareUploadFromFiles: async (detail, thumbnail, key, round) => ({ input: { kind: 'ROUND', detail: { byteLength: 10, sha256: 'digest' }, round } }),
   storage: memoryStorage(saved),
@@ -197,6 +197,7 @@ test('a lost status reply checks the original send and shows the receipt without
   saved.clear();
   fixture.puts = 0;
   fixture.api.reserveMediaUpload = async () => ({ id: 'job-id', status: 'UPLOADING' });
+  fixture.signals = [];
   let outcome = 'PROCESSING';
   fixture.api.mediaUpload = async (id) => {
     assert.equal(id, 'job-id');
@@ -212,6 +213,7 @@ test('a lost status reply checks the original send and shows the receipt without
   assert.equal(app.state.progress.recovery, 'check-delivery');
   assert.equal(app.state.progress.error, 'We couldn’t confirm whether your round was sent.');
   assert.equal(app.state.progress.outcome, 'unknown');
+  assert.deepEqual(fixture.signals, []);
   outcome = 'SUCCEEDED';
   await act(async () => app.state.retry());
   assert.equal(app.state.roundId, 'sent-round');
@@ -222,6 +224,7 @@ test('a lost status reply checks the original send and shows the receipt without
   assert.equal(app.state.roundId, 'sent-round');
   assert.equal(JSON.parse(saved.get('receipt')).id, 'sent-round');
   assert.equal(fixture.puts, 1);
+  assert.deepEqual(fixture.signals, ['job-id']);
   assert.equal(saved.has('job'), false);
 });
 

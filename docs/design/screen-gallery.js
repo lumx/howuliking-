@@ -105,7 +105,7 @@ function templateHighlight(pack,position,action,detail,attrs="",ranking){
  const paper=!ranking&&position!==3?' template-paper':'';
  return '<button class="template-highlight'+paper+'" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
    (ranking?.uses?'<small class="highlight-rank"><span class="visually-hidden">Rank '+position+', </span>'+sticker(templateMedals[position-1])+
-    '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong>'+(ranking?.metadata??'<small>'+esc(metadata)+'</small>')+
+    '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong>'+(ranking?.metadata??(ranking?'<small>'+esc(metadata)+'</small>':templateSamples(pack,detail)))+
    (ranking?.rateCue??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
    (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':icon('chev'))+'</button>';
 }
@@ -412,10 +412,10 @@ function savedTemplate(v){
  if(v.savedDirectoryCopy)return cover(t)+'<p class="sub">Saved copy</p>'+templateQuestions(t)+
   templateGroup('Rating','<p class="sub">Original template · '+esc(t.title)+'</p>'+
    button(icon('star')+'Rate original template','rateOriginalDirectory','secondary'))+
-  button('Use '+questionCount(t),'useSaved');
+  button('Use template','useSaved');
  return (v.justSavedTemplate?notice('Template saved.'):'')+cover(t)+'<div class="template-listing"><p class="sub">'+t.storage+'</p>'+
   (t.storage==='Listed publicly'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</div>'+templateQuestions(t)+
-  button('Use '+questionCount(t),'useSaved')+button(icon('edit')+'Edit template','editSavedTemplate','secondary');
+  button('Use template','useSaved')+button(icon('edit')+'Edit template','editSavedTemplate','secondary');
 }
 function templateOptions(v){
  const t=v.personalTemplate, confirmation=v.templateOptions==='delete';
@@ -434,7 +434,8 @@ function templateOptions(v){
 function linkLanding(isFriend){
  return identityCard()+title(isFriend?'Friend invitation':'Shared template')+notice(isFriend?'Sign in to open this friend invitation.':'Sign in to see the questions and use them in a round.')+button('Continue with email','signIn');
 }
-const defaultClosingMinutes=14*24*60;
+const defaultClosingMinutes=60;
+const maxClosingMinutes=14*24*60;
 const timerRangeMessage='Choose a timer from 1 minute to 14 days, with up to 23 hours and 59 minutes per day.';
 const closingParts=minutes=>[Math.floor(minutes/1440),Math.floor(minutes%1440/60),minutes%60];
 const closingDateInput=date=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
@@ -452,7 +453,7 @@ function keepDefaultTimer(v){
  return v.closingChoice==='timer'&&!v.roundDeadline&&v.roundTimer==null&&v.closingParts.every(n=>Number(n)===0);
 }
 function timerHint(v){
- return keepDefaultTimer(v)?'Voting closes 14 days after publication. Add time below to set a different timer.':'The timer starts when the round is published.';
+ return keepDefaultTimer(v)?'Voting closes 1 hour after publication. Add time below to set a different timer.':'The timer starts when the round is published.';
 }
 function closingDialog(v){
  const date=v.closingChoice==='date';
@@ -466,7 +467,7 @@ function closingDialog(v){
     '<input type="number" min="0" max="'+[14,23,59][i]+'" step="1" value="'+esc(n)+'" data-closing-part="'+i+'"></label>').join('')+
    '</div><p class="sub">Add time</p><div class="closing-shortcuts">'+
    [[5,'5 min'],[15,'15 min'],[60,'1 hour'],[180,'3 hours']].map(([n,label])=>button('+'+label,'addClosingTime-'+n,'secondary')).join('')+'</div>')+
-  '<p class="sub" data-closing-error></p><div class="form-actions">'+button(date?'Set closing time':keepDefaultTimer(v)?'Keep 14 days':'Set timer','saveClosing')+'</div>'+button('Cancel','cancelClosing','ghost')+'</div></div>';
+  '<p class="sub" data-closing-error></p><div class="form-actions">'+button(date?'Set closing time':keepDefaultTimer(v)?'Keep 1 hour':'Set timer','saveClosing')+'</div>'+button('Cancel','cancelClosing','ghost')+'</div></div>';
 }
 const patterns=['Photo uploads','Vote confirmations','In-app notifications','Round celebrations'];
 function preference(label,detail,attrs,on){
@@ -593,7 +594,7 @@ function galleryAction(v,action){
    const [kind,minutes]=action.split('-');
    if(kind==='addClosingTime'){
      const timer=closingTimer(v)+Number(minutes);
-     if(!(timer<=defaultClosingMinutes)){v.el.querySelector('[data-closing-error]').textContent=timerRangeMessage;return true;}
+     if(!(timer<=maxClosingMinutes)){v.el.querySelector('[data-closing-error]').textContent=timerRangeMessage;return true;}
      v.closingParts=closingParts(timer);
    }else v.closingDate=closingShortcut(Number(minutes));
    render(v);return true;
@@ -601,7 +602,7 @@ function galleryAction(v,action){
  if(action==='saveClosing'){
    const timer=keepDefaultTimer(v)?defaultClosingMinutes:closingTimer(v);
    const error=v.closingChoice==='date'?(!(Date.parse(v.closingDate)>Date.now())?'Choose a closing date and time in the future.':''):
-    (!(timer>=1&&timer<=defaultClosingMinutes)?timerRangeMessage:'');
+    (!(timer>=1&&timer<=maxClosingMinutes)?timerRangeMessage:'');
    if(error){v.el.querySelector('[data-closing-error]').textContent=error;return true;}
    v.roundDeadline=v.closingChoice==='date'?v.closingDate:undefined;
    v.roundTimer=v.closingChoice==='timer'&&timer!==defaultClosingMinutes?timer:undefined;
@@ -847,7 +848,7 @@ function galleryInput(v,target){
    const submit=v.el.querySelector('[data-act="saveClosing"]');
    const hint=v.el.querySelector('[data-timer-hint]');
    if(hint)hint.textContent=timerHint(v);
-   if(submit)submit.textContent=keepDefaultTimer(v)?'Keep 14 days':'Set timer';
+   if(submit)submit.textContent=keepDefaultTimer(v)?'Keep 1 hour':'Set timer';
    return true;}
  if(target.dataset.closingDate!==undefined){v.closingDate=target.value;return true;}
  if(field && v.fieldErrors[field]){

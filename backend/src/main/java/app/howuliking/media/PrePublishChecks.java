@@ -10,11 +10,15 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executors;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
+import io.opentelemetry.context.Context;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -60,8 +64,20 @@ class PrePublishChecks {
     Progress check(Path detail, Path thumbnail, Progress previous) {
         var policy = rules.photoPolicy(thumbnail != null);
         var results = new LinkedHashMap<String, Checked>();
-        results.put("main", check("main", detail, policy, previous));
-        if (thumbnail != null) results.put("thumbnail", check("thumbnail", thumbnail, policy, previous));
+        if (thumbnail == null) {
+            results.put("main", check("main", detail, policy, previous));
+        } else {
+            // Join both variants before the worker releases the lease and deletes the files.
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var preview = CompletableFuture.supplyAsync(
+                        () -> check("thumbnail", thumbnail, policy, previous), Context.current().wrap(executor));
+                results.put("main", check("main", detail, policy, previous));
+                results.put("thumbnail", preview.join());
+            } catch (CompletionException failure) {
+                if (failure.getCause() instanceof RuntimeException cause) throw cause;
+                throw failure;
+            }
+        }
         return new Progress(policy.revision(), results);
     }
 

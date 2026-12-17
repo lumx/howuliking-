@@ -12,7 +12,10 @@ jest.doMock("expo-router", () => {
 });
 jest.doMock("react-native", () => {
   const { createElement, Fragment } = require("react");
-  const View = ({ children }) => children, Pressable = View, Text = () => null, Share = {};
+  const View = ({ children }) => children, Pressable = props => {
+    if (props.accessibilityLabel) fixture.previews?.set(props.accessibilityLabel, props.onPress);
+    return props.children;
+  }, Text = ({ children }) => { fixture.text?.push(children); return null; }, Share = {};
   return { AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: { OS: 'android' }, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Pressable, Text, Share, SectionList: ({ sections, ListHeaderComponent, ListFooterComponent }) => {
     fixture.sections = sections;
     return createElement(Fragment, null, ListHeaderComponent, ListFooterComponent);
@@ -32,7 +35,7 @@ jest.doMock("@/features/templates/template-art", () => {
   const TemplateCover = () => null, TemplateThumbnail = TemplateCover, isFeaturedStarter = () => false;
   return { TemplateCover, TemplateThumbnail, isFeaturedStarter };
 });
-jest.doMock("@/features/templates/listing-podium", () => ({ TemplateHighlight: () => null, templatePositions: [] }));
+jest.doMock("@/features/templates/listing-podium", () => ({ TemplateHighlight: () => null, templatePositions: [], templatePosterInk: () => undefined }));
 jest.doMock("@/features/templates/template-discovery", () => ({ DirectoryBrowser: () => null, publicTemplateUnavailable: () => false, ListingCard: props => { fixture.listing = props; return null; } }));
 jest.doMock("@/features/templates/template-favourite", () => ({ OwnedTemplateFavourite: () => null }));
 jest.doMock("@/features/templates/template-tags", () => {
@@ -40,7 +43,7 @@ jest.doMock("@/features/templates/template-tags", () => {
   return { TagPicker, TemplateTags, templateTagLabel };
 });
 jest.doMock("@/design-system/ui", () => {
-  const Screen = ({ children }) => children, ScrollScreen = Screen, KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
+  const Screen = ({ children }) => children, ScrollScreen = ({ children, footer }) => require("react").createElement(require("react").Fragment, null, children, footer), KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
   const Notice = props => { if (props.message) fixture.notice = props.message; return null; }, Divider = () => null, ErrorState = Divider, FieldError = Divider, OptionsButton = Divider;
   return {
     GalleryIcon: () => null,
@@ -144,7 +147,7 @@ test('using a saved customization or draft template returns to the composer that
       await act(async () => fixture.buttons.get('Save template').onPress());
       const saved = fixture.library.get('phone-template-1');
       assert.equal(saved.title, 'My karaoke');
-      await act(async () => fixture.buttons.get('Use 1 question').onPress());
+      await act(async () => fixture.buttons.get('Use template').onPress());
       assert.deepEqual(pushes, []);
       assert.deepEqual(returns, [{ pathname: '/new-round', params: { templateId: saved.id, selection: 'template-2' } }]);
     } finally {
@@ -202,5 +205,21 @@ test('Discover rejection keeps the template open for editing without changing vi
     await act(async () => fixture.buttons.get('Save template').onPress());
     assert.match(fixture.notice, /only in a private round/);
     assert.equal(fixture.choices.get('Anyone signed in with the link').checked, true);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('template rows show sample prompts and open the full set separately from management', async () => {
+  const { TemplateCard } = require('../src/features/templates/library/template-card.tsx');
+  const fixture = globalThis.fixture = { text: [], previews: new Map() };
+  const prompts = ['Song choice', 'Stage presence', 'Timing'];
+  const item = { title: 'Karaoke', builtIn: false, phone: true, questions: prompts.map(prompt => ({ prompt })) };
+  let opened = false;
+  const screen = await mountProvider(TemplateCard, () => null, {
+    item, onPreview: () => { opened = true; }, onManage: () => assert.fail('Unexpected management action'),
+  });
+  try {
+    assert.deepEqual(fixture.text, ['Karaoke', 'Song choice', 'Stage presence', 'On this phone', 'Preview all 3 questions']);
+    fixture.previews.get('Karaoke, Song choice, Stage presence, On this phone, Preview all 3 questions')();
+    assert.equal(opened, true);
   } finally { await screen.close(); delete globalThis.fixture; }
 });
