@@ -53,6 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @Import({PostgresTestConfiguration.class, AppFlowFixture.Storage.class})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // These tests inspect server-wide sessions or provision worker roles.
+        "test.postgres.templates=false",
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.android-package-id=com.howuliking.app.dev",
         "rating.android-cert-sha256=ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab",
@@ -74,7 +76,7 @@ abstract class AppFlowFixture extends ApiMvcFixture {
     static class Storage {
         @Bean(initMethod = "start", destroyMethod = "stop")
         GenericContainer<?> objectStorage() {
-            return new GenericContainer<>(BetaTestImages.S3MOCK)
+            return BetaTestImages.objectStorage()
                     .withEnv("COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS", PHOTO_BUCKET)
                     .withExposedPorts(9090)
                     .waitingFor(Wait.forHttp("/" + PHOTO_BUCKET));

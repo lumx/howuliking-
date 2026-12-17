@@ -189,4 +189,21 @@
             </plugin>
         </plugins>
     </build>
+    <!-- Scope workstation parallelism to this module. The notification suite shares
+         a separate fixture and already runs alongside this module in the reactor. -->
+    <profiles>
+        <profile>
+            <id>workstation-test-forks</id>
+            <activation><property><name>backend.test.forks</name></property></activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration><forkCount>${backend.test.forks}</forkCount></configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

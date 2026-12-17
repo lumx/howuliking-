@@ -17,7 +17,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -40,7 +39,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 abstract class ActivityApiFixture extends ApiMvcFixture {
     static final UUID MODERATOR = UUID.fromString("11111111-1111-1111-1111-111111111111");
 
-    @Autowired PostgreSQLContainer postgres;
     @Autowired ActivityWriter activity;
     @Autowired PlatformTransactionManager transactions;
     @Autowired RoundSummaries roundSummaries;

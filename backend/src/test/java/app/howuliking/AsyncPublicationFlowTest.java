@@ -37,7 +37,7 @@ class AsyncPublicationFlowTest extends AppFlowFixture {
     static class Broker {
         @Bean(initMethod="start",destroyMethod="stop")
         GenericContainer<?> reviewRedis() {
-            return new GenericContainer<>(BetaTestImages.REDIS).withExposedPorts(6379);
+            return new GenericContainer<>(BetaTestImages.image("redis")).withExposedPorts(6379);
         }
 
         @Bean

@@ -46,7 +46,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-@Testcontainers
+@Testcontainers(parallel = true)
 class ModerationRuleCacheTest {
     @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
     @Container static final GenericContainer<?> redis = new GenericContainer<>("docker.io/library/redis:8.10.1-alpine")

@@ -60,7 +60,24 @@ backend_verify() {
         export DOCKER_HOST="unix://$socket"
         export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
     fi
-    backend/mvnw -B -ntp -f pom.xml verify -Dsurefire.failIfNoSpecifiedTests=false "$@"
+    local options=()
+    # Restrict the full-suite shortcut to the bounded Linux workstation build.
+    # CI, remote engines and explicit Maven selections keep their own settings.
+    if [[ $# == 0 && $OSTYPE == linux* && -n ${RAM_BUILD_SCRATCH_DIR:-} && -z ${CI:-} &&
+          ${BACKEND_VERIFY_MODE:-local} == local && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} &&
+          -z ${TESTCONTAINERS_HOST_OVERRIDE:-} && -z ${TESTCONTAINERS_RYUK_DISABLED:-} &&
+          -S /var/run/docker.sock ]] && [[ $(docker context show 2>/dev/null) == default ]] &&
+          docker --context default buildx version >/dev/null 2>&1; then
+        export HOWULIKING_FAST_POSTGRES=1
+        if [[ ${JDK_JAVA_OPTIONS:-} != *Tiered* ]]; then
+            export JDK_JAVA_OPTIONS="${JDK_JAVA_OPTIONS:-} -XX:TieredStopAtLevel=1"
+        fi
+        local forks=${BACKEND_TEST_FORKS:-3}
+        [[ $forks =~ ^[123]$ ]] || { echo "Use one to three backend test forks." >&2; return 2; }
+        options+=("-Dbackend.test.forks=$forks")
+        if [[ ${FAST_FRESH_DB:-0} != 1 ]]; then options+=(-Dtest.postgres.templates=true); fi
+    fi
+    backend/mvnw -B -ntp -f pom.xml verify -Dsurefire.failIfNoSpecifiedTests=false "${options[@]}" "$@"
 }
 
 moderation_verify() {

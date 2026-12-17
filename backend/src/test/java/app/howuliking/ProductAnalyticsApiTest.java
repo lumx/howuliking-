@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-class ProductAnalyticsApiTest extends ActivityApiFixture {
+class ProductAnalyticsApiTest extends ContainerActivityApiFixture {
     @Test
     void productChoiceIsSharedAndOldRevisionsCannotResumeCollection() throws Exception {
         UUID owner = profile(UUID.randomUUID(), "analytics_tester");

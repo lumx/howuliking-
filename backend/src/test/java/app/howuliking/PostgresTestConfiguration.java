@@ -2,6 +2,7 @@ package app.howuliking;
 
 import java.sql.SQLException;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -17,17 +18,13 @@ public class PostgresTestConfiguration {
         return BetaTestImages.postgres();
     }
 
-    @Bean(destroyMethod = "")
-    @ConditionalOnProperty(name = "test.postgres.templates", havingValue = "true")
-    PostgreSQLContainer sharedPostgres() {
-        return PostgresTemplates.server;
-    }
-
     @Bean
-    DynamicPropertyRegistrar postgresProperties(PostgreSQLContainer postgres, Environment env) throws SQLException {
-        // Spring still validates each clone. Compatible classes share the normal Spring context cache.
-        String url = env.getProperty("test.postgres.templates", Boolean.class, false)
-                ? PostgresTemplates.fresh(env.matchesProfiles("rewrite")) : postgres.getJdbcUrl();
+    DynamicPropertyRegistrar postgresProperties(ObjectProvider<PostgreSQLContainer> standalone, Environment env)
+            throws SQLException {
+        // Never inject the seed server into a test: its default database is not a clone.
+        var dedicated = standalone.getIfAvailable();
+        var postgres = dedicated != null ? dedicated : PostgresTemplates.server;
+        String url = dedicated != null ? postgres.getJdbcUrl() : PostgresTemplates.fresh(env.matchesProfiles("rewrite"));
         return properties -> {
             properties.add("spring.datasource.url", () -> url);
             properties.add("spring.datasource.username", postgres::getUsername);

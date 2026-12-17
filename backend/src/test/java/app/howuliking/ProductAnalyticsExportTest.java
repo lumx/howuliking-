@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
-class ProductAnalyticsExportTest extends ActivityApiFixture {
+class ProductAnalyticsExportTest extends ContainerActivityApiFixture {
     @Test
     void releasesPrimaryBeforeFinalBatchAndBoundsLargeSnapshots() throws Exception {
         var owner = profile(UUID.randomUUID(), "exporttimer");

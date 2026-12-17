@@ -15,7 +15,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @MockitoSpyBean(types = JdbcClient.class)
-class DiscoveryAndFeedPlanTest extends ActivityApiFixture {
+class DiscoveryAndFeedPlanTest extends ContainerActivityApiFixture {
     @Test
     void compareVisiblePagesWithModerationHistory() throws Exception {
         UUID owner = profile(UUID.randomUUID(), "plan_viewer");

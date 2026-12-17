@@ -71,6 +71,33 @@ exit(1)
         ]:
             self.assertEqual(checks.diagnostic(message), detail)
 
+    def test_full_suite_profile_ignores_stale_reports_and_fingerprints_cases(self):
+        with tempfile.TemporaryDirectory() as work:
+            prior = Path.cwd()
+            try:
+                os.chdir(work)
+                reports = Path("backend/target/surefire-reports")
+                reports.mkdir(parents=True)
+                stale = reports / "TEST-stale.xml"
+                stale.write_text("invalid")
+                os.utime(stale, (1, 1))
+                with self.assertRaises(ValueError):
+                    checks.suite_profile(2_000_000_000)
+                report = reports / "TEST-LiveTest.xml"
+                def profile(names):
+                    cases = "".join(f'<testcase classname="a.LiveTest" name="{n}"/>' for n in names)
+                    report.write_text(f'<testsuite name="a.LiveTest" skipped="1" failures="0" errors="0" '
+                                      f'time="1.25">{cases}<system-out>private output</system-out></testsuite>')
+                    return checks.suite_profile(2_000_000_000)
+                first = profile(["private_case", "second"])
+                self.assertEqual((first["passed"], first["skipped"], first["suites"]), (1, 1, 1))
+                self.assertEqual(first["slowest"], [dict(suite="LiveTest", elapsed_ms=1250)])
+                self.assertNotIn("private", json.dumps(first))
+                self.assertEqual(first, profile(["second", "private_case"]))
+                self.assertNotEqual(first["inventory_sha256"], profile(["other", "second"])["inventory_sha256"])
+            finally:
+                os.chdir(prior)
+
     def test_class_counts_exclude_reactor_totals(self):
         details = {}
         for line in ("[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0 -- in a.OneTest",

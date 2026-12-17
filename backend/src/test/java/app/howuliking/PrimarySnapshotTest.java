@@ -9,7 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class PrimarySnapshotTest extends ActivityApiFixture {
+class PrimarySnapshotTest extends ContainerActivityApiFixture {
     @Test
     void isolationEndsWithTheTransactionEvenOnTheSameServerConnection() {
         try (var source = new SingleConnectionDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword(), true)) {

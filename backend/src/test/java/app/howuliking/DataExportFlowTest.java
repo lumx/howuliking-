@@ -85,7 +85,7 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import tools.jackson.databind.ObjectMapper;
 
-@Testcontainers
+@Testcontainers(parallel = true)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.public-url=https://beta.example.test",
@@ -114,7 +114,7 @@ class DataExportFlowTest {
     private static final UUID REVIEWER = UUID.fromString("11111111-1111-1111-1111-111111111111");
 
     @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
-    @Container static final GenericContainer<?> objectStorage = new GenericContainer<>(BetaTestImages.S3MOCK)
+    @Container static final GenericContainer<?> objectStorage = BetaTestImages.objectStorage()
             .withEnv("COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS", PHOTOS + "," + EXPORTS)
             .withExposedPorts(9090).waitingFor(Wait.forHttp("/" + PHOTOS));
     @Container static final GenericContainer<?> mailpit = new GenericContainer<>(

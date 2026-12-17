@@ -244,7 +244,35 @@ def emit(result, machine):
         print(item, file=sys.stderr)
 
 
+def suite_profile(start_ns):
+    """Fingerprint current test identities without printing case names, parameters or logs."""
+    import hashlib
+    import xml.etree.ElementTree as ET
+
+    cases, timings = [], []
+    skipped = failed = 0
+    for report in Path(".").glob("*/target/surefire-reports/TEST-*.xml"):
+        if report.stat().st_mtime_ns < start_ns:
+            continue
+        suite = ET.parse(report).getroot()
+        name = suite.attrib["name"].split(".")[-1]
+        if not re.fullmatch(r"[\w$]+", name):
+            name = "suite"
+        timings.append((round(float(suite.attrib["time"]) * 1000), name))
+        skipped += int(suite.attrib["skipped"])
+        failed += int(suite.attrib["failures"]) + int(suite.attrib["errors"])
+        for test in suite.findall("testcase"):
+            cases.append((report.parts[0], test.attrib["classname"], test.attrib["name"]))
+    if not cases:
+        raise ValueError("No current test cases")
+    digest = hashlib.sha256(json.dumps(sorted(cases)).encode()).hexdigest()
+    return dict(suites=len(timings), passed=len(cases) - skipped - failed, failed=failed, skipped=skipped,
+                inventory_sha256=digest, slowest=[dict(suite=name, elapsed_ms=ms)
+                                                  for ms, name in sorted(timings, reverse=True)[:LIMIT]])
+
+
 def run(label, command, *, ci=False, machine=False, repeat=1, budget=None):
+    started = time.time_ns()
     samples = []
     for _ in range(repeat):
         code, elapsed, errors, details = execute(label, command)
@@ -258,6 +286,12 @@ def run(label, command, *, ci=False, machine=False, repeat=1, budget=None):
         else:
             print("\n".join(errors) or "No matching error locations. Check the job conclusion.")
         return 0
+    if machine and not code and command == [DEV, "backend:verify"]:
+        import xml.etree.ElementTree as ET
+        try:
+            details.update(suite_profile(started))
+        except (ET.ParseError, OSError, KeyError, ValueError):
+            code, errors = 2, ["Missing or unreadable current Surefire reports."]
     result = dict(target=label, exit=code, elapsed_ms=elapsed, **details)
     if code:
         result["errors"] = errors or ["No safe diagnostic matched. Inspect the failing check locally."]
