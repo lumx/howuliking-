@@ -62,11 +62,11 @@ class ModeratorActionsApiTest extends ActivityApiFixture {
                         "reason", "synthetic local report"))
                 .andExpect(status().isNoContent());
 
-        http.perform(get("/v1/moderation/reports").with(as(MODERATOR)))
+        http.perform(get("/v1/moderation/reports/page").with(as(MODERATOR)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MODERATOR_REQUIRED"));
-        MvcResult queue = http.perform(get("/v1/moderation/reports").with(moderator()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].targetType").value("ROUND")).andReturn();
-        UUID report = UUID.fromString(json.readTree(queue.getResponse().getContentAsString()).get(0).get("id").asText());
+        MvcResult queue = http.perform(get("/v1/moderation/reports/page").with(moderator()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].targetType").value("ROUND")).andReturn();
+        UUID report = UUID.fromString(json.readTree(queue.getResponse().getContentAsString()).get("items").get(0).get("id").asText());
 
         http.perform(get("/v1/moderation/reports/{id}/review", report).with(as(MODERATOR)))
                 .andExpect(status().isForbidden());
@@ -108,8 +108,8 @@ class ModeratorActionsApiTest extends ActivityApiFixture {
         UUID template = UUID.randomUUID();
         String share = UUID.randomUUID().toString();
         jdbc.sql("""
-                insert into templates(id, owner_id, name, visibility, public_token)
-                values (:id, :owner, 'Local public template', 'PUBLIC', :share)
+                insert into templates(prompts,id, owner_id, name, visibility, public_token)
+                values (array['Sound'],:id, :owner, 'Local public template', 'PUBLIC', :share)
                 """).param("id", template).param("owner", owner).param("share", share).update();
 
         http.perform(get("/v1/public/templates/{shareId}", share).with(as(reporter))).andExpect(status().isOk());
@@ -128,12 +128,10 @@ class ModeratorActionsApiTest extends ActivityApiFixture {
         UUID reader = profile(UUID.randomUUID(), "template_reader");
         profile(MODERATOR, "moderation_reviewer");
         var created = performJson(post("/v1/templates").with(as(owner)), """
-                    {"name":"Local shared template","questions":["First question"]}
+                    {"name":"Local shared template","questions":["First question"],"visibility":"LINK"}
                     """).andExpect(status().isOk()).andReturn();
         String template = json.readTree(created.getResponse().getContentAsString()).get("id").asString();
-        var published = http.perform(post("/v1/templates/{id}/publish", template).with(as(owner)))
-                .andExpect(status().isOk()).andReturn();
-        String share = json.readTree(published.getResponse().getContentAsString()).get("shareId").asString();
+        String share = json.readTree(created.getResponse().getContentAsString()).get("shareId").asString();
         http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isNotFound());
 
         reportAndRemove(reader, "ACCOUNT", owner.toString());

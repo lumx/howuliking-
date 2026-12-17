@@ -1,36 +1,26 @@
 package app.howuliking.rounds;
 
-import java.math.BigDecimal;
-import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.YearMonth;
-import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import app.howuliking.ApiFailure;
+import app.howuliking.RequestFailures;
 import app.howuliking.AccountActionBudget;
-import app.howuliking.DirectoryPage;
-import app.howuliking.PageAnchor;
-import app.howuliking.PageSizes;
+import app.howuliking.ApiFailure;
+import app.howuliking.PrimarySnapshot;
 import app.howuliking.RelationshipLocks;
 import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.generated.model.Person;
 import app.howuliking.generated.model.AudiencePreview;
 import app.howuliking.generated.model.ModerationRuleSurface;
-import app.howuliking.generated.model.PublishRoundRequest;
 import app.howuliking.generated.model.Question;
-import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.generated.model.Round;
-import app.howuliking.generated.model.RoundCard;
-import app.howuliking.generated.model.RoundPage;
-import app.howuliking.generated.model.RoundSort;
-import app.howuliking.generated.model.RoundStatusFilter;
 import app.howuliking.media.ContentScreeningService;
 import app.howuliking.media.MediaService;
 import app.howuliking.media.PublicationModerationService;
@@ -60,7 +50,12 @@ public class RoundService {
                 b.id is not null as voted
             """;
     private static final String VISIBLE_ROUND = """
-                where r.id = :id and same_account_group(:viewer, r.owner_id) and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
+                where r.id = :id and r.status <> 'DELETED'
+                    and viewer.store_review_group is not distinct from
+                        (select store_review_group from accounts where id = r.owner_id)
+                    and not exists (select from moderation_holds h
+                        where (h.surface = 'ROUND' and h.target_id = r.id)
+                           or (h.surface = 'PHOTO' and h.target_id = r.asset_id))
                     and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
                         and not exists (select 1 from blocks z
                             where (z.blocker_id = r.owner_id and z.blocked_id = :viewer)
@@ -101,43 +96,43 @@ public class RoundService {
         this.publicUrl = publicUrl.replaceFirst("/+$", "");
     }
 
-    public Round publish(UUID owner, String key, PublishRoundRequest request) {
-        var text = new RoundText(request.getTitle(), request.getQuestions());
+    public Round publish(UUID owner, String key, PublishRound request) {
+        var text = request.text();
+        var confirmed = confirmedAudience(request.recipients(), request.audienceConfirmed());
         publicationModeration.prepareText(ModerationRuleSurface.ROUND,
                 Map.of("title", text.title(), "questions", text.questions()));
-        return transactions.execute(tx -> publish(owner, key, request,
-                confirmedAudience(request.getRecipients(), request.getAudienceConfirmed()), false));
+        return transactions.execute(tx -> publish(owner, key, request, confirmed, false));
     }
 
     @Transactional
-    public Round publishQueued(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend) {
-        return publish(owner, key, request, selectedAtSend, true);
+    public Round publishQueued(UUID owner, String key, PublishRound request, Set<UUID> selectedAtSend) {
+        return publish(owner, key, request, Set.copyOf(selectedAtSend), true);
     }
 
-    public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection,
+    public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, Audience selection,
             Boolean audienceConfirmed) {
         requireProfile(owner);
         screening.checkText(ModerationRuleSurface.ROUND, questions, title);
-        selection = normalizeSelection(selection);
         var confirmed = confirmedAudience(selection, audienceConfirmed);
         var recipients = eligible(owner, selection, null, null);
         requirePublicationAudience(recipients, confirmed);
         return recipients;
     }
 
-    private Round publish(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend, boolean queued) {
+    private Round publish(UUID owner, String key, PublishRound request,
+            Set<UUID> selectedAtSend, boolean queued) {
+        var text = request.text();
+        var selection = request.recipients();
         requireProfile(owner);
-        requireKey(key);
-        var text = new RoundText(request.getTitle(), request.getQuestions());
+        RequestFailures.requireKey(key, "Retry from the send screen.");
         String title = text.title();
         List<String> questions = text.questions();
-        var selection = normalizeSelection(request.getRecipients());
-        String fingerprint = replay.fingerprint(title, request.getAssetId(), questions,
-                selection.getFriendIds(), selection.getGroupIds());
-        if (request.getSourceEditionId()!=null || request.getMeasurementRevision()!=null)
-            fingerprint=replay.fingerprint(fingerprint,request.getSourceEditionId(),request.getMeasurementRevision());
-        var requestedClose = request.getClosesAt();
-        var votingDurationMinutes = request.getVotingDurationMinutes();
+        String fingerprint = replay.fingerprint(title, request.assetId(), questions,
+                selection.friendIds(), selection.groupIds());
+        if (request.sourceEditionId()!=null || request.measurementRevision()!=null)
+            fingerprint=replay.fingerprint(fingerprint,request.sourceEditionId(),request.measurementRevision());
+        var requestedClose = request.closesAt();
+        var votingDurationMinutes = request.votingDurationMinutes();
         if (requestedClose != null)
             fingerprint = replay.fingerprint(fingerprint, requestedClose.toInstant().toString());
         if (votingDurationMinutes != null)
@@ -147,25 +142,25 @@ public class RoundService {
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
         }
-        var audience = selectedAtSend == null ? selection : new RecipientSelection(List.copyOf(selectedAtSend), List.of());
+        var audience = selectedAtSend == null ? selection : new Audience(List.copyOf(selectedAtSend), List.of());
         var selected = selectedAtSend == null ? eligible(owner, audience, null, null) : List.copyOf(selectedAtSend);
         checkCapacity(selected.size(), AUDIENCE_LIMIT);
         List<UUID> candidates = locks.lockActiveAccounts(selected);
         if (candidates.isEmpty() && selectedAtSend == null) {
-            throw recipientsRequired();
+            throw Audience.recipientsRequired();
         }
-        media.requireOwnedPhoto(owner, request.getAssetId());
+        media.requireOwnedPhoto(owner, request.assetId());
         var fields = Map.of("title", title, "questions", questions);
         if (!queued) publicationModeration.requireTextAllowed(ModerationRuleSurface.ROUND, fields);
-        publicationModeration.requirePhotoAsset(request.getAssetId(), queued ? fields : null);
+        publicationModeration.requirePhotoAsset(request.assetId(), queued ? fields : null);
         // Hold every relationship lock before creating the round. A concurrent
         // block then waits for this transaction and removes the invitation after
         // commit; a block that won the lock is observed by the fresh recheck.
         UUID sourceAuthor = null;
-        if (measure && request.getSourceEditionId() != null && request.getMeasurementRevision() != null)
+        if (measure && request.sourceEditionId() != null && request.measurementRevision() != null)
             sourceAuthor = jdbc.sql("select owner_id from moderation_visible_templates where id=:edition and listed and same_account_group(:host,owner_id)")
                     .param("host", owner)
-                    .param("edition", request.getSourceEditionId()).query(UUID.class).optional().orElse(null);
+                    .param("edition", request.sourceEditionId()).query(UUID.class).optional().orElse(null);
         locks.lockAll(owner, selectedAtSend == null ? candidates : selectedAtSend, sourceAuthor);
         // A replay can arrive while the original transaction still holds these locks.
         existing = published(owner, key);
@@ -181,14 +176,14 @@ public class RoundService {
                 insert into rounds (owner_id, title, asset_id, created_at, closes_at, publish_key, publish_fingerprint, collection_enabled)
                 values (:owner, :title, :asset, :publishedAt, :closesAt, :key, :fingerprint, :measure)
                 on conflict (owner_id, publish_key) do nothing returning id
-                """).param("owner", owner).param("title", title).param("asset", request.getAssetId()).param("key", key)
+                """).param("owner", owner).param("title", title).param("asset", request.assetId()).param("key", key)
                 .param("publishedAt", publishedAt).param("closesAt", closesAt)
                 .param("measure", measure).param("fingerprint", fingerprint).query(UUID.class).optional();
         if (created.isEmpty()) {
             return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
         }
         UUID id = created.get();
-        reviews.enqueue("PHOTO", request.getAssetId(), 1, owner);
+        reviews.enqueue("PHOTO", request.assetId(), 1, owner);
         reviews.enqueue("ROUND", id, 1, owner);
         screening.recordText(ModerationRuleSurface.ROUND, id, questions, title);
         jdbc.sql("""
@@ -202,7 +197,7 @@ public class RoundService {
         return readRound(owner, id);
     }
 
-    private void creditTemplate(UUID owner, PublishRoundRequest request, List<String> questions) {
+    private void creditTemplate(UUID owner, PublishRound request, List<String> questions) {
         // Lock the uninterrupted grant and edition before inserting its contribution. A replay
         // returns before this method and withdrawal deletes the total in its own transaction.
         jdbc.sql("""
@@ -210,44 +205,39 @@ public class RoundService {
                     select c.audience_id,t.id from product_consent c join moderation_visible_templates t on t.id=:edition
                     join accounts author on author.id=t.owner_id and author.deleted_at is null and author.suspended_at is null
                     where c.account_id=:host and c.enabled and c.notice_version=3 and c.revision=:revision and t.listed
-                    and (t.owner_id=:host or exists(select 1 from template_saves s where s.account_id=:host and s.template_id=t.id))
+                    and (t.owner_id=:host or exists(select 1 from template_interactions s where s.account_id=:host and s.template_id=t.id and s.saved))
                     and not exists(select 1 from blocks b where (b.blocker_id=:host and b.blocked_id=t.owner_id)
                         or (b.blocked_id=:host and b.blocker_id=t.owner_id))
-                    and array(select q.prompt::text from template_questions q where q.template_id=t.id order by position)=:prompts
+                    and t.prompts=:prompts
                     for share of c,t
                 )
                 insert into template_use_contributions(audience_id,template_id,uses) select audience_id,id,1 from eligible
                 on conflict(audience_id,template_id) do update set uses=template_use_contributions.uses+1
-                """).param("host",owner).param("revision",request.getMeasurementRevision()).param("edition",request.getSourceEditionId())
+                """).param("host",owner).param("revision",request.measurementRevision()).param("edition",request.sourceEditionId())
                 .param("prompts",new SqlArrayValue("text",questions.toArray())).update();
     }
 
-    private static ApiFailure recipientsRequired() {
-        return new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
-    }
-
-    private static Set<UUID> confirmedAudience(RecipientSelection selection, Boolean confirmed) {
+    private static Set<UUID> confirmedAudience(Audience selection, Boolean confirmed) {
         if (!Boolean.TRUE.equals(confirmed)) return null;
-        if (!selection.getGroupIds().isEmpty()) {
+        if (!selection.groupIds().isEmpty()) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND", "Use individual friends for a confirmed audience.");
         }
-        return Set.copyOf(selection.getFriendIds());
+        return Set.copyOf(selection.friendIds());
     }
 
     private static void requirePublicationAudience(List<UUID> recipients, Set<UUID> confirmed) {
         if (confirmed != null && (recipients.size() != confirmed.size() || !confirmed.containsAll(recipients))) {
             throw new ApiFailure(HttpStatus.CONFLICT, "AUDIENCE_CHANGED", "The confirmed audience changed. Review who can receive invites.");
         }
-        if (recipients.isEmpty()) throw recipientsRequired();
+        if (recipients.isEmpty()) throw Audience.recipientsRequired();
         checkCapacity(recipients.size(), AUDIENCE_LIMIT);
     }
 
     @Transactional
-    public int sendInvites(UUID owner, UUID id, String key, RecipientSelection selection) {
+    public int sendInvites(UUID owner, UUID id, String key, Audience selection) {
         requireProfile(owner);
-        requireKey(key);
-        selection = normalizeSelection(selection);
-        String fingerprint = replay.fingerprint(selection.getFriendIds(), selection.getGroupIds());
+        RequestFailures.requireKey(key, "Retry from the send screen.");
+        String fingerprint = replay.fingerprint(selection.friendIds(), selection.groupIds());
         if (!view(owner, id).host()) {
             throw missing();
         }
@@ -279,7 +269,7 @@ public class RoundService {
                         return row.getInt(1);
                     }).single();
         }
-        ensureOpen(round);
+        ensureOpen(round.open());
         Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, selection, id, lockedCandidates);
         checkCapacity(recipients.size(), remaining(id));
@@ -296,7 +286,7 @@ public class RoundService {
         RoundState round = locked(id, owner);
         if (!round.host()) throw missing();
         if (round.remindedCount() != null) return round.remindedCount();
-        ensureOpen(round);
+        ensureOpen(round.open());
         List<UUID> waiting = jdbc.sql("""
                 select user_id from visible_activity where kind = 'ROUND_INVITE' and entity_id = :id and pending
                 order by user_id
@@ -311,13 +301,8 @@ public class RoundService {
 
     @Transactional
     public Round get(UUID viewer, UUID id) {
-        beginPrimarySnapshot();
+        PrimarySnapshot.begin(jdbc);
         return readRound(viewer, id);
-    }
-
-    /** PgDog reuses server connections after commit. JDBC session isolation can leak to the next writer. */
-    public void beginPrimarySnapshot() {
-        jdbc.sql("set transaction isolation level repeatable read").update();
     }
 
     private Round readRound(UUID viewer, UUID id) {
@@ -353,20 +338,34 @@ public class RoundService {
     }
 
     public RoundState locked(UUID id, UUID viewer) {
-        return lockAndRead(id, viewer, "for update of r");
+        lockRound(id, viewer, "for update of r");
+        return state(id, viewer);
     }
 
-    public RoundState lockedForVote(UUID id, UUID viewer) {
-        return lockAndRead(id, viewer, "for share of r");
+    public record VoteState(boolean host, boolean declined, boolean open, boolean voted, List<UUID> questions) {}
+
+    public VoteState lockedForVote(UUID id, UUID viewer) {
+        lockRound(id, viewer, "for share of r");
+        // Fetch only the keys needed for a new ballot. Replays use the stored scores.
+        return jdbc.sql("""
+                select rr.status = 'DECLINED' as declined,
+                    case when b.id is null then array(
+                        select q.id from round_questions q where q.round_id=r.id order by q.position
+                    ) else '{}'::uuid[] end as questions,
+                """ + RESULT_FLAGS + ROUND_WITH_BALLOT + VISIBLE_ROUND)
+                .param("viewer", viewer).param("id", id)
+                .query((row, index) -> new VoteState(row.getBoolean("host"), row.getBoolean("declined"),
+                        row.getBoolean("open"), row.getBoolean("voted"),
+                        List.of((UUID[]) row.getArray("questions").getArray())))
+                .optional().orElseThrow(RoundService::missing);
     }
 
-    private RoundState lockAndRead(UUID id, UUID viewer, String lockClause) {
+    private void lockRound(UUID id, UUID viewer, String lockClause) {
         // LockRows can evaluate projected expressions before it waits for the
         // row lock. Re-read after the lock so the deadline and block predicate
         // are evaluated against the current database state.
         jdbc.sql("select r.id\n" + ROUND_ACCESS + VISIBLE_ROUND + lockClause)
                 .param("viewer", viewer).param("id", id).query(UUID.class).optional().orElseThrow(RoundService::missing);
-        return state(id, viewer);
     }
 
     public void requireProfile(UUID account) {
@@ -377,12 +376,12 @@ public class RoundService {
         if (jdbc.sql("""
                 select id from active_profiles where id = :account
                 """ + (lock ? " for share" : "")).param("account", account).query(UUID.class).optional().isEmpty()) {
-            throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
+            throw RequestFailures.profileRequired();
         }
     }
 
-    public static void ensureOpen(RoundState round) {
-        if (!round.open()) {
+    public static void ensureOpen(boolean open) {
+        if (!open) {
             throw new ApiFailure(HttpStatus.CONFLICT, "VOTING_ENDED", "Voting has ended.");
         }
     }
@@ -404,90 +403,6 @@ public class RoundService {
         }
     }
 
-    public RoundPage list(UUID owner, RoundSort sort, boolean includeHidden, RoundStatusFilter status, String month, Integer year,
-            String timeZone, String cursor, String q) {
-        OffsetDateTime start = null;
-        OffsetDateTime end = null;
-        int legacyOffset = 0;
-        PageAnchor anchor = null;
-        BigDecimal rank = null;
-        RoundSort sortOrder = sort == null ? RoundSort.DATE : sort;
-        try {
-            if (cursor != null) {
-                if (cursor.matches("[0-9]{1,10}")) {
-                    legacyOffset = Integer.parseInt(cursor);
-                } else {
-                    var fields = cursor.split("~", 3);
-                    if (fields.length != 3 || !sortOrder.getValue().equals(fields[0])) {
-                        throw new IllegalArgumentException("Invalid round cursor");
-                    }
-                    rank = new BigDecimal(fields[1]);
-                    if (rank.scale() < 0 || rank.scale() > 40 || (sortOrder == RoundSort.DATE && rank.signum() != 0)
-                            || rank.abs().compareTo(BigDecimal.valueOf(5)) > 0) {
-                        throw new IllegalArgumentException("Invalid round rank");
-                    }
-                    anchor = PageAnchor.parse(fields[2]);
-                }
-            }
-            if (month != null || year != null) {
-                var zone = timeZone == null ? ZoneId.of("UTC") : ZoneId.of(timeZone);
-                var period = month == null ? YearMonth.of(year, 1) : YearMonth.parse(month);
-                start = period.atDay(1).atStartOfDay(zone).toOffsetDateTime();
-                end = period.plusMonths(month == null ? 12 : 1).atDay(1).atStartOfDay(zone).toOffsetDateTime();
-            }
-        } catch (DateTimeException | IllegalArgumentException invalid) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND_FILTER", "Choose a valid month and date range.");
-        }
-        String order = switch (sortOrder) {
-            case COMPLETION -> "coalesce(s.voted_count::numeric / nullif(s.invited_count, 0), -1)";
-            case AVERAGE -> "coalesce(round(s.score_total::numeric / nullif(s.score_count, 0), 1), -1)";
-            case DATE -> "0::numeric";
-        };
-        // Keep the date cursor directly comparable to the owner/created_at/id index.
-        String boundary = anchor == null ? "" : sortOrder == RoundSort.DATE
-                ? "and (created_at, id) < (:time, :id)"
-                : "and (sort_rank, created_at, id) < (:rank, :time, :id)";
-        var query = jdbc.sql("""
-                with filtered as (
-                select r.id, r.title, r.asset_id, r.hidden, r.created_at, r.closes_at,
-                    r.status = 'OPEN' and r.closes_at > now() as open, r.reminded_count,
-                    s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
-                    %s as sort_rank
-                from rounds r join round_summaries s on s.round_id = r.id
-                where r.owner_id = :owner and r.status <> 'DELETED'
-                    and not exists (select from moderation_holds h where h.surface='ROUND' and h.target_id=r.id)
-                    and not exists (select from moderation_holds h where h.surface='PHOTO' and h.target_id=r.asset_id)
-                    and strpos(lower(r.title),lower(:q)) > 0 and (:includeHidden or not r.hidden)
-                    and (cast(:start as timestamptz) is null or r.created_at >= :start and r.created_at < :end)
-                )
-                select * from filtered
-                where (:allStates or open = :open)
-                    %s
-                order by %s created_at desc, id desc limit :limit offset :offset
-                """.formatted(order, boundary, sortOrder == RoundSort.DATE ? "" : "sort_rank desc,"))
-                .param("q", DirectoryPage.search(q)).param("owner", owner).param("includeHidden", includeHidden)
-                .param("allStates", status == RoundStatusFilter.ALL).param("open", status == RoundStatusFilter.OPEN)
-                .param("start", start).param("end", end)
-                .param("limit", PageSizes.ROUNDS + 1).param("offset", legacyOffset);
-        if (anchor != null) {
-            query.param("time", anchor.time()).param("id", anchor.id());
-            if (sortOrder != RoundSort.DATE) query.param("rank", rank);
-        }
-        List<RankedRound> rows = query.query((row, index) -> new RankedRound(new RoundCard(row.getObject("id", UUID.class), row.getString("title"),
-                        row.getObject("asset_id", UUID.class),
-                        row.getBoolean("open") ? RoundCard.StatusEnum.OPEN : RoundCard.StatusEnum.CLOSED,
-                        row.getBoolean("hidden"), row.getObject("created_at", OffsetDateTime.class),
-                        row.getObject("closes_at", OffsetDateTime.class), row.getInt("invited_count"),
-                        row.getInt("voted_count"), row.getObject("average", Double.class)), row.getBigDecimal("sort_rank"))).list();
-        var page = new RoundPage(rows.stream().limit(PageSizes.ROUNDS).map(RankedRound::card).toList());
-        if (rows.size() > PageSizes.ROUNDS) {
-            var last = rows.get(PageSizes.ROUNDS - 1);
-            var position = new PageAnchor(last.card().getOpenedAt(), last.card().getId());
-            page.nextCursor(sortOrder.getValue() + "~" + last.rank().toPlainString() + "~" + position.encode());
-        }
-        return page;
-    }
-
     @Transactional
     public void close(UUID owner, UUID id) {
         requireHost(owner, id);
@@ -500,17 +415,17 @@ public class RoundService {
     @Transactional
     public void setHidden(UUID owner, UUID id, boolean hidden) {
         requireHost(owner, id);
-        jdbc.sql("update rounds set hidden = :hidden, updated_at = now() where id = :id")
+        jdbc.sql("update rounds set hidden = :hidden, updated_at = now() where id = :id and hidden is distinct from :hidden")
                 .param("hidden", hidden).param("id", id).update();
     }
 
     @Transactional
     public void delete(UUID owner, UUID id) {
         requireProfile(owner);
-        jdbc.sql("select id from rounds where owner_id=:owner and id=:id and status <> 'DELETED' for update")
-                .param("id",id).param("owner",owner).query(UUID.class).optional().orElseThrow(RoundService::missing);
-        jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where id = :id")
-                .param("id", id).update();
+        if (jdbc.sql("""
+                update rounds set status = 'DELETED', updated_at = now()
+                where owner_id = :owner and id = :id and status <> 'DELETED'
+                """).param("id", id).param("owner", owner).update() != 1) throw missing();
         jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED', 'ROUND_SENT', 'ROUND_REMINDER')")
                 .param("id", id).update();
     }
@@ -519,7 +434,7 @@ public class RoundService {
     public void decline(UUID viewer, UUID id) {
         requireProfile(viewer);
         RoundState state = locked(id, viewer);
-        ensureOpen(state);
+        ensureOpen(state.open());
         if (state.host() || state.voted()) {
             throw new ApiFailure(HttpStatus.CONFLICT, "INVITATION_UNAVAILABLE", "This invitation can’t be declined.");
         }
@@ -567,9 +482,9 @@ public class RoundService {
 
     @Transactional
     public Round getPublished(UUID owner, String key) {
-        beginPrimarySnapshot();
+        PrimarySnapshot.begin(jdbc);
         requireProfile(owner, false);
-        requireKey(key);
+        RequestFailures.requireKey(key, "Retry from the send screen.");
         return readRound(owner, published(owner, key).orElseThrow(RoundService::missing).id());
     }
 
@@ -585,11 +500,15 @@ public class RoundService {
     }
 
     private static final String ELIGIBLE = """
-                from active_profiles a join friendships f on f.friend_id = a.id and f.user_id = :owner and same_account_group(:owner, a.id)
-                where (
-                    a.id = any(:friends) or exists (select 1 from friend_group_members m
-                        join friend_groups g on g.id = m.group_id
-                        where g.owner_id = :owner and g.id = any(:groups) and m.user_id = a.id))
+                from (
+                    select unnest(:friends::uuid[]) as id
+                    union
+                    select m.user_id from friend_groups g join friend_group_members m on m.group_id = g.id
+                    where g.owner_id = :owner and g.id = any(:groups)
+                ) selected
+                join friendships f on f.user_id = :owner and f.friend_id = selected.id
+                join active_profiles a on a.id = selected.id
+                where same_account_group(:owner, selected.id)
                     and not exists (select 1 from blocks b where (b.blocker_id = :owner and b.blocked_id = a.id)
                         or (b.blocked_id = :owner and b.blocker_id = a.id))
                 and (cast(:round as uuid) is null or not exists (select 1 from round_recipients rr
@@ -597,13 +516,13 @@ public class RoundService {
                 """;
 
     private JdbcClient.StatementSpec audienceQuery(String columns, String suffix, UUID owner,
-            RecipientSelection selection, UUID round) {
+            Audience selection, UUID round) {
         return jdbc.sql("select " + columns + " " + ELIGIBLE + suffix).param("owner", owner)
-                .param("round", round).param("friends", new SqlArrayValue("uuid", selection.getFriendIds().toArray()))
-                .param("groups", new SqlArrayValue("uuid", selection.getGroupIds().toArray()));
+                .param("round", round).param("friends", new SqlArrayValue("uuid", selection.friendIds().toArray()))
+                .param("groups", new SqlArrayValue("uuid", selection.groupIds().toArray()));
     }
 
-    private List<UUID> eligible(UUID owner, RecipientSelection selection, UUID round, Set<UUID> captured) {
+    private List<UUID> eligible(UUID owner, Audience selection, UUID round, Set<UUID> captured) {
         String filter = captured == null ? "" : " and a.id = any(:captured)";
         var query = audienceQuery("a.id", filter + " order by a.id limit " + (AUDIENCE_LIMIT + 1), owner, selection, round);
         if (captured != null) query = query.param("captured", new SqlArrayValue("uuid", captured.toArray()));
@@ -611,17 +530,23 @@ public class RoundService {
     }
 
     @Transactional
-    public AudiencePreview previewAudience(UUID owner, RecipientSelection selection, UUID round) {
-        beginPrimarySnapshot();
+    public AudiencePreview previewAudience(UUID owner, Audience selection, UUID round) {
+        PrimarySnapshot.begin(jdbc);
         if (round != null && !view(owner, round).host()) throw missing();
         int available = round == null ? AUDIENCE_LIMIT : remaining(round);
-        selection = normalizeSelection(selection);
-        var recipients = audienceQuery("a.id, a.display_name, a.username",
-                " order by a.id limit " + (available + 1), owner, selection, round).query((row, n) ->
-                    new Person(row.getObject(1, UUID.class), row.getString(2), row.getString(3))).list();
-        if (recipients.size() <= available) return new AudiencePreview(recipients, recipients.size(), available);
-        int count = audienceQuery("count(*)", "", owner, selection, round).query(Integer.class).single();
-        return new AudiencePreview(List.of(), count, available);
+        // A window count includes every eligible friend even when the response must omit the entire list.
+        return audienceQuery("a.id, a.display_name, a.username, count(*) over () as total",
+                " order by a.id limit " + Math.max(1, available), owner, selection, round).query(rows -> {
+            if (!rows.next()) return new AudiencePreview(List.of(), 0, available);
+            int total = rows.getInt("total");
+            if (total > available) return new AudiencePreview(List.of(), total, available);
+            var people = new ArrayList<Person>(total);
+            do {
+                people.add(new Person(rows.getObject("id", UUID.class), rows.getString("display_name"),
+                        rows.getString("username")));
+            } while (rows.next());
+            return new AudiencePreview(people, total, available);
+        });
     }
 
     private int remaining(UUID round) {
@@ -647,22 +572,6 @@ public class RoundService {
         return added.size();
     }
 
-    private static List<UUID> sortedIds(List<UUID> ids) {
-        if (ids == null || ids.stream().anyMatch(Objects::isNull)) throw recipientsRequired();
-        return ids.stream().distinct().sorted().toList();
-    }
-
-    static RecipientSelection normalizeSelection(RecipientSelection selection) {
-        if (selection == null) throw recipientsRequired();
-        return new RecipientSelection(sortedIds(selection.getFriendIds()), sortedIds(selection.getGroupIds()));
-    }
-
-    private static void requireKey(String key) {
-        if (key == null || key.isBlank()) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "Retry from the send screen.");
-        }
-    }
-
     private static ApiFailure missing() {
         return new ApiFailure(HttpStatus.NOT_FOUND, "ROUND_UNAVAILABLE", "This round is unavailable for your account.");
     }
@@ -677,5 +586,4 @@ public class RoundService {
     public record RoundResultAccess(boolean host, boolean open, boolean voted) {}
 
     private record Published(UUID id, String fingerprint) {}
-    private record RankedRound(RoundCard card, BigDecimal rank) {}
 }

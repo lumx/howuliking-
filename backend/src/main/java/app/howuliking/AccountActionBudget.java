@@ -71,12 +71,17 @@ public class AccountActionBudget {
                 on conflict (account_id) do nothing
                 """).param("account", account).update();
 
-        BudgetRow row = jdbc.sql("select window_started_at, " + action.column
-                + " from account_action_budgets where account_id = :account for update")
-                .param("account", account)
-                .query((rs, index) -> new BudgetRow(rs.getObject(1, OffsetDateTime.class), rs.getInt(2))).single();
-        OffsetDateTime now = jdbc.sql("select clock_timestamp()")
-                .query(OffsetDateTime.class).single();
+        // Read the clock after acquiring the lock, including any time spent waiting for a competing write.
+        BudgetRow row = jdbc.sql("""
+                with locked as materialized (
+                    select window_started_at, %s as used from account_action_budgets
+                    where account_id = :account for update
+                )
+                select window_started_at, used, clock_timestamp() from locked
+                """.formatted(action.column)).param("account", account)
+                .query((rs, index) -> new BudgetRow(rs.getObject(1, OffsetDateTime.class), rs.getInt(2),
+                        rs.getObject(3, OffsetDateTime.class))).single();
+        OffsetDateTime now = row.now();
         OffsetDateTime resetAt = row.windowStarted().plus(window);
         int used = row.used();
         if (!resetAt.isAfter(now)) {
@@ -112,5 +117,5 @@ public class AccountActionBudget {
         };
     }
 
-    private record BudgetRow(OffsetDateTime windowStarted, int used) {}
+    private record BudgetRow(OffsetDateTime windowStarted, int used, OffsetDateTime now) {}
 }

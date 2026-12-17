@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Compare two read-only application index snapshots. Never issue DDL."""
+import argparse
+import csv
+from datetime import datetime
+import sys
+
+IDENTITY = ("cluster_id", "started_at", "datname", "datid", "stats_reset", "migration")
+INDEX = ("table_name", "indexrelid", "filenode", "indisunique", "indisvalid")
+
+
+def read_snapshot(path):
+    rows = {}
+    with open(path, newline="", encoding="utf-8") as source:
+        for row in csv.DictReader(source):
+            name = row["index_name"]
+            if not name or name in rows or not row["migration"] or row["indisvalid"] != "t":
+                raise ValueError("Invalid, duplicate or unversioned index snapshot")
+            metadata = tuple(row[key] for key in IDENTITY)
+            captured = datetime.fromisoformat(row["captured_at"])
+            if rows and (metadata != identity or captured != timestamp):
+                raise ValueError("Inconsistent snapshot metadata")
+            identity, timestamp = metadata, captured
+            rows[name] = row
+    if not rows:
+        raise ValueError("No index rows. Check the application schema and primary.")
+    return identity, timestamp, rows
+
+
+def compare(before, after):
+    identity, start, old = read_snapshot(before)
+    other, end, new = read_snapshot(after)
+    if identity != other or old.keys() != new.keys() or end <= start:
+        raise ValueError("Check snapshot order, database, restart, statistics reset and schema version")
+    results = []
+    for name, row in new.items():
+        previous = old[name]
+        scans = int(row["idx_scan"]) - int(previous["idx_scan"])
+        if scans < 0 or any(row[k] != previous[k] for k in INDEX):
+            raise ValueError(f"Index changed or counter decreased for {name}")
+        results.append((scans, int(row["size_bytes"]), name, row["table_name"], row["indisunique"]))
+    print(f"V{identity[-1]} over {end - start}, {len(results)} indexes. Zero scans alone cannot justify removal.",
+          file=sys.stderr)
+    output = csv.writer(sys.stdout)
+    output.writerow(("scans", "size_bytes", "index_name", "table_name", "unique"))
+    output.writerows(sorted(results, key=lambda x: (x[0], -x[1], x[2])))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before")
+    parser.add_argument("after")
+    args = parser.parse_args()
+    try:
+        compare(args.before, args.after)
+    except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
+        parser.error(str(error))

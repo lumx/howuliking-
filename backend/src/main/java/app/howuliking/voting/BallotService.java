@@ -5,16 +5,15 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.PrimarySnapshot;
 import app.howuliking.generated.model.Ballot;
 import app.howuliking.generated.model.BallotDetails;
-import app.howuliking.generated.model.BallotInput;
 import app.howuliking.generated.model.BallotReceipt;
 import app.howuliking.generated.model.Person;
 import app.howuliking.generated.model.QuestionAverage;
@@ -78,23 +77,22 @@ public class BallotService {
     }
 
     @Transactional
-    public BallotReceipt submit(UUID voter, UUID roundId, BallotInput input) {
+    public BallotReceipt submit(UUID voter, UUID roundId, SubmitBallot input) {
         rounds.requireProfile(voter);
         var round = rounds.lockedForVote(roundId, voter);
         if (round.host() || round.declined()) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "BALLOT_UNAVAILABLE", "This invitation can’t be rated.");
         }
-        var previous = ownBallot(roundId, voter).orElse(null);
-        if (previous != null) return replay(previous, roundId, input);
-        RoundService.ensureOpen(round);
-        var byQuestion = new HashMap<UUID, Integer>();
-        for (Score score : input.getScores()) {
-            if (score == null || byQuestion.put(score.getQuestionId(), score.getScore()) != null) {
+        // The authorized state already includes the ballot join. Load scores only for a replay.
+        if (round.voted()) return replay(voter, roundId, input);
+        RoundService.ensureOpen(round.open());
+        var questions = round.questions();
+        var byQuestion = HashMap.<UUID, Integer>newHashMap(questions.size());
+        for (var score : input.scores()) {
+            if (score.score() == null || byQuestion.put(score.questionId(), score.score()) != null) {
                 throw incompleteBallot();
             }
         }
-        var questions = jdbc.sql("select id from round_questions where round_id = :round order by position")
-                .param("round", roundId).query(UUID.class).list();
         if (byQuestion.size() != questions.size() || !byQuestion.keySet().containsAll(questions)) {
             throw incompleteBallot();
         }
@@ -120,12 +118,12 @@ public class BallotService {
                         row.getObject("submitted_at", OffsetDateTime.class))).optional();
         if (inserted.isEmpty()) {
             // A concurrent insert can win outside this statement's snapshot.
-            return replay(ownBallot(roundId, voter).orElseThrow(), roundId, input);
+            return replay(voter, roundId, input);
         }
         events.publishEvent(new SummaryQueued());
         var ballot = inserted.get();
         // Only a new committed ballot can credit this invite, even if a retry uses another entry point.
-        var attribution = input.getNotificationAttribution();
+        var attribution = input.notificationAttribution();
         if (measure && attribution != null) {
             jdbc.sql("""
                     update product_push_receipts p set ballot_id=:ballot
@@ -133,8 +131,8 @@ public class BallotService {
                     where c.account_id=:voter and c.revision=:revision and p.audience_id=c.audience_id
                         and p.dispatch_id=:dispatch and p.activity_id=a.id
                         and a.kind='ROUND_INVITE' and a.entity_id=:round
-                    """).param("ballot",ballot.id()).param("voter",voter).param("revision",attribution.getRevision())
-                    .param("dispatch",attribution.getDispatchId()).param("round",roundId).update();
+                    """).param("ballot",ballot.id()).param("voter",voter).param("revision",attribution.revision())
+                    .param("dispatch",attribution.dispatchId()).param("round",roundId).update();
         }
         var scores = questions.stream().map(question -> new Score(question, byQuestion.get(question))).toList();
         return new BallotReceipt(scores, ballot.submittedAt(), summary(roundId, false));
@@ -142,7 +140,7 @@ public class BallotService {
 
     @Transactional
     public Round roundWithInitialResults(UUID viewer, UUID roundId) {
-        rounds.beginPrimarySnapshot();
+        PrimarySnapshot.begin(jdbc);
         var state = rounds.view(viewer, roundId);
         var detail = rounds.details(roundId, state);
         if (state.host() || state.voted()) {
@@ -154,7 +152,7 @@ public class BallotService {
     // PgDog can send BEGIN READ ONLY to a standby even with prefer_primary.
     @Transactional
     public RoundResults results(UUID viewer, UUID roundId, boolean includeBallots, boolean compactOwnBallot) {
-        rounds.beginPrimarySnapshot();
+        PrimarySnapshot.begin(jdbc);
         return results(viewer, roundId, rounds.resultAccess(viewer, roundId), includeBallots, compactOwnBallot);
     }
 
@@ -223,9 +221,9 @@ public class BallotService {
         return new ApiFailure(HttpStatus.BAD_REQUEST, "INCOMPLETE_BALLOT", "Choose one score for each question.");
     }
 
-    private BallotReceipt replay(BallotDetails ballot, UUID roundId, BallotInput input) {
-        if (input.getScores().size() != ballot.getScores().size()
-                || !new HashSet<>(ballot.getScores()).equals(new HashSet<>(input.getScores()))) {
+    private BallotReceipt replay(UUID voter, UUID roundId, SubmitBallot input) {
+        var ballot = ownBallot(roundId, voter).orElseThrow();
+        if (!input.matches(ballot.getScores())) {
             throw new ApiFailure(HttpStatus.CONFLICT, "BALLOT_ALREADY_SUBMITTED", "Your ratings are already recorded.");
         }
         return receipt(ballot, summary(roundId, false));

@@ -65,9 +65,15 @@ class DatabaseUpgradeTest {
         var unused = jdbc.sql(cleanup).query(UUID.class).list();
         assertThat(unused.getFirst()).isEqualTo(UUID.fromString("00000000-0000-0000-0000-000000000501"));
         measure("purge-v78", cleanup, 20);
+        migration.target("82").load().migrate();
+        seedRelationshipHistory();
+        measureRelationships("v82");
         var current = migration.target("latest").load();
         current.migrate();
         current.validate();
+        measureRelationships("current");
+        assertThat(jdbc.sql("select count(*) from activity_items where kind in ('FRIEND_REQUEST','FRIEND_ACCEPTED')")
+                .query(Integer.class).single()).isZero();
         jdbc.sql("analyze").update();
         String page = datePage(true);
         assertThat(jdbc.sql(page).query(UUID.class).list()).containsExactlyElementsOf(ids);
@@ -91,6 +97,57 @@ class DatabaseUpgradeTest {
                 select conname from pg_constraint where connamespace='howuliking'::regnamespace
                 and contype='f' and not convalidated
                 """).query(String.class).list()).isEmpty();
+    }
+
+    private void seedRelationshipHistory() {
+        jdbc.sql("""
+                insert into activity_items(user_id,kind,entity_id) values
+                    ('00000000-0000-0000-0000-000000000001','FRIEND_REQUEST',gen_random_uuid()),
+                    ('00000000-0000-0000-0000-000000000002','FRIEND_ACCEPTED',gen_random_uuid())
+                """).update();
+        jdbc.sql("""
+                insert into activity_items(user_id,kind,entity_id,created_at)
+                select '00000000-0000-0000-0000-000000000001','MODERATION_DECISION',gen_random_uuid(),
+                       timestamptz '2026-01-01 00:00+00' - (n/100)*interval '1 second'
+                from generate_series(1,12000) n
+                """).update();
+        jdbc.sql("""
+                with report as (
+                    insert into reports(target_type,target_id,reason) values ('ACCOUNT',gen_random_uuid(),'Fixture')
+                    returning id
+                ), batches as (
+                    insert into review_batches(report_id,reviewer,members,fingerprint)
+                    select id,'00000000-0000-0000-0000-000000000001',array[id],decode('00','hex')
+                    from report,generate_series(1,5000)
+                )
+                insert into review_events(report_id,reviewer,action,rationale)
+                select id,'00000000-0000-0000-0000-000000000001','KEEP','Fixture'
+                from report,generate_series(1,50000)
+                """).update();
+        jdbc.sql("""
+                insert into friend_links(token_hash,creator_id,expires_at)
+                select n::text,'00000000-0000-0000-0000-000000000001',now()+n*interval '1 second'
+                from generate_series(-500,20000) n
+                """).update();
+    }
+
+    private void measureRelationships(String version) {
+        jdbc.sql("analyze").update();
+        for (String table : java.util.List.of("review_events", "review_batches")) {
+            measure(table + "-" + version, "select id from " + table
+                    + " where reviewer='00000000-0000-0000-0000-000000000002' for update", 0);
+        }
+        measure("expired-links-" + version, """
+                select token_hash from friend_links where expires_at <= now()
+                and (not collection_enabled or accepted_at is null)
+                order by expires_at, token_hash limit 250 for update skip locked
+                """, 250);
+        measure("feed-" + version, """
+                select id,kind,entity_id,created_at,label,pending from visible_activity
+                where user_id='00000000-0000-0000-0000-000000000001'
+                and (created_at,id) < (timestamptz '2025-12-31 23:58:30+00','88888888-8888-8888-8888-888888888888'::uuid)
+                order by created_at desc,id desc limit 51
+                """, 51);
     }
 
     private void seedHistory() {

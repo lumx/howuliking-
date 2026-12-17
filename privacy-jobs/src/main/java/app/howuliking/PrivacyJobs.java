@@ -22,7 +22,10 @@ class PrivacyJobs {
     }
 
     @Bean
-    ThreadPoolTaskScheduler privacyJobScheduler() {
+    ThreadPoolTaskScheduler privacyJobScheduler(IdentityAdmin identityAdmin) {
+        if (!identityAdmin.configured()) {
+            throw new IllegalStateException("Privacy maintenance requires RATING_AUTH_ADMIN_URL for identity erasure.");
+        }
         return singleThreadScheduler("privacy-maintenance-");
     }
 
@@ -60,5 +63,6 @@ class PrivacyJobs {
     void maintainQueues() {
         queues.sampleMaintenance();
         erasures.purgeDeletedUploadReceipts();
+        erasures.purgeExpiredFriendLinks();
     }
 }

@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Focused feedback only. Keep full verification in scripts/dev.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+usage() {
+    echo 'Usage: ./scripts/dev fast {node [test/*.test.mjs ...]|ui test/path ...|android|ios|ios-simulator [UDID]|backend TestClass[#method] ...}' >&2
+    exit 2
+}
+
+mobile_node() {
+    if [[ $# == 0 ]]; then set -- test/*.test.mjs; fi
+    node --experimental-strip-types --test "$@"
+}
+
+mobile_ui() {
+    local jest=node_modules/.bin/jest
+    if [[ ! -x "$jest" ]]; then jest=../../node_modules/.bin/jest; fi
+    local file
+    for file in "$@"; do
+        [[ -f $file ]] || { echo "Missing UI test file: $file" >&2; return 2; }
+    done
+    "$jest" --runInBand --bail --runTestsByPath "$@"
+}
+
+backend_test() {
+    [[ $# -gt 0 ]] || usage
+    local selector name classes=, tests=
+    for selector in "$@"; do
+        [[ $selector =~ ^[[:alnum:]_]+(#[[:alnum:]_]+)?$ ]] || usage
+        name=${selector%%#*}
+        if [[ $classes == *",$name,"* ]]; then
+            echo "Specify each class once: $name" >&2
+            return 2
+        fi
+        if [[ -z $(find backend/src/test/java -name "$name.java" -print -quit) ]]; then
+            echo "Missing backend test class: $name" >&2
+            return 2
+        fi
+        classes+="$name,"
+        tests+="${tests:+,}$selector"
+    done
+    local runner=() reuse=false
+    local stamp=backend/target/generated-sources/openapi/.openapi-generator/openapi.yaml-generate-java.sha256
+    if [[ -z ${JAVA_HOME:-} ]] && ! command -v javac >/dev/null; then
+        local jdks=("$HOME"/.local/opt/jdk-25*/bin/javac)
+        if [[ ${#jdks[@]} == 1 && -x ${jdks[0]} ]]; then
+            export JAVA_HOME="${jdks[0]%/bin/javac}"
+        else
+            echo 'Set JAVA_HOME to a full JDK 25.' >&2
+            exit 2
+        fi
+    fi
+    # Let the generator check the spec digest only when its configuration is current.
+    if [[ $stamp -nt backend/pom.xml && $stamp -nt pom.xml && -d backend/target/generated-sources/openapi/src/main/java ]]; then
+        reuse=true
+    fi
+    if [[ $OSTYPE == linux* && -z ${RAM_BUILD_SCRATCH_DIR:-} && -x "$HOME/.local/bin/ram-build" ]]; then
+        runner=("$HOME/.local/bin/ram-build" maven)
+    fi
+    # Short-lived HotSpot processes spend less time optimizing code. Leave
+    # explicit user settings and the normal verification JVMs alone.
+    export JDK_JAVA_OPTIONS="${JDK_JAVA_OPTIONS:--XX:TieredStopAtLevel=1}"
+    # These fixtures use public images. Avoid launching a desktop credential
+    # helper on headless Linux. Respect explicit Docker configuration.
+    if [[ $OSTYPE == linux* && -z ${DOCKER_CONFIG+x} && -z ${DOCKER_AUTH_CONFIG+x} && -z ${DOCKER_HOST+x} && -z ${DOCKER_CONTEXT+x} ]]; then
+        DOCKER_CONFIG=$(mktemp -d)
+        export DOCKER_CONFIG
+        trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$DOCKER_CONFIG"' EXIT
+        printf '{}\n' > "$DOCKER_CONFIG/config.json"
+        if [[ -S /var/run/docker.sock && -z ${TESTCONTAINERS_RYUK_DISABLED:-} ]] && docker --context default buildx version >/dev/null 2>&1; then
+            export HOWULIKING_FAST_POSTGRES=1
+        fi
+    fi
+    # Upstream modules can have no matching tests. Check each selected class
+    # against this run's Surefire summaries, never old reports in target/.
+    "${runner[@]}" backend/mvnw -B -ntp -f pom.xml -pl backend -am test \
+        "-Dcodegen.skipIfSpecIsUnchanged=$reuse" -Dsurefire.failIfNoSpecifiedTests=false \
+        -Dsurefire.skipAfterFailureCount=1 "-Dtest=$tests" |
+        awk -v selectors="$tests" '
+            BEGIN {
+                n = split(selectors, tests, ",")
+                for (i = 1; i <= n; i++) {
+                    split(tests[i], parts, "#")
+                    missing[parts[1]] = tests[i]
+                }
+            }
+            /Tests run: .* -- in / {
+                split($0, counts, /Tests run: |, Failures: |, Errors: |, Skipped: /)
+                if (counts[2] + 0 > counts[5] + 0) {
+                    name = $NF
+                    sub(/^.*[.]/, "", name)
+                    delete missing[name]
+                }
+            }
+            /^\[INFO\] BUILD SUCCESS/ {
+                success = 1
+                for (name in missing) {
+                    print "No active test matched " missing[name] > "/dev/stderr"
+                    failed = 1
+                }
+                if (failed) next
+            }
+            { print; fflush() }
+            END { if (!success || failed) exit 1 }' || {
+            local statuses=("${PIPESTATUS[@]}")
+            if (( statuses[0] != 0 )); then return "${statuses[0]}"; fi
+            return "${statuses[1]}"
+        }
+}
+
+target=${1:-}
+[[ $# -gt 0 ]] || usage
+shift
+TIMEFORMAT="$target elapsed %3R s"
+case "$target" in
+    node|ui|ios|android)
+        cd apps/mobile
+        case "$target" in
+            node) time mobile_node "$@" ;;
+            ui) [[ $# -gt 0 ]] || usage; time mobile_ui "$@" ;;
+            android)
+                [[ $# == 0 ]] || usage
+                time mobile_node test/push-open.test.mjs test/session-storage.test.mjs
+                time mobile_ui test/push.ui.test.js test/round-photo-transfers.ui.test.js
+                ;;
+            ios)
+                [[ $# == 0 ]] || usage
+                echo 'iOS JavaScript checks with mocks. No Simulator coverage.'
+                time mobile_node test/session-storage.test.mjs
+                time mobile_ui test/round-photo-transfers.ui.test.js test/new-round-validation.ui.test.js
+                ;;
+        esac
+        ;;
+    ios-simulator)
+        [[ $# -le 1 ]] || usage
+        [[ $OSTYPE == darwin* ]] || { echo 'Simulator relaunch requires macOS and Xcode.' >&2; exit 2; }
+        time ./scripts/dev mobile:relaunch ios "$@"
+        ;;
+    backend) time backend_test "$@" ;;
+    *) usage ;;
+esac

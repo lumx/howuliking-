@@ -16,10 +16,10 @@ import org.springframework.web.servlet.ModelAndView;
 @Controller
 @ConditionalOnProperty(name = "rating.moderation.web.enabled", havingValue = "true")
 class GdprErasureWebController {
-    private final ModerationController moderation;
+    private final ModerationAccess moderation;
     private final GdprErasureStatus erasure;
 
-    GdprErasureWebController(ModerationController moderation, GdprErasureStatus erasure) {
+    GdprErasureWebController(ModerationAccess moderation, GdprErasureStatus erasure) {
         this.moderation = moderation;
         this.erasure = erasure;
     }

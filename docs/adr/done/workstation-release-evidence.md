@@ -2,6 +2,58 @@
 
 [Full record at 3d6a930](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-release-evidence.md) includes the detailed checks and supporting evidence. Use the [operator guides](../../runbooks/README.md) for current procedures.
 
+## V2 API cutover on 17 December 2026
+
+Helm revision 76 updated only the API image on the workstation beta. Both replicas matched the scanned digest `sha256:031b1baff9bab816a62b39a76eca7e049c80ffe97109761ac76143cd28307791` and became ready without restarts. Flyway remained at V91. The scanner reported no high or critical findings, 111 medium and three low. The [client migration and rollback guide](../../runbooks/application-chart.md#v2-api-cutover) covers the 12 retired operations and the separate unpaged reviewer list.
+
+On the working tree based on `1b7dc19`, 351 backend and 65 notification tests passed alongside contract generation, mobile, moderation and release checks. Benchmarks were excluded. On beta, five retained reads and all three V2 edits returned 401 with request IDs for anonymous requests. Reviewer routing and the 58 live metric and endpoint checks passed. After the first scrape, all four admission metrics passed on both replicas. Some dashboard filters had no samples. Authenticated edits used synthetic fixtures. This rollout did not distribute signed clients or verify device delivery.
+
+## Primary V2 backend on 17 December 2026
+
+The invited workstation beta now uses **Helm revision 75 and Flyway V91** on the existing primary. Revision 74 deployed the migration, API, sender and privacy workers from the working tree based on `1b7dc19`. Revision 75 updated the Nginx routing template and ingress checksum on chart `0.17.2+beta.infrastructure.2`. Other site values, closed registration, reviewer Access, Redis TLS, authentication and private observability remained in place.
+
+Before the cutover the synthetic V81 restore advanced through V90 to V91. With old writers stopped, the encrypted local V90 application archive passed its checksum and decrypted catalog checks. The transactional migration preserved ordered question, interaction and template revision fingerprints, counts of accounts, rounds, ballots, scores, media and exports, and the expected count of issued download hashes. The application catalog went from 65 to 60 tables and from 224 to 212 indexes. No failed migration or invalid index remained. The obsolete subscription markers were derived cache state. Pending delivery queues were empty. [Migration and recovery](../../runbooks/workstation-postgres.md#template-interaction-reads)
+
+The four scanned Linux amd64 images matched their deployed digests. Trivy 0.76.2 with the 17 December 07:10 UTC database reported zero critical or high, 111 medium and three low findings per image with Ubuntu and Java inventories. The private release archive contains the full reports, digests and checksums. Two API replicas, the sender and both privacy workers became ready without restarts.
+
+The first live V2 probe returned 404 at the ingress. After the routing fix, the three V2 edit paths and five V1 reads rejected unauthenticated callers with 401. Unlisted V2 paths stayed closed. Reviewer isolation, all six public pages, closed admission, fresh metrics for both replicas, 14 credential syncs and 58 live checks passed. Six dashboards executed 152 queries. Some filters had no samples. Functional verification passed for 351 backend and 65 notification tests, mobile, moderation, wire examples, the edge fixture and release checks. No benchmark was run. Signed-in edits ran against synthetic databases. This release did not distribute a new mobile build or verify push delivery on devices.
+
+**Recovery boundary.** Revision 73 and earlier writers cannot run on V91. Revision 74 has compatible storage but lacks the public V2 ingress paths. Keep the revision 75 routing fix when rolling forward.
+
+## V90 workstation beta on 17 December 2026
+
+The invited k3d beta moved from Helm revision 71 and Flyway V81 to **revision 73 and V90**. The build used the working tree based on `1b7dc19`. The deployed chart stayed at `0.17.2+beta.infrastructure.1` to preserve the installed ingress, Redis and monitoring changes. Only the API, migration runner, notification service and shared privacy worker image pins changed. The V1 schema and closed admission remain in use. V90.1 belongs to the isolated rewrite.
+
+Before migration, the encrypted local application archive passed its checksum and decrypted catalog checks. The V81 synthetic restore exercise covered the upgrade path. The direct-primary job applied V82–V90. The runtime role has read-only access to the interaction view. Save, favourite and rating totals matched the original tables with no duplicate interaction keys. API and sender roles could read Activity. No failed migration or invalid application index remained.
+
+Trivy 0.76.2 with the 17 December 07:10 UTC database found high-severity issues in Pebble and shadow utilities. Removing those unused tools and rescanning the four final Linux amd64 images left zero critical, zero high, 111 medium and three low findings per image with Ubuntu and Java inventories. The private release archive contains the full digests, scans and checksums.
+
+Revision 72 exposed a missing release-only fix when Cloudflare rewrote three email actions. Revision 73 restored the template exclusion and regression test. All six pages, closed admission, reviewer isolation, five unauthorized API reads, 14 credential syncs, both API replicas, both privacy workers and the sender passed. Six dashboards executed 152 queries with some idle or missing series. All 58 live checks passed. Both API replicas reported all four admission metrics after a fresh scrape. The focused backend and release checks passed. Signed-in writes, device delivery, interactive reviewer login and capacity testing were outside this deployment.
+
+While the site was on V90, revision 71 could use the forward migrations and view. That rollback ceased to be safe at V91. Revision 72 lacks the email fix. Preserve current consent and erasure state during any [disaster recovery](../../runbooks/umami.md).
+
+## OpenBao recovery on 17 December 2026
+
+The Docker and containerd packages updated on 16 December before the beta node stopped at 21:17 UTC during a Docker restart. The Fedora host stayed up. The OpenBao process started at 21:18 UTC with its existing Raft storage and Shamir seal. The store became unavailable and 14 credential syncs failed. The incident preceded revisions 70 and 71.
+
+On revision 71 the workstation operator helper unsealed the existing member. The store validated and all 14 ExternalSecrets refreshed between 00:52:30 and 00:52:32 UTC on 17 December. All 14 refreshed again between 00:57:30 and 00:57:32 UTC on the normal five-minute cycle. Cluster verification and 58 live Grafana health checks passed. Prometheus stopped firing the 15 related alerts and Alertmanager reported zero active alerts. No credential rotation or workload restart was needed. [Restart recovery](../../runbooks/production-secrets.md#restart-recovery)
+
+The follow-up monitoring candidate adds a private member check beside the client Service check. The server-side dry run against revision 71 changed two ConfigMaps and the Prometheus and blackbox exporter deployments. Offline HTTPS fixtures covered 200, 501 and 503 responses. Rule fixtures verified a single OpenBao incident during a cascade and a separate credential alert if failures persist after recovery. These checks do not constitute a live rollout. [Monitoring changes](../../runbooks/workstation-observability.md#openbao-and-credential-health)
+
+## Beta infrastructure on 17 December 2026
+
+Revision 71 added one Infrastructure dashboard, expanded API and database diagnostics and extended the numeric Nginx logs with timings, byte counts, active connections and limiter state. The candidate used revision 70 with monitoring and origin changes from the working tree at `1b7dc19`. The server dry run changed only the two monitoring ConfigMaps, the origin template and the Prometheus, Grafana, Alloy and ingress deployments. No app image or schema changed. Revision 70 is the previous Helm configuration.
+
+Grafana served six boards and 152 query executions. All 24 scrape targets responded. Once distinct samples arrived, all 30 Infrastructure panels had data, including the seven beta Docker containers, 25 pods, hardware sensors and Helm history. The sampled log-to-trace lookup and the revision annotation query returned results. Idle error, limiter and slow-request queries could be checked for execution only. The existing OpenBao and credential synchronization failures remained visible. [Infrastructure operation](../../runbooks/workstation-observability.md#infrastructure-on-the-existing-beta)
+
+## Grafana consolidation on 17 December 2026
+
+Beta revision 70 used chart `0.17.2+beta.observability.1` based on revision 69 and the monitoring changes in the working tree at `1b7dc19`. The server dry run changed only two monitoring ConfigMaps and the Grafana and Alloy deployments. The upgrade skipped migration hooks and retained the deployed image pins and Redis annotations. Revision 69 is the previous monitoring configuration.
+
+Grafana 13.4.0 served five dashboards and 97 query executions. All 23 scrape targets responded. Some filters had no traffic. Through Grafana, Loki matched 16 anonymous API denials by request and trace ID. Tempo returned a sampled trace and the reverse query found its log. All three Umami services reported state, expiry completions were visible, and the private heartbeat returned 200. The signed-out dashboard redirected to Access. Owner browser access was not tested.
+
+The full check also surfaced a pre-existing sealed OpenBao member and failed credential synchronization dating to 16 December. Repeat the cluster and Grafana checks after custodian recovery. [Monitoring guide](../../runbooks/workstation-observability.md#cloudflare-access)
+
 ## Dashboard route recovery on 12 December 2026
 
 Invited beta Helm revision 58 omitted the dashboard Access values. Nginx returned 404 for the Grafana hostname while Grafana was healthy and signed-out traffic still reached Cloudflare Access. Revision 59 restored the Grafana, Alertmanager and GlitchTip virtual hosts using the saved site values on chart 0.16.4 with the same image pins. The origin returned 403 for all three hosts without an Access assertion, and Grafana returned 401 for an invalid assertion. Signed-out requests to all three dashboard hostnames reached Cloudflare Access.

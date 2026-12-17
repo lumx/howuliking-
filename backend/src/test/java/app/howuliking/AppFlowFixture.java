@@ -60,6 +60,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "logging.file.name=",
         "rating.scrape-token=metrics-fixture-only",
         "rating.photo-poll-ms=100",
+        // PhotoPublicationTest advances the shared storage cursor explicitly, one page at a time.
+        "rating.photo-reconciliation-initial-delay-ms=3600000",
         "rating.round-summary-poll-ms=3600000",
         "rating.photo-workers=8",
         "spring.datasource.hikari.maximum-pool-size=8"

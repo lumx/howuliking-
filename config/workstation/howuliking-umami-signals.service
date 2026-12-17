@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect redacted Umami service signals for beta Alloy
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/howuliking-beta/umami/collect-signals
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=90

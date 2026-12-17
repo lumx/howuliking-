@@ -27,6 +27,8 @@ monitoring:
   enabled: false
   ssdMountpoint: /srv/howuliking-ssd
   umamiJournalEnvironment: ""
+  umamiBetaSignals: false
+  betaInfrastructure: false
   logMountpoint: /srv/howuliking-hdd
   postgresDatabases: [howuliking_live, howuliking_identity_live]
   hostTargets: []  # Private node-exporter endpoints on the Linux workstation.

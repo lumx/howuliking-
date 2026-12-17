@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import time
@@ -24,15 +25,26 @@ def require_public_policy(values):
     worker = values.get("asyncModeration", {})
     if not (site.get("publicAdmission") is True and site.get("observability") is True
             and site.get("redisTls") is True and site.get("alertmanagerRoute") == "staffed" and site.get("deferModeration") is False
-            and site.get("moderationWeb", {}).get("enabled") is False
-            and invited.get("observeOnly") is False and invited.get("singleOwner") is False
+            and site.get("moderationWeb", {}).get("enabled") is True
+            and invited.get("prePublish") is False and invited.get("observeOnly") is False and invited.get("singleOwner") is False
             and worker.get("enabled") is True and worker.get("autoRemove") is True
             and site.get("origin", {}).get("apiHost") == "howuliking-api.zhaveli.com"):
         sys.exit("Public admission requires the qualified MFA moderation policy, enforcement, Redis TLS and staffed alerts.")
     with urllib.request.urlopen(PRIVACY, timeout=5) as response:
+        page = response.read(65537)
         if (response.status != 200 or response.geturl() != PRIVACY
-                or b'data-privacy-ready="true"' not in response.read(65536)):
+                or len(page) > 65536 or b'data-privacy-ready="true"' not in page):
             sys.exit("Public admission requires a configured support mailbox, controller and privacy notice.")
+        if b"visible before checks finish" not in page or b"private storage before sharing" in page:
+            sys.exit("Public admission requires the asynchronous moderation privacy notice.")
+
+
+def require_workloads(kube, namespace, values):
+    checks = runpy.run_path(str(Path(__file__).with_name("workstation-check")))
+    checks["reviewer_routes"](values["production"])
+    checks["verify_public_workloads"](kube, values)
+    checks["api_admission"](kube, namespace, expected_replicas=values["production"]["apiReplicas"],
+                            expected_image=values["images"]["api"])
 
 
 def release_fingerprint(args):
@@ -49,9 +61,66 @@ def release_fingerprint(args):
     return digest.hexdigest()
 
 
+def bounded(value, limit):
+    return type(value) in (int, float) and 0 <= value <= limit
+
+
+def require_rehearsals(records, image):
+    def section(parent, key):
+        value = parent.get(key)
+        if not isinstance(value, dict):
+            sys.exit(f"Missing admission evidence section for {key}.")
+        return value
+
+    restore = section(records, "recovery")
+    for measured, budget in (("downtimeSeconds", "maxDowntimeSeconds"), ("dataLossSeconds", "maxDataLossSeconds")):
+        if type(restore.get(budget)) is not int or restore[budget] < 0 or not bounded(restore.get(measured), restore[budget]):
+            sys.exit(f"Recovery evidence missing or outside the approved budget for {measured}.")
+    for key in ("offHost", "deliveryDisabled", "accessChecked", "revocationsReplayed", "withdrawalsReplayed", "erasuresReplayed"):
+        if restore.get(key) is not True:
+            sys.exit(f"Missing recovery evidence for {key}.")
+    moderation = section(records, "moderation")
+    for key in ("accessRequired", "unlistedDenied", "revokedDenied", "mfaDeniedWithoutStepUp", "reviewerAccess", "outageHold", "retry", "appeal", "restoration", "visibilityApproved"):
+        if moderation.get(key) is not True:
+            sys.exit(f"Missing moderation evidence for {key}.")
+
+    report = section(records, "faultReport")
+    lag = section(report, "lag")
+    primary = section(report, "primary")
+    uploads = section(report, "uploads")
+    times = primary.get("apiRecoveryMs")
+    if (report.get("apiImage") != image or lag.get("staleStandbyConfirmed") is not True
+            or lag.get("conditionalDenials") != 2 or lag.get("activityDenials") != 2
+            or primary.get("bothUnready") is not True or primary.get("bothLive") is not True
+            or primary.get("reconciledVotes") != 2 or not isinstance(times, list) or len(times) != 2
+            or not all(bounded(t, 60000) for t in times)
+            or any(uploads.get(k) != 8 for k in ("storageStalled", "moderationStalled", "publishedOnce"))):
+        sys.exit("Fault evidence failed candidate, revocation, recovery or upload checks.")
+    run = section(report, "sustained")
+    load = section(run, "load")
+    streams = load.get("streams")
+    if (run.get("passed") is not True or run.get("unpublishedPerSample") != 8
+            or type(run.get("samples")) is not int or run["samples"] < 60
+            or type(run.get("streamingSamples")) is not int or run["streamingSamples"] != run["samples"]
+            or type(run.get("maxActive")) is not int or not 1 <= run["maxActive"] <= 8
+            or type(run.get("elapsedMs")) is not int or run["elapsedMs"] < 1800000
+            or load.get("uploadsPerMinute") != 0 or type(load.get("uploadsPerMinute")) is not int
+            or load.get("seconds") != 1800 or load.get("viewers") != 2000 or load.get("verifiedBallots") != 144000
+            or load.get("votesPerSecond") != 80 or load.get("activityReadsPerSecond") != 160
+            or not isinstance(streams, list) or len(streams) != 3):
+        sys.exit("Missing passing 30-minute capacity evidence.")
+    for name, count, limit in (("vote", 144000, 500), ("activity", 288000, 300), ("closed", 240000, None)):
+        stream = next((s for s in streams if isinstance(s, dict) and s.get("operation") == name), {})
+        if (stream.get("passed") is not True or stream.get("offered") != count
+                or not bounded(stream.get("dropped"), 0) or not bounded(stream.get("invalidResponses"), 0)
+                or type(stream.get("failures")) is not int or not 0 <= stream["failures"] < count // 1000
+                or (limit is not None and not bounded(stream.get("p95"), limit))):
+            sys.exit(f"Capacity evidence failed for {name}.")
+
+
 def require_evidence(args, values):
     if not args.evidence:
-        sys.exit("Opening registration requires --evidence with private release records.")
+        sys.exit("Admission checks require --evidence with private release records.")
     try:
         records = json.loads(args.evidence.read_text())
     except (OSError, ValueError):
@@ -61,7 +130,7 @@ def require_evidence(args, values):
             or records.get("namespace") != args.namespace or records.get("apiImage") != image
             or not isinstance(image, str) or not re.fullmatch(r"\S+@sha256:[a-f0-9]{64}", image)):
         sys.exit("Admission evidence must match the installed context, namespace and API digest.")
-    for key in ("offHostRestoreRecord", "alertAckRecord", "imageReviewRecord"):
+    for key in ("offHostRestoreRecord", "alertAckRecord", "imageReviewRecord", "moderationRecord", "analyticsRecord"):
         if not isinstance(records.get(key), str) or not records[key].strip():
             sys.exit(f"Missing admission evidence reference for {key}.")
     try:
@@ -70,14 +139,15 @@ def require_evidence(args, values):
         sys.exit("Admission evidence requires an ISO 8601 expiresAt with time zone.")
     if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
         sys.exit("Admission evidence must have a future expiry with time zone.")
+    require_rehearsals(records, image)
     if records.get("releaseSha256") != release_fingerprint(args):
         sys.exit("Admission evidence does not match the installed release manifest and hooks.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("policy", choices=("open", "closed", "fingerprint"),
-                        help="fingerprint prints the installed release SHA-256 without changing admission")
+    parser.add_argument("policy", choices=("open", "closed", "fingerprint", "verify"),
+                        help="verify checks opening evidence without writing, fingerprint prints the release SHA-256")
     parser.add_argument("--context", required=True)
     parser.add_argument("--evidence", type=Path, help="private release evidence JSON required to open")
     parser.add_argument("--namespace", default=NAMESPACE, help="namespace of the workstation app release")
@@ -94,9 +164,13 @@ def main():
         sys.exit("This release is not configured for workstation admission.")
     kube = ["kubectl", "--context", args.context, "-n", args.namespace, "--request-timeout=20s"]
     opened = args.policy == "open"
-    if opened:
+    if opened or args.policy == "verify":
         require_public_policy(values)
         require_evidence(args, values)
+        require_workloads(kube, args.namespace, values)
+        if not opened:
+            print("Admission checks passed. Registration unchanged.")
+            return
         marker = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": CONFIG, "namespace": args.namespace},
                   "data": {"qualified": "true"}}
         subprocess.run(kube + ["apply", "--server-side", "--field-manager=workstation-admission", "-f", "-"],

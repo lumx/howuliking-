@@ -36,6 +36,35 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class RoundBallotApiTest extends AppFlowFixture {
     @Test
+    void previewCountsOnlyEligibleDistinctMembersOfOwnedGroups() throws Exception {
+        UUID host = profile("preview_host");
+        UUID other = profile("preview_other");
+        var friends = seedFriends(host, 105);
+        UUID group = jdbc.sql("insert into friend_groups(owner_id, name) values (:host, 'Selected') returning id")
+                .param("host", host).query(UUID.class).single();
+        UUID foreign = jdbc.sql("insert into friend_groups(owner_id, name) values (:other, 'Other') returning id")
+                .param("other", other).query(UUID.class).single();
+        jdbc.sql("""
+                insert into friend_group_members(group_id, user_id)
+                select case when friend_id=:last then :foreign else :group end, friend_id
+                from friendships where user_id=:host
+                """).param("last", friends.getLast()).param("group", group).param("foreign", foreign).param("host", host).update();
+        jdbc.sql("insert into blocks(blocker_id, blocked_id) values (:friend, :host)")
+                .param("friend", friends.getFirst()).param("host", host).update();
+        var selection = Map.of("friendIds", friends.subList(0, 3), "groupIds", List.of(group, foreign, group));
+        performJson(post("/v1/rounds/audience").with(as(host)), selection)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.newCount").value(103))
+                .andExpect(jsonPath("$.recipients").isEmpty());
+        performJson(post("/v1/rounds/audience").with(as(host)), Map.of("friendIds", List.of(), "groupIds", List.of(foreign)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.newCount").value(0))
+                .andExpect(jsonPath("$.recipients").isEmpty());
+        performJson(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "null-audience"), """
+                {"title":"Fixture","assetId":"%s","questions":["Fixture"],"audienceConfirmed":true,
+                 "recipients":{"friendIds":[null],"groupIds":[]}}
+                """.formatted(UUID.randomUUID())).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void hostedPagesApplyBothRoundAndPhotoHoldsBeforeRanking() throws Exception {
         UUID host = profile("hostholds");
         seedHostedRounds(host, 4);
@@ -47,6 +76,13 @@ class RoundBallotApiTest extends AppFlowFixture {
                     title='Fixture 2',case when title='Fixture 3' then 'OVERTURNED' end
                 from rounds where owner_id=:host and title<>'Fixture 4'
                 """).param("host", host).update();
+        jdbc.sql("""
+                insert into activity_items(user_id,kind,entity_id,created_at)
+                select owner_id,'FIRST_BALLOT',id,created_at from rounds where owner_id=:host
+                """).param("host", host).update();
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").with(as(host)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].label").value(contains("Fixture 3", "Fixture 4")));
         for (String sort : List.of("DATE", "COMPLETION", "AVERAGE")) {
             http.perform(get("/v1/me/rounds").with(as(host)).param("sort", sort))
                     .andExpect(status().isOk())
@@ -395,12 +431,12 @@ class RoundBallotApiTest extends AppFlowFixture {
         http.perform(get("/v1/rounds/published").with(as(voter)).header("Idempotency-Key", "karaoke-once"))
                 .andExpect(status().isNotFound());
 
-        http.perform(get("/v1/activity").with(as(host))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.kind == 'ROUND_SENT')]").isEmpty());
-        http.perform(get("/v1/activity").with(as(host)).param("includeRoundDelivery", "true"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.kind == 'ROUND_SENT')].entityId").value(contains(round)));
-        http.perform(get("/v1/activity").with(as(voter)).param("includeRoundDelivery", "true"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.kind == 'ROUND_SENT')]").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_SENT')]").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(host)).param("includeRoundDelivery", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.kind == 'ROUND_SENT')].entityId").value(contains(round)));
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter)).param("includeRoundDelivery", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.kind == 'ROUND_SENT')]").isEmpty());
 
         http.perform(get("/r/{id}", round)).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
@@ -424,12 +460,12 @@ class RoundBallotApiTest extends AppFlowFixture {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store, private"))
                 .andExpect(content().bytes(thumbnail));
-        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].entityId").value(contains(round)))
-                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].label").value(contains("Karaoke comeback")))
-                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].pending").value(contains(true)));
-        http.perform(get("/v1/activity").with(as(stranger))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_INVITE')].entityId").value(contains(round)))
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_INVITE')].label").value(contains("Karaoke comeback")))
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_INVITE')].pending").value(contains(true)));
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(stranger))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.entityId == '" + round + "')]").isEmpty());
         jdbc.sql("""
                 with history as (
                     insert into friend_requests (sender_id, recipient_id, status)
@@ -438,8 +474,8 @@ class RoundBallotApiTest extends AppFlowFixture {
                 insert into activity_items (user_id, kind, entity_id)
                 select :owner, 'FRIEND_REQUEST', id from history
                 """).param("sender", stranger).param("owner", voter).update();
-        http.perform(get("/v1/activity").with(as(voter)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.entityId == '" + round + "')]").isEmpty());
         var pending = http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(voter)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].entityId").value(round))
                 .andExpect(jsonPath("$.items[0].roundAssetId").value(photo))
@@ -562,8 +598,8 @@ class RoundBallotApiTest extends AppFlowFixture {
                         .header("If-None-Match", compactTag))
                 .andExpect(status().isNotModified());
         roundSummaries.refresh(roundId);
-        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].pending").value(contains(false)));
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_INVITE')].pending").value(contains(false)));
         var result = http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.summary.average").value(2.5))
                 .andExpect(jsonPath("$.summary.questions.length()").value(2))
@@ -608,6 +644,13 @@ class RoundBallotApiTest extends AppFlowFixture {
                 , """
                         {"hidden":true}
                         """).andExpect(status().isNoContent());
+        var changed = jdbc.sql("select updated_at from rounds where id=:id")
+                .param("id", roundId).query(OffsetDateTime.class).single();
+        performJson(put("/v1/rounds/{id}/hidden", round).with(as(host)), Map.of("hidden", true))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select updated_at from rounds where id=:id")
+                .param("id", roundId).query(OffsetDateTime.class).single()).isEqualTo(changed);
+        http.perform(delete("/v1/rounds/{id}", round).with(as(voter))).andExpect(status().isNotFound());
         http.perform(get("/v1/me/rounds").with(as(host))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get("/v1/me/rounds").param("includeHidden", "true").with(as(host))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(round));
@@ -627,8 +670,8 @@ class RoundBallotApiTest extends AppFlowFixture {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(0))
                 .andExpect(jsonPath("$.ballots").isEmpty());
         http.perform(delete("/v1/blocks/{id}", voter).with(as(host))).andExpect(status().isNoContent());
-        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.entityId == '" + round + "')]").isEmpty());
         http.perform(get("/v1/rounds/{id}", round).with(as(voter))).andExpect(status().isNotFound());
         http.perform(delete("/v1/me").with(as(voter))).andExpect(status().isForbidden());
         http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(voter.toString()).claim("sid", voter.toString()).claim("email_code_at",
@@ -640,6 +683,9 @@ class RoundBallotApiTest extends AppFlowFixture {
         http.perform(get("/v1/me").with(as(voter))).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
                 .andExpect(jsonPath("$.requestId").isNotEmpty());
+        http.perform(delete("/v1/rounds/{id}", round).with(as(host))).andExpect(status().isNoContent());
+        http.perform(delete("/v1/rounds/{id}", round).with(as(host))).andExpect(status().isNotFound());
+        http.perform(get("/v1/rounds/{id}", round).with(as(host))).andExpect(status().isNotFound());
     }
 
     @Test
@@ -865,6 +911,12 @@ class RoundBallotApiTest extends AppFlowFixture {
                 }
                 vote.get(5, TimeUnit.SECONDS);
             }
+            http.perform(put(ballotPath, round).with(as(voters.getFirst()))
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.scores[0].score").value(0));
+            http.perform(put(ballotPath, round).with(as(voters.getFirst()))
+                            .contentType(MediaType.APPLICATION_JSON).content(different))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("BALLOT_ALREADY_SUBMITTED"));
         }
 
         assertThat(jdbc.sql("select count(*) from ballots where round_id=:round")
@@ -939,8 +991,8 @@ class RoundBallotApiTest extends AppFlowFixture {
                 .andExpect(status().isNotFound());
         http.perform(get("/v1/rounds/{id}/results", round).with(as(recipient))).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ROUND_UNAVAILABLE"));
-        http.perform(get("/v1/activity").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
         for (String view : List.of("HISTORY", "ACTIVE_VOTING", "NOTIFICATIONS", "SUBMITTED_VOTES")) {
             http.perform(get("/v1/activity/feed").with(as(recipient)).param("view", view))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
@@ -971,16 +1023,19 @@ class RoundBallotApiTest extends AppFlowFixture {
 
         http.perform(get("/v1/notification-preferences").with(as(voter)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.friendActivity").value(true));
-        performJson(put("/v1/notification-preferences").with(as(voter)), """
-                        {"friendActivity":false,"roundInvites":true,"roundUpdates":false}
+        performJson(patch("/v1/notification-preferences").with(as(voter)), """
+                        {"category":"friendActivity","enabled":false}
+                        """).andExpect(status().isOk());
+        performJson(patch("/v1/notification-preferences").with(as(voter)), """
+                        {"category":"roundUpdates","enabled":false}
                         """).andExpect(status().isOk());
         http.perform(get("/v1/notification-preferences").with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.friendActivity").value(false)).andExpect(jsonPath("$.roundUpdates").value(false));
         var request = json.writeValueAsString(Map.of("recipientId", voter));
         http.perform(post("/v1/friend-requests").with(as(host)).contentType(MediaType.APPLICATION_JSON).content(request))
                 .andExpect(status().isOk());
-        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.kind == 'FRIEND_REQUEST')].pending").value(contains(true)));
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'FRIEND_REQUEST')].pending").value(contains(true)));
         assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
     }
 

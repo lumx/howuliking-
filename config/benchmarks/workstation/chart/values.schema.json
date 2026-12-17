@@ -28,6 +28,8 @@
     "monitoring": {
       "type": "object",
       "properties": {
+        "betaInfrastructure": {"type": "boolean"},
+        "umamiBetaSignals": {"type": "boolean"},
         "umamiJournalEnvironment": {"enum": ["", "synthetic", "beta"]},
         "postgresDatabases": {"enum": [["howuliking_live", "howuliking_identity_live"], ["howuliking", "kratos"]]}
       }

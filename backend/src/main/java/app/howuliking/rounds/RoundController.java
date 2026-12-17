@@ -23,11 +23,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class RoundController implements RoundsApi {
     private final RoundService rounds;
+    private final RoundDirectory directory;
     private final ConditionalResponse conditional;
     private final AccountService accounts;
     private final BallotService ballots;
 
-    RoundController(RoundService rounds, ConditionalResponse conditional, AccountService accounts, BallotService ballots) {
+    RoundController(RoundService rounds, RoundDirectory directory, ConditionalResponse conditional,
+            AccountService accounts, BallotService ballots) {
+        this.directory = directory;
         this.rounds = rounds;
         this.conditional = conditional;
         this.accounts = accounts;
@@ -36,7 +39,7 @@ class RoundController implements RoundsApi {
 
     @Override
     public ResponseEntity<Round> publishRound(String idempotencyKey, PublishRoundRequest input) {
-        return ResponseEntity.ok(rounds.publish(accounts.requireTerms(CurrentAccount.id()), idempotencyKey, input));
+        return ResponseEntity.ok(rounds.publish(accounts.requireCurrentTerms(), idempotencyKey, RoundMapper.publish(input)));
     }
 
     @Override
@@ -55,24 +58,24 @@ class RoundController implements RoundsApi {
     public ResponseEntity<RoundPage> listRounds(RoundSort sort, Boolean includeHidden, Boolean openOnly, RoundStatusFilter status,
             String month, Integer year, String timeZone, String cursor, String q, String ifNoneMatch) {
         var filter = status != null ? status : Boolean.TRUE.equals(openOnly) ? RoundStatusFilter.OPEN : RoundStatusFilter.ALL;
-        return conditional.of(rounds.list(CurrentAccount.id(), sort, Boolean.TRUE.equals(includeHidden),
+        return conditional.of(directory.list(CurrentAccount.id(), sort, Boolean.TRUE.equals(includeHidden),
                 filter, month, year, timeZone, cursor, q));
     }
 
     @Override
     public ResponseEntity<AudiencePreview> previewAudience(RecipientSelection selection, UUID roundId) {
-        return ResponseEntity.ok(rounds.previewAudience(accounts.requireTerms(CurrentAccount.id()), selection, roundId));
+        return ResponseEntity.ok(rounds.previewAudience(accounts.requireCurrentTerms(), RoundMapper.audience(selection), roundId));
     }
 
     @Override
     public ResponseEntity<RoundInviteResult> sendRoundInvites(UUID id, String idempotencyKey, RecipientSelection input) {
-        int addedCount = rounds.sendInvites(accounts.requireTerms(CurrentAccount.id()), id, idempotencyKey, input);
+        int addedCount = rounds.sendInvites(accounts.requireCurrentTerms(), id, idempotencyKey, RoundMapper.audience(input));
         return ResponseEntity.ok(new RoundInviteResult(addedCount));
     }
 
     @Override
     public ResponseEntity<RoundReminderResult> sendRoundReminder(UUID id) {
-        int count = rounds.sendReminder(accounts.requireTerms(CurrentAccount.id()), id);
+        int count = rounds.sendReminder(accounts.requireCurrentTerms(), id);
         return ResponseEntity.ok(new RoundReminderResult(count));
     }
 

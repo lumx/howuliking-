@@ -21,13 +21,27 @@ def metrics(target, lanes=LANES):
 
 
 class ApiAdmissionTest(unittest.TestCase):
-    def check(self, pods, series):
+    def check(self, pods, series, **expected):
         command = Mock(side_effect=[json.dumps({"items": pods}), json.dumps({"data": {"result": series}})])
         with patch.dict(api_admission.__globals__, command=command):
-            api_admission(["kubectl"], "test-beta")
+            api_admission(["kubectl"], "test-beta", **expected)
         path = urlsplit(command.call_args.args[1][-1])
         self.assertIn("/namespaces/test-beta/", path.path)
         self.assertIn('and on (job, instance) (up{job="spring"} == 1)', parse_qs(path.query)["query"][0])
+
+        query = parse_qs(path.query)["query"][0]
+        for metric in ("rating_api_admission_inflight", "up"):
+            self.assertIn('timestamp(' + metric + '{job="spring"}) < 90', query)
+
+    def test_approval_checks_every_ready_api_image_and_replica_count(self):
+        current = pod("api-a", "10.0.0.1")
+        current["spec"] = {"containers": [{"name": "api", "image": "candidate"}]}
+        series = metrics("10.0.0.1:8080")
+        self.check([current], series, expected_replicas=1, expected_image="candidate")
+        with self.assertRaisesRegex(ValueError, "count"):
+            self.check([current], series, expected_replicas=2)
+        with self.assertRaisesRegex(ValueError, "image"):
+            self.check([current], series, expected_image="old")
 
     def test_one_or_multiple_live_replicas(self):
         ipv4 = pod("api-a", "10.0.0.1")

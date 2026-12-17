@@ -16,6 +16,13 @@ Start with [setup and GitHub Actions](../README.md). Develop against the Linux w
 
 ## Operate the workstation
 
+| Task | Guide |
+| --- | --- |
+| Check the running beta | [Cluster and Grafana checks](runbooks/README.md#existing-persistent-k3d-beta) · [Six dashboards](runbooks/workstation-observability.md#cloudflare-access) |
+| Investigate latency or failures | [API, Nginx and database latency](runbooks/workstation-observability.md#follow-a-slow-request) · [Loki and Tempo](runbooks/workstation-observability.md#find-an-event-in-loki) |
+| Recover after a runtime restart | [OpenBao diagnosis](runbooks/workstation-observability.md#openbao-and-credential-health) · [Unseal and verify refresh](runbooks/production-secrets.md#restart-recovery) |
+| Maintain local collectors | [Infrastructure](runbooks/workstation-observability.md#infrastructure-on-the-existing-beta) · [Umami signals](runbooks/umami.md#existing-beta-k3d-node) |
+
 Use the [operator index](runbooks/README.md) for the existing site, deployment, monitoring, recovery and disposable rehearsals. [Release procedures](runbooks/releases.md) and [Android release records](releases/README.md) cover signed builds. [Benchmarks](runbooks/workstation-benchmarks.md) apply only to isolated synthetic tests.
 
 ## Decisions and history

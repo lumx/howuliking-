@@ -61,14 +61,23 @@ def origin_tls(k, minimum_days, ca_file=None):
         certificate_expiries("tunnel CA certificate", ca_file.read_bytes(), deadline)
 
 
-def api_admission(k, namespace):
+def api_admission(k, namespace, *, expected_replicas=None, expected_image=None):
     pods = json.loads(command("Could not list API pods",
                               [*k, "get", "pods", "-l", "app=api", "-o", "json"]))
     ready = [pod for pod in pods["items"] if not pod["metadata"].get("deletionTimestamp")
              and any(condition["type"] == "Ready" and condition["status"] == "True"
                      for condition in pod["status"].get("conditions", []))]
     require(ready, "No ready API pods after rollout")
-    query = 'rating_api_admission_inflight{job="spring"} and on (job, instance) (up{job="spring"} == 1)'
+    if expected_replicas is not None:
+        require(len(ready) == expected_replicas, "Ready API pod count differs from the release")
+    if expected_image is not None:
+        for pod in ready:
+            require(any(c["name"] == "api" and c["image"] == expected_image
+                        for c in pod["spec"]["containers"]), "Ready API pod image differs from the release")
+    # Reject old samples even while Prometheus still includes them in its lookback window.
+    query = ('(time() - timestamp(rating_api_admission_inflight{job="spring"}) < 90) '
+             'and on (job, instance) (up{job="spring"} == 1) '
+             'and on (job, instance) (time() - timestamp(up{job="spring"}) < 90)')
     path = (f"/api/v1/namespaces/{namespace}/services/http:prometheus:9090/proxy/api/v1/query?"
             + urllib.parse.urlencode({"query": query}))
     payload = json.loads(command("Could not query the private Prometheus instance", [*k, "get", "--raw", path]))
@@ -160,6 +169,36 @@ def store_pages():
     require(not failures, "Store pages: " + ", ".join(failures))
 
 
+def reviewer_routes(site):
+    web = site["moderationWeb"]
+    host = site["origin"]["moderationHost"]
+    require(web.get("enabled") and re.fullmatch(r"[a-z0-9][a-z0-9-]*", web["team"])
+            and re.fullmatch(r"([a-z0-9-]+[.])+[a-z]{2,63}", host),
+            "Configure a dedicated Cloudflare Access reviewer host")
+    client = public_client()
+
+    def check(url, expected, login=False):
+        try:
+            response = client.open(url, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response as reply:
+            require(reply.status == expected, f"Unexpected reviewer isolation status {reply.status} for {url}")
+            if login:
+                redirect = urllib.parse.urlsplit(reply.headers.get("Location", ""))
+                require(redirect.scheme == "https" and redirect.netloc == web["team"] + ".cloudflareaccess.com"
+                        and redirect.path.startswith("/cdn-cgi/access/login/"),
+                        "Expected the configured Cloudflare Access sign-in page")
+
+    for path in ("/moderation-console", "/moderation-console/gdpr", "/v1/moderation/reports/page",
+                 "/v1/moderation/appeals", "/v1/moderation/data-exports"):
+        check(API + path, 404)
+        check("https://" + host + path, 302, login=True)
+    check(API + "/v1/me", 401)
+    check(AUTH + "/admission", 200)
+    print("PASS reviewer sign-in redirects, public route isolation and ordinary app authentication", flush=True)
+
+
 def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
     client = public_client()
 
@@ -194,6 +233,14 @@ def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
               lambda entries: associated(entries, "com.howuliking.app", play_cert))
     probe("Public identity signing keys", AUTH + "/.well-known/jwks.json", 200, public_keys)
     probe("Anonymous profile denied", API + "/v1/me", 401, no_store=True)
+    fixture = "00000000-0000-4000-8000-000000000000"
+    for label, method, path in (
+        ("group edit", "PATCH", f"/v2/groups/{fixture}"),
+        ("visibility change", "PUT", f"/v2/templates/{fixture}/visibility"),
+        ("template interaction", "PATCH", f"/v2/public/templates/{fixture}/interaction"),
+    ):
+        probe("Anonymous V2 " + label + " denied", API + path, 401, method=method, no_store=True)
+    probe("Unlisted V2 routes denied at origin", API + "/v2/moderation/reports", 404, no_store=True)
     probe("Private moderation queue denied on public API", API + "/v1/moderation/reports/page", 404)
     opened = admission == "open"
     probe("Mobile admission policy " + admission, AUTH + "/admission", 200,
@@ -314,6 +361,142 @@ def check_observability_access(k, site, expected_file):
         print("PASS Nginx observability route", host, flush=True)
 
 
+def check_refresh_times(timestamps, expected, now):
+    # The chart refreshes every five minutes. A stopped controller can leave
+    # Ready=True on every object even after it has stopped refreshing them.
+    require(len(timestamps) == expected, "Missing credential refresh timestamps")
+    for timestamp in timestamps:
+        try:
+            age = now - datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            raise ValueError("Invalid credential refresh timestamp") from None
+        require(-timedelta(minutes=1) <= age <= timedelta(minutes=15),
+                "Credential refresh is stale or clocks disagree. Check External Secrets and OpenBao.")
+
+
+def check_openbao(k):
+    # A sealed server makes every downstream credential look broken. Only ask
+    # for the public seal status on readiness failure. Never submit shares here.
+    ready = subprocess.run(k + ["wait", "--for=condition=Ready", "--timeout=60s", "pod/openbao-0"],
+                           capture_output=True, timeout=90)
+    if ready.returncode == 0:
+        return
+    status = subprocess.run(k + ["exec", "openbao-0", "--", "bao", "status", "-format=json"],
+                            capture_output=True, timeout=30)
+    try:
+        state = json.loads(status.stdout)
+    except (ValueError, UnicodeError):
+        state = None
+    if isinstance(state, dict) and state.get("initialized") is True and state.get("sealed") is True:
+        raise ValueError("OpenBao is initialized but sealed. Follow the restart recovery procedure in "
+                         "docs/runbooks/production-secrets.md before troubleshooting credential sync.")
+    raise ValueError("OpenBao pod is unready. Check the member and storage before troubleshooting credential sync.")
+
+
+def redis_clients(values):
+    site = values["production"]
+    tls_clients = set()
+    if site.get("redisTls"):
+        tls_clients = {"redis", "api"}
+        if site.get("observability"):
+            tls_clients.add("redis-exporter")
+        if site["senderMode"] == "firebase":
+            tls_clients.add("notification-service")
+        if values["asyncModeration"].get("enabled"):
+            tls_clients.add("moderation-worker")
+    return tls_clients
+
+
+def verify_deployment(values, name, d):
+    site = values["production"]
+    firebase = site["senderMode"] == "firebase"
+    alertmanager_route = site.get("alertmanagerRoute", "dashboard")
+    tls_clients = redis_clients(values)
+    redis_tls_secret = site.get("redisTlsSecret", "app-redis")
+    desired, status = d["spec"]["replicas"], d.get("status", {})
+    if name in {"clamav", "freshclam"}:
+        container = d["spec"]["template"]["spec"]["containers"][0]
+        require(desired == 1 and container["image"] == values["images"]["clamav"],
+                name + " deployment differs from the pinned scanner release")
+    if name in {"api", "kratos", "moderation-worker", "notification-service", "privacy-worker", "privacy-archive-worker"} or name in tls_clients:
+        containers = d["spec"]["template"]["spec"]["containers"]
+        main = next((c for c in containers if c["name"] == name), None)
+        require(main is not None, "Missing application container in " + name)
+        if name in {"api", "kratos"}:
+            verify_review_switch(site, name, main)
+        if name in {"api", "moderation-worker"}:
+            verify_moderation(values, name, main)
+        if name in tls_clients:
+            verify_redis_tls(name, main, redis_tls_secret)
+            if name == "redis":
+                config = next((volume for volume in d["spec"]["template"]["spec"]["volumes"]
+                               if volume["name"] == "redis-config"), {})
+                require(config.get("secret", {}).get("secretName") == redis_tls_secret,
+                        "Redis TLS configuration mount differs from the credential source")
+    if name == "api" and site.get("publicAdmission"):
+        env = {entry["name"]: entry.get("value") for entry in main["env"]}
+        web = site.get("moderationWeb", {})
+        require(web.get("enabled") and env.get("RATING_MODERATION_WEB_ENABLED") == "true"
+                and env.get("RATING_MODERATION_WEB_ISSUER") == f"https://{web['team']}.cloudflareaccess.com"
+                and env.get("RATING_MODERATION_WEB_AUDIENCE") == web["audience"],
+                "API reviewer Access policy differs from the release")
+        require(env.get("RATING_PUBLIC_ADMISSION") == "true" and env.get("RATING_REPEATED_REPORTS_ONLY") == "false",
+                "API does not enforce the public reviewer policy")
+        require(env.get("RATING_PRIVACY_JOBS_ENABLED") == str(not site.get("privacyWorkerImage")).lower(),
+                "API privacy job ownership differs from the release")
+    if name in {"privacy-worker", "privacy-archive-worker"}:
+        env = {entry["name"]: entry.get("value") for entry in main["env"]}
+        archive = name == "privacy-archive-worker"
+        require(desired == 1 and env.get("RATING_PRIVACY_ARCHIVE_ENABLED") == str(archive).lower()
+                and env.get("RATING_PRIVACY_MAINTENANCE_ENABLED") == str(not archive).lower(),
+                name + " job ownership differs from the release")
+    if name == "api":
+        require(desired == site["apiReplicas"], "API replica count differs from the Helm release")
+        env = {entry["name"]: entry.get("value") for entry in main["env"]}
+        require(env.get("SPRING_PROFILES_ACTIVE") == "prod", "Live API requires the production profile")
+        require(env.get("RATING_PUSH_ENABLED") == str(firebase).lower(),
+                "API push activation differs from the Helm release")
+    if name == "notification-service":
+        env = {entry["name"]: entry.get("value") for entry in main["env"]}
+        require(env.get("SPRING_PROFILES_ACTIVE") == ("prod" if firebase else "prod,subscriptions-only")
+                and env.get("RATING_PUSH_WORKER_ENABLED") == str(firebase).lower()
+                and ("GOOGLE_APPLICATION_CREDENTIALS" in env) == firebase,
+                "Notification-service profile or provider differs from the release")
+    if name == "alertmanager":
+        alertmanager = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "alertmanager")
+        require("--config.file=/etc/bench/alertmanager.yaml" in alertmanager.get("args", []),
+                "Alertmanager does not load its mounted configuration")
+        config_volume = next((v for v in d["spec"]["template"]["spec"].get("volumes", []) if v["name"] == "config"), {})
+        expected_key = "alertmanager-staffed.yaml" if alertmanager_route == "staffed" else "alertmanager.yaml"
+        secret = config_volume.get("secret", {})
+        require(secret.get("secretName") == "app-observability"
+                and any(item.get("key") == expected_key and item.get("path") == "alertmanager.yaml"
+                        for item in secret.get("items", [])),
+                "Alertmanager Secret key does not match the selected route")
+    require((desired == 1 if name in {"notification-service", "moderation-worker"} else desired > 0)
+            and status.get("observedGeneration") == d["metadata"]["generation"]
+            and all(status.get(key, 0) == desired for key in ("updatedReplicas", "availableReplicas", "readyReplicas", "replicas")),
+            name + " has not reached its intended replica count")
+    return desired
+
+
+def verify_public_workloads(k, values):
+    site, images = values["production"], values["images"]
+    expected = {"api": images["api"], "moderation-worker": images["api"],
+                "notification-service": images["sender"], "alertmanager": images["alertmanager"]}
+    if image := site.get("privacyWorkerImage"):
+        expected.update({"privacy-worker": image, "privacy-archive-worker": image})
+    raw = subprocess.check_output(k + ["get", "deployment", *expected, "-o", "json"])
+    deployments = {d["metadata"]["name"]: d for d in json.loads(raw)["items"]}
+    for name, image in expected.items():
+        require(name in deployments, "Missing deployment " + name)
+        d = deployments[name]
+        containers = d["spec"]["template"]["spec"]["containers"]
+        require(any(c["name"] == name and c["image"] == image for c in containers),
+                name + " image differs from the approved release")
+        verify_deployment(values, name, d)
+
+
 def cluster(context, play_cert=None, expected_revision=None, namespace=NS, connector_container=None,
             observability_access_file=None, *, store_preflight=False):
     k = kubectl(context, namespace)
@@ -364,8 +547,11 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     moderation = values.get("asyncModeration", {})
     if moderation.get("enabled"):
         references.append("externalsecret/" + moderation["secret"])
+    check_openbao(k)
     command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s", *references])
-    command("OpenBao pod is unready", k + ["wait", "--for=condition=Ready", "--timeout=60s", "pod/openbao-0"])
+    refreshed = command("Cannot read credential refresh times", k + [
+        "get", *references, "-o", 'jsonpath={range .items[*]}{.status.refreshTime}{" "}{end}'])
+    check_refresh_times(refreshed.decode().split(), len(references), datetime.now(timezone.utc))
     desired_bao = command("Cannot read the OpenBao StatefulSet revision", k + [
         "get", "statefulset/openbao", "-o", "jsonpath={.status.updateRevision}"]).strip()
     running_bao = command("Cannot read the running OpenBao revision", k + [
@@ -386,66 +572,11 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     for scanner in ("clamav", "freshclam"):
         require((scanner in deployments) == bool(values["privateBetaModeration"].get("prePublish")),
                 scanner + " deployment differs from the photo publication policy")
-    tls_clients = set()
-    if site.get("redisTls"):
-        tls_clients = {"redis", "api"}
-        if monitoring:
-            tls_clients.add("redis-exporter")
-        if firebase:
-            tls_clients.add("notification-service")
-        if moderation.get("enabled"):
-            tls_clients.add("moderation-worker")
-        require(tls_clients.issubset(deployments), "Missing Redis TLS workload")
+    tls_clients = redis_clients(values)
+    require(tls_clients.issubset(deployments), "Missing Redis TLS workload")
     for name in deployments:
         d = json.loads(command("Cannot read deployment " + name, k + ["get", "deployment", name, "-o", "json"]))
-        desired, status = d["spec"]["replicas"], d.get("status", {})
-        if name in {"clamav", "freshclam"}:
-            container = d["spec"]["template"]["spec"]["containers"][0]
-            require(desired == 1 and container["image"] == values["images"]["clamav"],
-                    name + " deployment differs from the pinned scanner release")
-        if name in {"api", "kratos", "moderation-worker"} or name in tls_clients:
-            containers = d["spec"]["template"]["spec"]["containers"]
-            main = next((c for c in containers if c["name"] == name), None)
-            require(main is not None, "Missing application container in " + name)
-            if name in {"api", "kratos"}:
-                verify_review_switch(site, name, main)
-            if name in {"api", "moderation-worker"}:
-                verify_moderation(values, name, main)
-            if name in tls_clients:
-                verify_redis_tls(name, main, redis_tls_secret)
-                if name == "redis":
-                    config = next((volume for volume in d["spec"]["template"]["spec"]["volumes"]
-                                   if volume["name"] == "redis-config"), {})
-                    require(config.get("secret", {}).get("secretName") == redis_tls_secret,
-                            "Redis TLS configuration mount differs from the credential source")
-        if name == "api":
-            require(desired == site["apiReplicas"], "API replica count differs from the Helm release")
-            env = {entry["name"]: entry.get("value") for entry in main["env"]}
-            require(env.get("SPRING_PROFILES_ACTIVE") == "prod", "Live API requires the production profile")
-            require(env.get("RATING_PUSH_ENABLED") == str(firebase).lower(),
-                    "API push activation differs from the Helm release")
-        if name == "notification-service":
-            worker = d["spec"]["template"]["spec"]["containers"][0]
-            env = {entry["name"]: entry.get("value") for entry in worker["env"]}
-            require(env.get("SPRING_PROFILES_ACTIVE") == ("prod" if firebase else "prod,subscriptions-only")
-                    and env.get("RATING_PUSH_WORKER_ENABLED") == str(firebase).lower()
-                    and ("GOOGLE_APPLICATION_CREDENTIALS" in env) == firebase,
-                    "Notification-service profile or provider differs from the release")
-        if name == "alertmanager":
-            alertmanager = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "alertmanager")
-            require("--config.file=/etc/bench/alertmanager.yaml" in alertmanager.get("args", []),
-                    "Alertmanager does not load its mounted configuration")
-            config_volume = next(v for v in d["spec"]["template"]["spec"]["volumes"] if v["name"] == "config")
-            expected_key = "alertmanager-staffed.yaml" if alertmanager_route == "staffed" else "alertmanager.yaml"
-            secret = config_volume.get("secret", {})
-            require(secret.get("secretName") == "app-observability"
-                    and any(item.get("key") == expected_key and item.get("path") == "alertmanager.yaml"
-                            for item in secret.get("items", [])),
-                    "Alertmanager Secret key does not match the selected route")
-        require((desired == 1 if name == "notification-service" else desired > 0)
-                and status.get("observedGeneration") == d["metadata"]["generation"]
-                and all(status.get(key, 0) == desired for key in ("updatedReplicas", "availableReplicas", "replicas")),
-                name + " has not reached its intended replica count")
+        desired = verify_deployment(values, name, d)
         print("PASS", name, "replicas", desired, flush=True)
     print("PASS notification sender", sender_mode, flush=True)
     if monitoring:
@@ -456,7 +587,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("public", "cluster", "store-pages", "store-preflight", "store",
-                                         "all", "origin-tls", "api-admission"))
+                                         "all", "origin-tls", "api-admission", "reviewer-routes"))
     parser.add_argument("--namespace", default=NS, help="existing persistent application namespace")
     parser.add_argument("--connector-container", help="Docker container running the site tunnel for a k3d installation")
     parser.add_argument("--context", help="explicit workstation kube context")
@@ -503,6 +634,10 @@ def main(argv=None):
                     store_preflight=args.mode == "store-preflight")
         if check_cluster or args.mode == "origin-tls":
             origin_tls(kubectl(args.context, args.namespace), args.origin_min_days, args.origin_ca_file)
+        if args.mode == "reviewer-routes":
+            values = json.loads(command("Could not read release values", ["helm", "get", "values", "app",
+                                        "--kube-context", args.context, "-n", args.namespace, "--all", "-o", "json"]))
+            reviewer_routes(values["production"])
         if args.mode == "api-admission":
             api_admission(kubectl(args.context, args.namespace), args.namespace)
         if store_mode or args.mode in ("public", "all"):

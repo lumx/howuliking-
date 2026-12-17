@@ -82,13 +82,13 @@ class GdprSupportCasesTest {
         var object = UUID.randomUUID();
         var today = cases.today();
         jdbc.sql("""
-                insert into data_exports (id, account_id, state, object_id, expires_at, receipt_after, email_after, download_token_hash)
-                values (:id, :owner, 'READY', :object, now()+interval '72 hours', now(), now(), repeat('a',64))
+                insert into data_exports (id, account_id, state, object_id, expires_at, receipt_after, email_after)
+                values (:id, :owner, 'READY', :object, now()+interval '72 hours', now(), now())
                 """).param("id", export).param("owner", owner).param("object", object).update();
         jdbc.sql("""
                 insert into data_export_objects (id, export_id, purge_at) values (:object, :export, now()+interval '72 hours')
                 """).param("object", object).param("export", export).update();
-        jdbc.sql("insert into data_export_download_tokens values (:export, repeat('b', 64))")
+        jdbc.sql("insert into data_export_download_tokens values (:export, repeat('a',64)), (:export, repeat('b', 64))")
                 .param("export", export).update();
         cases.create(id, UNEXPECTED_EXPORT, FULL, EMAIL, null, today, export, null, operator);
         assertThatThrownBy(() -> cases.revoke(id, operator)).isInstanceOf(ApiFailure.class);
@@ -102,7 +102,7 @@ class GdprSupportCasesTest {
         assertThat(firstRevocation.operator()).isEqualTo(operator);
         assertThat(jdbc.sql("""
                 select state='EXPIRED' and support_revoked_at is not null and receipt_after is null
-                    and email_after is null and download_token_hash is null from data_exports where id=:export
+                    and email_after is null from data_exports where id=:export
                 """).param("export", export).query(Boolean.class).single()).isTrue();
         assertThat(jdbc.sql("select count(*) from data_export_download_tokens where export_id=:export")
                 .param("export", export).query(Long.class).single()).isZero();
@@ -140,8 +140,12 @@ class GdprSupportCasesTest {
                 .isInstanceOf(ApiFailure.class);
         cases.amend(id,"TICKET-11",received,null,"CORRECTION-1",0,operator);
         assertThat(cases.get(id).dueOn()).isEqualTo(received.plusMonths(1));
-        assertThat(cases.amendments(id)).singleElement().satisfies(change ->
-                assertThat(change).containsEntry("previous_ticket","TICKET-10").containsEntry("operator_id",operator));
+        assertThat(cases.amendments(id)).singleElement().satisfies(change -> {
+            assertThat(change.previousTicket()).isEqualTo("TICKET-10");
+            assertThat(change.operatorId()).isEqualTo(operator);
+            assertThat(change.received()).isEqualTo(received);
+            assertThat(change.ticket()).isEqualTo("TICKET-11");
+        });
         assertThatThrownBy(() -> cases.amend(id,"TICKET-12",today,null,"CORRECTION-2",0,operator))
                 .isInstanceOf(ApiFailure.class);
         assertThat(cases.get(id).contactReference()).isEqualTo("TICKET-11");

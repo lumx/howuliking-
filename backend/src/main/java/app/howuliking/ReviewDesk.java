@@ -29,6 +29,10 @@ class ReviewDesk {
         this.activity = activity;
     }
 
+    void beginSnapshot() {
+        PrimarySnapshot.begin(jdbc);
+    }
+
     enum Action { DISMISS, REMOVE, WARN, FOLLOW_UP, REMOVE_AVATAR }
     enum Reason {
         ALLOWED("No violation"), INSUFFICIENT("Insufficient evidence"), FALSE_POSITIVE("False positive"),

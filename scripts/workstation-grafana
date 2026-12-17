@@ -47,8 +47,16 @@ def has_samples(reply):
     return False
 
 
+def query_panels(board):
+    for panel in board["panels"]:
+        if panel.get("type") == "row":
+            yield from query_panels(panel)
+        else:
+            yield panel
+
+
 def panel_queries(board):
-    return {panel["id"]: [t["expr"] for t in panel.get("targets", [])] for panel in board["panels"]}
+    return {panel["id"]: [t["expr"] for t in panel.get("targets", [])] for panel in query_panels(board)}
 
 
 def check_dashboards(get, expected, provisioned):
@@ -70,7 +78,7 @@ def check_dashboards(get, expected, provisioned):
         board = get("/api/dashboards/uid/" + uid)["dashboard"]
         if panel_queries(board) != panel_queries(provisioned[uid]):
             raise ValueError("Grafana panel queries differ from the installed dashboard in " + uid)
-        for panel in board["panels"]:
+        for panel in query_panels(board):
             for target in panel.get("targets", []):
                 source = target.get("datasource", panel["datasource"])["uid"]
                 for expr in expressions(board, target["expr"]):
@@ -89,6 +97,18 @@ def check_dashboards(get, expected, provisioned):
     print(f"PASS {len(expected)} provisioned dashboards and {count} query executions", flush=True)
     if empty:
         print("No samples for at least one filter (idle or missing): " + ", ".join(sorted(empty)), flush=True)
+
+
+def check_umami_signals(get):
+    end = time.time_ns()
+    path = "/api/datasources/proxy/uid/loki/loki/api/v1/query_range"
+    for job, expected in (("umami-web", "healthy"), ("umami-db", "healthy"), ("umami-retention", "running")):
+        query = ('{job="' + job + '"} |~ "^(healthy|unhealthy|running|exited|dead|paused|restarting|created)$"')
+        streams = get(path, query=query, start=end-1_200_000_000_000, end=end,
+                      direction="backward", limit=1)["data"]["result"]
+        if not streams or streams[0]["values"][0][1] != expected:
+            raise ValueError("Missing or unhealthy Umami status in Loki for " + job)
+    print("PASS fresh Umami web, database and retention status in Loki", flush=True)
 
 
 def signal_checks(jobs, firebase, databases=()):
@@ -186,6 +206,9 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
         check_dashboards(get, expected, {board["uid"]: board for board in boards})
         prom = "/api/datasources/proxy/uid/prometheus/api/v1/query"
         if not provisioning_only:
+            alloy = json.loads(read("deploy/alloy", "-o", "json"))
+            if any(v["name"] == "umami-signals" for v in alloy["spec"]["template"]["spec"]["volumes"]):
+                check_umami_signals(get)
             jobs = ["spring", "redis", "postgres", "pgdog", "external-secrets", "prometheus", "grafana",
                     "loki", "tempo", "alloy", "alertmanager"]
             replicas = int(read("deploy/notification-service", "-o", "jsonpath={.spec.replicas}"))
@@ -195,6 +218,18 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
                 if read("deployment/" + worker, "--ignore-not-found", "-o", "name"):
                     jobs.append(worker)
             checks = {}
+            if "site-infrastructure" in expected:
+                jobs.append("beta-infrastructure")
+                checks.update({
+                    "fresh infrastructure snapshot": "(time() - beta_snapshot_seconds) < bool 120",
+                    "infrastructure collectors": "count(beta_source_up == 1) == bool 7",
+                    "host CPU samples": "sum(rate(beta_host_cpu_seconds_total[5m])) > bool 0",
+                    "deployed Helm release": 'count(beta_helm_release_seconds{status="deployed"}) == bool 1',
+                })
+                for metric in ("beta_gpu_utilization_ratio", "beta_cpu_temperature_celsius",
+                               "beta_pod_cpu", "beta_pod_memory", "beta_docker_memory_bytes",
+                               "beta_disk_free_bytes", "beta_replicas_ready"):
+                    checks[metric] = f"count({metric}) > bool 0"
             mounts = json.loads(read("configmap/live-metrics", "-o",
                                      r"jsonpath={.data.workstation-filesystems\.json}"))
             checks.update(filesystem_checks(mounts))
@@ -210,6 +245,10 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             if replicas:
                 checks["sender replica scrapes"] = f'count(up{{job="notifications"}} == 1) == bool {replicas}'
             probes = ["kratos", "openbao", "cloudflare-api", "cloudflare-auth"]
+            if "openbao-member" in config["data"].get("site-overview.json", ""):
+                probes.append("openbao-member")
+                checks["OpenBao member health response"] = (
+                    'min(probe_http_status_code{job="probes",service="openbao-member"}) == bool 200')
             if read("deployment/openmoderate", "--ignore-not-found", "-o", "name"):
                 probes.append("openmoderate")
             media = bool(read("deployment/storage", "--ignore-not-found", "-o", "name"))

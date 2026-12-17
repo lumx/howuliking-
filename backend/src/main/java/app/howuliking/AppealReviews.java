@@ -17,11 +17,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 class AppealReviews {
     private final JdbcClient jdbc;
     private final ActivityWriter activity;
-    private final ModerationController moderation;
+    private final ModerationAccess moderation;
     private final MediaService media;
     private final TransactionTemplate transactions;
 
-    AppealReviews(JdbcClient jdbc, ActivityWriter activity, ModerationController moderation, MediaService media, TransactionTemplate transactions) {
+    AppealReviews(JdbcClient jdbc, ActivityWriter activity, ModerationAccess moderation, MediaService media, TransactionTemplate transactions) {
         this.jdbc=jdbc;
         this.activity = activity;
         this.moderation=moderation;

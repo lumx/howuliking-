@@ -2,6 +2,7 @@ package app.howuliking;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -26,6 +27,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -52,6 +55,9 @@ import org.springframework.boot.web.server.servlet.context.ServletWebServerAppli
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.annotation.DirtiesContext;
@@ -70,10 +76,12 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.MountableFile;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import tools.jackson.databind.ObjectMapper;
 
@@ -193,11 +201,21 @@ class DataExportFlowTest {
         invite(hosted, other);
         invite(voted, owner);
         invite(pending, owner);
+        UUID formerHost = account(UUID.randomUUID(), "former_host");
+        UUID unavailable = round(formerHost, "Unavailable round", addPhoto(formerHost));
+        jdbc.sql("""
+                insert into round_recipients(round_id,user_id,status,responded_at)
+                values (:round,:owner,'BLOCKED',now())
+                """).param("round", unavailable).param("owner", owner).update();
+        jdbc.sql("""
+                insert into friend_requests(sender_id,recipient_id,status,responded_at)
+                values (:owner,:host,'BLOCKED',now())
+                """).param("owner", owner).param("host", formerHost).update();
         UUID foreignBallot = vote(hosted, other, "Question on your hosted round", 5);
         vote(voted, owner, "=1+2 <script>alert(1)</script>", 0);
-        UUID favourite = jdbc.sql("insert into templates(owner_id,name) values (:owner,'Fixture template') returning id")
+        UUID favourite = jdbc.sql("insert into templates(prompts,owner_id,name) values (array['Sound'],:owner,'Fixture template') returning id")
                 .param("owner", other).query(UUID.class).single();
-        jdbc.sql("insert into template_favourites(account_id,template_id) values (:owner,:template)")
+        jdbc.sql("insert into template_interactions(account_id,template_id,favourite) values (:owner,:template,true)")
                 .param("owner", owner).param("template", favourite).update();
 
         http.perform(get(EXPORT)).andExpect(status().isUnauthorized());
@@ -284,6 +302,9 @@ class DataExportFlowTest {
         assertThat(manifest.get("files").size()).isEqualTo(4);
         assertThat(manifest.get("files").get(3).asText()).isEqualTo("media/" + photo + ".jpg");
         var data = json.readTree(archive.get("personal-data.json"));
+        assertThat(data.get("Friend requests").get(0).get("status").asText()).isEqualTo("DECLINED");
+        assertThat(text(archive, "personal-data.json")).contains("INACTIVE").doesNotContain("BLOCKED");
+        assertThat(text(archive, "index.html")).doesNotContain("BLOCKED");
         assertThat(data.get("Your votes").get(0).get("score").asInt()).isZero();
         assertThat(data.get("Your votes").size()).isEqualTo(1);
         assertThat(data.get("Account").get(0).get("email").asText()).isEqualTo(email(owner));
@@ -532,7 +553,7 @@ class DataExportFlowTest {
         assertThat(exportState(id)).isEqualTo("QUEUED");
         UUID deleted = account(UUID.randomUUID(), "restart_erasure");
         UUID staging = UUID.randomUUID();
-        jdbc.sql("insert into templates(owner_id, name) values (:owner, 'Synthetic restart fixture')")
+        jdbc.sql("insert into templates(prompts,owner_id, name) values (array['Sound'],:owner, 'Synthetic restart fixture')")
                 .param("owner", deleted).update();
         jdbc.sql("""
                 insert into media_uploads(id, owner_id, upload_key, kind, fingerprint, status, staging_purge_at)
@@ -596,6 +617,37 @@ class DataExportFlowTest {
     }
 
     @Test
+    void lostUploadResponseKeepsTheArchivePrivateUntilCleanupAndRetry() throws Exception {
+        UUID id = request(account(UUID.randomUUID(), "export_lost_response"));
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw SdkClientException.create("Synthetic lost PUT response");
+        }).doCallRealMethod().when(s3).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+        releaseBuildSlot();
+        jobs.buildNext();
+
+        UUID uncertain = jdbc.sql("""
+                select o.id from data_export_objects o join data_exports e on e.id=o.export_id
+                where e.id=:id and e.state='QUEUED' and e.object_id is null and o.purge_at>now()
+                """).param("id", id).query(UUID.class).single();
+        jdbc.sql("update data_exports set build_after=now() where id=:id").param("id", id).update();
+        releaseBuildSlot();
+        jobs.cleanExpired();
+        assertThat(jobs.claimBuild()).isEmpty();
+        s3.headObject(head -> head.bucket(EXPORTS).key(uncertain + ".zip"));
+
+        jdbc.sql("update data_export_objects set purge_at=now() where id=:id").param("id", uncertain).update();
+        jobs.cleanExpired();
+        missingInStorage(uncertain + ".zip");
+        jobs.buildNext();
+        assertThat(jdbc.sql("select state, build_attempts from data_exports where id=:id")
+                .param("id", id).query().singleRow()).containsEntry("state", "READY").containsEntry("build_attempts", 2);
+        String published = storageKey(id);
+        assertThat(published).isNotEqualTo(uncertain + ".zip");
+        s3.headObject(head -> head.bucket(EXPORTS).key(published));
+    }
+
+    @Test
     void archiveCleanupAcknowledgesOnlySuccessfulDeletesInItsBatch() throws Exception {
         UUID request = request(account(UUID.randomUUID(), "export_cleanup_batch"));
         UUID blocked = UUID.randomUUID();
@@ -625,7 +677,97 @@ class DataExportFlowTest {
         missingInStorage(blocked + ".zip");
     }
 
+    @Test
+    void logicalRestoreReplaysPostBackupDeletionBeforeWorkersResume() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "restored_owner");
+        UUID survivor = account(UUID.randomUUID(), "restored_survivor");
+        UUID hosted = round(owner, "Recovery fixture", addPhoto(owner));
+        invite(hosted, survivor);
+        UUID export = ready(owner);
+        String archive = storageKey(export);
+        jobs.sendNextEmail();
+        jdbc.sql("insert into push_devices(id,user_id,token) values(gen_random_uuid(),:owner,gen_random_uuid()::text)")
+                .param("owner", owner).update();
+        jdbc.sql("""
+                with a as (
+                    insert into activity_items(user_id,kind,entity_id) values (:owner,'ROUND_CLOSED',:round) returning id
+                )
+                insert into notification_intents(activity_id,batch_id) select id,gen_random_uuid() from a
+                """).param("owner", owner).param("round", hosted).update();
+
+        String database = "recovered_erasure";
+        String user = postgres.getUsername();
+        postgres.copyFileToContainer(MountableFile.forHostPath(Path.of("../scripts/analytics/backup").toAbsolutePath()),
+                "/tmp/application-backup");
+        postgres.copyFileToContainer(MountableFile.forHostPath(Path.of("../scripts/restore-push-audience.sql").toAbsolutePath()),
+                "/tmp/audience.sql");
+        runDatabaseTool("env", "PGUSER=" + user, "PGDATABASE=" + postgres.getDatabaseName(),
+                "sh", "-ec", "sh /tmp/application-backup application > /tmp/erasure.dump");
+        http.perform(delete("/v1/me").with(actor(owner, true, false))).andExpect(status().isNoContent());
+        var deletionsSinceBackup = jdbc.sql("select account_id from account_deletions").query(UUID.class).list();
+        assertThat(deletionsSinceBackup).containsExactly(owner);
+
+        runDatabaseTool("createdb", "-U", user, database);
+        try {
+            runDatabaseTool("pg_restore", "-U", user, "-d", database, "--exit-on-error", "/tmp/erasure.dump");
+            runDatabaseTool("psql", "-X", "-U", user, "-d", database, "-v", "schema=howuliking", "-f", "/tmp/audience.sql");
+            String url = "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(5432) + "/" + database;
+            var source = new DriverManagerDataSource(url, user, postgres.getPassword());
+            source.setSchema("howuliking");
+            var restored = JdbcClient.create(source);
+            assertThat(restored.sql("select count(*) from push_deliveries").query(Integer.class).single()).isOne();
+            assertThat(restored.sql("select count(*) from data_export_download_tokens").query(Integer.class).single()).isPositive();
+
+            // Keep the destination offline until verified tombstones have been applied. Replays are idempotent.
+            var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+            var service = new AccountDeletionService(restored, Clock.systemUTC(), new PrivacyRequests(restored));
+            for (int pass = 0; pass < 2; pass++) {
+                transactions.executeWithoutResult(ignored -> {
+                    service.lockDeletion();
+                    deletionsSinceBackup.forEach(id -> service.scheduleVerifiedDeletion(id, REVIEWER));
+                });
+            }
+            assertThat(restored.sql("""
+                    select (select count(*) from account_deletions)=1
+                        and not exists(select from accounts where id=:owner and deleted_at is null)
+                        and not exists(select from push_devices where user_id=:owner)
+                        and not exists(select from push_deliveries)
+                        and not exists(select from data_export_download_tokens)
+                        and exists(select from data_exports where id=:export and state='REVOKED')
+                        and exists(select from accounts where id=:survivor and deleted_at is null)
+                    """).param("owner", owner).param("survivor", survivor).param("export", export)
+                    .query(Boolean.class).single()).isTrue();
+
+            try (var maintenance = startPrivacyWorker(false, url)) {
+                maintenance.getBean(DataExportJobs.class).cleanExpired();
+                missingInStorage(archive);
+                var worker = maintenance.getBean(AccountErasureJobs.class);
+                worker.finishDeletion();
+                worker.finishDeletion();
+                assertThat(restored.sql("""
+                        select completed_at is not null and not database_pending
+                            and not exists(select from rounds where owner_id=:owner)
+                            and not exists(select from media_assets where owner_id=:owner)
+                            and not exists(select from activity_items where user_id=:owner)
+                        from account_deletions where account_id=:owner
+                        """).param("owner", owner).query(Boolean.class).single()).isTrue();
+            }
+        } finally {
+            runDatabaseTool("dropdb", "-U", user, database);
+            runDatabaseTool("rm", "-f", "/tmp/erasure.dump");
+        }
+    }
+
+    private static void runDatabaseTool(String... args) throws Exception {
+        var result = postgres.execInContainer(args);
+        assertThat(result.getExitCode()).as("isolated restore step %s", args[0]).isZero();
+    }
+
     private ConfigurableApplicationContext startPrivacyWorker(boolean archive) {
+        return startPrivacyWorker(archive, postgres.getJdbcUrl());
+    }
+
+    private ConfigurableApplicationContext startPrivacyWorker(boolean archive, String databaseUrl) {
         var properties = new ArrayList<>(List.of(
                 "--server.port=0", "--logging.file.name=", "--rating.data-export-build-poll-ms=3600000",
                 "--rating.data-export-poll-ms=3600000", "--rating.account-erasure-poll-ms=3600000",
@@ -634,7 +776,7 @@ class DataExportFlowTest {
                 "--rating.privacy-jobs.archive-enabled=" + archive, "--rating.privacy-jobs.maintenance-enabled=" + !archive,
                 "--rating.scrape-token=privacy-fixture", "--rating.storage-bucket=" + PHOTOS,
                 "--rating.storage-endpoint=http://" + objectStorage.getHost() + ":" + objectStorage.getMappedPort(9090),
-                "--spring.datasource.url=" + postgres.getJdbcUrl(), "--spring.datasource.username=" + postgres.getUsername(),
+                "--spring.datasource.url=" + databaseUrl, "--spring.datasource.username=" + postgres.getUsername(),
                 "--spring.datasource.password=" + postgres.getPassword()));
         if (!archive) {
             properties.addAll(List.of("--rating.data-export-from=privacy@example.test",

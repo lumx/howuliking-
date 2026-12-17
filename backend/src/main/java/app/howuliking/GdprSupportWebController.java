@@ -39,12 +39,12 @@ class GdprSupportWebController {
     static final String PATH = ModerationWebAccess.PATH + "/gdpr/support";
     private static final String VIEW = "moderation";
 
-    private final ModerationController moderation;
+    private final ModerationAccess moderation;
     private final GdprSupportCases cases;
 
     private final TransactionTemplate transactions;
 
-    GdprSupportWebController(ModerationController moderation, GdprSupportCases cases, TransactionTemplate transactions) {
+    GdprSupportWebController(ModerationAccess moderation, GdprSupportCases cases, TransactionTemplate transactions) {
         this.transactions = transactions;
         this.moderation = moderation;
         this.cases = cases;

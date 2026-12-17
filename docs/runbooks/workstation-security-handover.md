@@ -86,12 +86,28 @@ If readiness, authentication, message delivery or the invite boundary fails, kee
 
 Use the [off-host recovery procedure](production-secrets.md#verify-an-off-host-recovery-set) with the recovery custodian. This is a separate exercise from the live upgrade.
 
-1. Quiesce writers for a matched copy of the application and Kratos database dumps and approved photo objects. Include a verified OpenBao snapshot. Record the recovery point, schema, release, last committed marker and four checksums in the private inventory.
-2. Verify the encryption recipient and retrieve the encrypted set from independent storage. Check its separately recorded checksum before decryption. Keep decryption material and unseal shares under independent custody.
-3. On an isolated recovery host, verify every component and inspect both dump inventories. Restore only into the isolated release. Keep outbound delivery, analytics export and public traffic disconnected. Follow the [logical restore and push reconciliation steps](releases.md#backup-retention) before accepting new writes.
-4. Confirm the OpenBao marker, preserved identity, denial of a revoked session, a preserved ballot, authorized and denied photo reads, current privacy choices and replay of subsequent deletions. Record pass or fail without personal data. Measure elapsed restore time and the gap between the last committed and recovered markers. Dispose of rehearsal copies under the retention policy.
+### Prepare for loss of the workstation
 
-If independent retrieval or any functional check fails, leave recovery unqualified. A local copy or matching checksums alone cannot establish recoverability.
+Before moving site data, agree on the maximum downtime and maximum data loss in seconds. Choose a backup interval that leaves room for upload time and failed runs. Alert on the age of the last verified off-host copy and on backup or retention failures. Use the [30-day retention procedure](releases.md#backup-retention).
+
+| Prepare | How to check independence |
+| --- | --- |
+| Private storage on a separate machine or storage account | Use unique encrypted archive names. Give the backup writer create access without permission to replace or delete retained copies. Use a separate recovery reader. Test permissions on disposable objects. |
+| Independent inventory and key custody | Keep the archive location, digest, release, recovery point and contact list accessible without workstation login. Verify the encryption recipient. Arrange access to the private key and two of the three original OpenBao shares independently of the archive and source cluster. |
+| Clean recovery machine or VM outside the workstation | Make the release images, configuration, trust roots, restore tools and snapshot-era operator login available without the source. Use empty volumes, an isolated network and fixture delivery. |
+| Current privacy and session records | Identify an independently recoverable, access-controlled source of deletions, revocations and consent changes since the backup. Verify its coverage through the simulated outage. The [application dump](../../scripts/analytics/backup) excludes product consent. [Choice reconciliation](../../scripts/analytics/restore-choices) requires a current authoritative database. Keep analytics disabled and recovery unqualified if that state cannot be established. |
+
+### Rehearse and record recovery
+
+First use synthetic accounts and a disposable archive. Use the approved site's own matched set for release evidence. Leave the live site running during the simulated loss.
+
+1. Quiesce writers for a matched copy of the application and Kratos database dumps and approved photo objects. Include a verified OpenBao snapshot. Record the recovery point, schema, release, last committed marker and four checksums in the private inventory.
+2. Verify the encryption recipient and store the encrypted set off-host. Record the archive checksum separately. In the synthetic drill, revoke one session, withdraw consent and delete a different account after capture. Record a final committed marker and secure the changes independently.
+3. Deny the recovery environment access to the source, including mounted copies and cached credentials. Start the clock at simulated loss, before credential retrieval. Retrieve the set with the recovery reader and compare its checksum with the independent inventory. In the synthetic drill, first supply a deliberately incorrect expected digest and verify that recovery stops before decryption. Repeat with the correct digest.
+4. On an isolated recovery host, decrypt into protected staging, verify every component and inspect both dump inventories. Restore only into the isolated release. Keep outbound delivery, analytics export and public traffic disconnected. Follow the [logical restore and push reconciliation steps](releases.md#backup-retention) before accepting new writes.
+5. Confirm the OpenBao marker, preserved identity, denial of a revoked session, a preserved ballot, authorized and denied photo reads, current privacy choices and replay of subsequent deletions. Record pass or fail without personal data. Measure elapsed restore time and the gap between the last committed and recovered markers. Dispose of rehearsal copies under the retention policy.
+
+Stop the clock when the restored service passes the functional checks. Record the measured times, approved limits, independent retrieval, delivery isolation, access checks and each replay outcome in the [private admission record](releases.md#rehearsal-evidence). Keep keys, account details and backup contents out of the report. If retrieval, any functional check or either budget fails, leave recovery unqualified.
 
 ## Return to the owner
 

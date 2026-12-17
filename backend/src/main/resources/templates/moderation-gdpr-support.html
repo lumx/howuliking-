@@ -142,9 +142,9 @@
         <details class="panel" th:if="${item.resolution==null or !amendments.empty}" th:open="${formAction=='amend'}">
             <summary th:text="|Intake corrections · ${amendments.size()}|"></summary>
             <article class="submission" th:each="change : ${amendments}">
-                <strong th:text="|${change.previous_ticket ?: 'No ticket'} · ${change.previous_received} → ${change.ticket ?: 'No ticket'} · ${change.received}|"></strong>
-                <p th:if="${change.previous_export!=change.corrected_export}" th:text="|Export ${change.previous_export} → ${change.corrected_export}|"></p>
-                <p class="item-meta" th:text="|Correction ticket ${change.reason} · ${change.at} · ${change.operator_id}|"></p>
+                <strong th:text="|${change.previousTicket ?: 'No ticket'} · ${change.previousReceived} → ${change.ticket ?: 'No ticket'} · ${change.received}|"></strong>
+                <p th:if="${change.previousExport!=change.correctedExport}" th:text="|Export ${change.previousExport} → ${change.correctedExport}|"></p>
+                <p class="item-meta" th:text="|Correction ticket ${change.reason} · ${change.at} · ${change.operatorId}|"></p>
             </article>
             <form th:if="${item.resolution==null}" method="post" th:action="@{/moderation-console/gdpr/support/{id}/amend(id=${item.id})}">
                 <p>Use ticket IDs only. Changing the receipt date recalculates the response target. The original entry stays in the history.</p>

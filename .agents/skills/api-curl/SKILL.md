@@ -3,10 +3,10 @@ name: api-curl
 description: Send one anonymous or Kratos-authenticated request to a disposable Spring endpoint and check its HTTP response.
 ---
 
-Confirm loopback reaches the [disposable workstation stack](../../../AGENTS.md#environments). The [helper](scripts/api-curl) defaults to API 8080 and Kratos 4433. Override with `LOCAL_AUTH_CHECK_API_PORT` and `LOCAL_AUTH_CHECK_AUTH_PORT`. Pick one request from the repo root.
+Confirm loopback reaches an existing isolated workstation development project. Follow [test environments and cleanup](../../../docs/development.md#test-environments-and-cleanup) before starting services or writing fixtures. Remove scratch payloads and responses on exit. Preserve user inputs and requested outputs. The [helper](scripts/api-curl) defaults to API 8080 and Kratos 4433. Override with `LOCAL_AUTH_CHECK_API_PORT` and `LOCAL_AUTH_CHECK_AUTH_PORT`. Send one requested call. On mismatch use the request ID before retrying.
 
 ```sh
-./scripts/dev api:call --anonymous /v1/me --expect 401
+./scripts/dev api:call --anonymous --diagnostics /v1/me --expect 401
 ./scripts/dev api:call --login "$TEST_EMAIL" /v1/me --expect 200
 ./scripts/dev api:call --session-stdin /v1/me --expect 200 < "$PRIVATE_SESSION_FILE"
 ```

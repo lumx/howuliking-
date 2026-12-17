@@ -66,10 +66,13 @@ class BootstrapImageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory) / "images"
             functions = image_tools["build"].__globals__
-            with mock.patch.dict(functions, run=mock.Mock(), metadata=metadata):
+            with mock.patch.dict(functions, run=mock.Mock(), metadata=metadata), mock.patch("platform.system", return_value="Linux"):
                 image_tools["build"](bundle, with_privacy_worker=True)
-                functions["run"].assert_any_call("podman", "build", "--platform", "linux/amd64",
+                functions["run"].assert_any_call("docker", "--context", "default", "build", "--platform", "linux/amd64",
+                    "--provenance=false", "--load",
                     "-t", "localhost/howuliking-live-privacy-worker:candidate", "--target", "privacy-worker", ".")
+                functions["run"].assert_any_call("docker", "--context", "default", "save", "--platform",
+                    "linux/amd64", "-o", mock.ANY, "localhost/howuliking-live-privacy-worker:candidate")
             worker = f"howuliking.invalid/privacy-worker@{digest}"
             values = json.loads((bundle / "images.json").read_text())
             self.assertEqual(values["production"], {"privacyWorkerImage": worker})

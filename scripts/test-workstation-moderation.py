@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from workstation_test_fixture import render_workstation, resource, resources
+from workstation_test_fixture import REVIEWER_ACCESS, render_workstation, resource, resources
 
 
 verify = runpy.run_path(str(Path(__file__).with_name("workstation-check")))["verify_moderation"]
@@ -141,7 +141,7 @@ class ModerationPolicyTest(unittest.TestCase):
         self.assertNotEqual(render("asyncModeration.autoRemove=invalid").returncode, 0)
 
     def test_explicit_enforcement_profile_keeps_automatic_removal_and_holds(self):
-        docs = resources(render("privateBetaModeration.observeOnly=false,privateBetaModeration.singleOwner=false",
+        docs = resources(render(REVIEWER_ACCESS, "privateBetaModeration.observeOnly=false,privateBetaModeration.singleOwner=false",
                                 "asyncModeration.enabled=true,asyncModeration.autoRemove=true",
                                 "production.publicAdmission=true,production.redisTls=true,production.alertmanagerRoute=staffed"))
         values = {"privateBetaModeration": {"observeOnly": False, "singleOwner": False},

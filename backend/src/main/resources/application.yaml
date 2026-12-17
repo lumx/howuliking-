@@ -107,6 +107,7 @@ management:
         otlp:
           endpoint: ${RATING_OTLP_TRACES_URL:http://127.0.0.1:4318/v1/traces}
 rating:
+  public-admission: ${RATING_PUBLIC_ADMISSION:false}
   store-review:
     enabled: ${RATING_STORE_REVIEW_ENABLED:false}
   privacy-jobs:
@@ -162,6 +163,7 @@ rating:
       issuer: ${RATING_MODERATION_WEB_ISSUER:}
       audience: ${RATING_MODERATION_WEB_AUDIENCE:}
       email: ${RATING_MODERATION_WEB_EMAIL:}
+      reviewers: ${RATING_MODERATION_WEB_REVIEWERS:}
   visual-shadow:
     ocr: ${RATING_VISUAL_SHADOW_OCR:false}
     ip: ${RATING_VISUAL_SHADOW_IP:}

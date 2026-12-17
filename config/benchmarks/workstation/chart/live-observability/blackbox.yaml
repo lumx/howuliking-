@@ -34,4 +34,8 @@ modules:
     timeout: 4s
     http:
       valid_status_codes: [200]
-      tls_config: {ca_file: /run/bao/ca.crt}
+      follow_redirects: false
+      fail_if_not_ssl: true
+      # The headless Service includes sealed members. Verify the same site
+      # certificate as the normal client Service, regardless of the DNS target.
+      tls_config: {ca_file: /run/bao/ca.crt, server_name: "openbao.{{ .Release.Namespace }}.svc"}

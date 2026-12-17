@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish local beta infrastructure metrics
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/howuliking-beta/kubernetes/collect-infrastructure
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=50

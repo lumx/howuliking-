@@ -23,6 +23,31 @@ Use the [isolated Hikari comparison](../../config/benchmarks/compose-capacity/RE
 | K3s, CoreDNS, metrics-server, local-path provisioner and cloudflared | Single-node K3s with embedded SQLite. The kube-system services use the distribution's release settings. Metrics-server samples every 15 seconds. The tunnel and both cluster nodes use CPUs 2–15 and 18–31. | Check node pressure, DNS availability, metrics freshness and reconnects. A single physical host remains a shared failure domain. |
 | Sender, Umami and Mailpit | Check the [installed delivery mode](README.md#existing-persistent-k3d-beta) and [standalone Umami database](umami.md#live-beta-export). Mailpit serves disposable tests. | Measure provider latency, analytics throughput and SMTP separately. |
 
+## Image budgets and database traffic
+
+The [render checks](../../scripts/test-workstation-pod-hardening.py) cover application containers and init jobs in the invited, store and synthetic profiles. Every chart-owned container requests CPU and memory and has a memory ceiling. CPU requests allow bursts unless a limit is also set. OpenBao and External Secrets own their own charts. Inspect private site overrides before comparing a running replica with these defaults.
+
+| Additional workload | Budget and bottleneck |
+| --- | --- |
+| Sender | 512 MiB, 55% heap target, two JVM processors and six database connections in the production overlay. Keep provider waits outside the claim transaction. Check claim age and provider latency together. |
+| Moderation and privacy | Each worker has 384 MiB, a 50% heap target, one JVM processor and two database connections. The moderation worker has one CPU, maintenance has 250m and archives have 500m. Watch archive staging space and queue age. |
+| Migrations and initialization | Flyway runs separately with 512 MiB and a direct database connection. Identity migration, private DNS and metrics roles use the 256 MiB init budget. Worker CA setup has 128 MiB. Include startup in rollout sizing. |
+| Scanning and reporting | ClamAV has 3 GiB, FreshClam has 1536 MiB and GlitchTip has 2560 MiB and two CPUs. Check peak memory during signature reload and event ingestion. |
+| Synthetic services | Mailpit has 128 MiB and the moderation fixture has 192 MiB. Their response times cannot qualify real delivery or model inference. |
+
+The API uses Java 25 with virtual threads. A blocked request can still own a database connection. Admission lanes classify HTTP methods, while PostgreSQL routing depends on transaction semantics. PgDog uses transaction pooling. Avoid session-level changes and keep revocation-sensitive queries on the primary.
+
+| Path | Read and write behavior |
+| --- | --- |
+| Profile and directory reads | A complete profile needs one application query after authorization. First contact can initialize an account. Directory reads use cursors. Conditional Activity, round list and result requests still authorize and build the response before an ETag match saves transfer bytes. |
+| Rounds and results | Multiple related reads use a transaction-scoped repeatable-read snapshot on the primary. They do not update application rows. A read-only transaction can route to a stale standby. |
+| Submit a ballot | Lock the active profile and round, then recheck visibility and the deadline with a fresh statement. Fetch ordered question IDs in the same statement. Commit the ballot, scores and summary job together. A replay reads existing scores. |
+| Delete or hide a round | A conditional owner update locks and deletes the round logically. Activity cleanup shares the transaction. Repeating the current hidden setting leaves the timestamp unchanged. |
+| Diagnostics | Hold the account and consent locks before checking the daily quota. A single statement accepts an existing batch or inserts an eligible new one. Retries preserve retention time. |
+| Analytics and exports | Analytics staging uses one primary snapshot and a separate destination. Check the [pool timers](umami.md#live-beta-export). Privacy archives require a consistent primary view and a separate worker budget. |
+
+Use the [capacity reports](../../config/benchmarks/compose-capacity/README.md#reports) to compare shared buffer reads, logical row changes, temporary blocks and WAL. Change a single resource budget at a time.
+
 ## API burst admission
 
 The API admits authenticated requests before the first database-backed authorization check. Each replica defaults to 32 simultaneous requests, including at most 20 reads and eight ballot submissions. Other writes can use the remaining or unused slots. Ordinary writes have a 12-request cap per replica. Set `RATING_API_MAX_IN_FLIGHT`, `RATING_API_MAX_READS`, `RATING_API_MAX_BALLOTS` and `RATING_API_MAX_WRITES` to tune these limits. The effective ordinary-write cap also leaves at least one overall slot available for other traffic. The read and ballot limits together must leave at least one slot for other writes. A full read or ballot lane can queue up to four times its active limit (80 reads and 32 ballots by default), capped at 96 queued requests per lane. For ten seconds after the first authenticated read or ballot, the API uses the longer of the startup and steady waits. Set `RATING_API_STARTUP_WAIT_MS` to adjust the startup wait (default 1500 ms, maximum 2000 ms) or zero to disable the allowance. Existing active limits and the overall limit still apply. The window runs once per process.

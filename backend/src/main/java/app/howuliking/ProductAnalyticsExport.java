@@ -3,6 +3,8 @@ package app.howuliking;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.PreparedStatement;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 import java.time.Duration;
 import java.time.Instant;
@@ -126,39 +128,52 @@ class ProductAnalyticsExport {
     }
 
     // Stream one snapshot of the events. Any revision newer than the queue read survives the ACK.
-    private int stageSnapshot(Connection destination, boolean full, Object[] audiences) throws SQLException {
-        try (var primary = source.getConnection()) {
-            primary.setAutoCommit(false);
-            int count = 0;
-            try (var read = primary.prepareStatement("""
-                    select export_id, audience_id, name, platform, build, occurred_at from product_export
-                    where occurred_at > now() - interval '89 days 23 hours'
-                    """ + (full ? "" : " and audience_id=any(?)"));
-                 var write = destination.prepareStatement("insert into projection values (?,?,?,?,?,?)")) {
-                if (!full) read.setArray(1, primary.createArrayOf("uuid", audiences));
-                read.setFetchSize(256);
-                read.setQueryTimeout(30);
-                try (var rows = read.executeQuery()) {
-                    int pending = 0;
-                    while (rows.next()) {
-                        count++;
-                        for (int field = 1; field <= 6; field++) {
-                            write.setObject(field, rows.getObject(field));
-                        }
-                        write.addBatch();
-                        if (++pending == 256) {
-                            write.executeBatch();
-                            pending = 0;
-                        }
-                    }
-                    if (pending > 0) write.executeBatch();
+    int stageSnapshot(Connection destination, boolean full, Object[] audiences) throws SQLException {
+        String mode = full ? "full" : "incremental";
+        try (var write = destination.prepareStatement("insert into projection values (?,?,?,?,?,?)")) {
+            int count;
+            long started = System.nanoTime();
+            try (var primary = source.getConnection()) {
+                meters.timer("rating.analytics.export.acquire", "mode", mode).record(System.nanoTime() - started,
+                        TimeUnit.NANOSECONDS);
+                long acquired = System.nanoTime();
+                try {
+                    count = readSnapshot(primary, write, full, audiences);
+                } finally {
+                    meters.timer("rating.analytics.export.primary", "mode", mode).record(System.nanoTime() - acquired,
+                            TimeUnit.NANOSECONDS);
                 }
-                primary.commit();
-                return count;
-            } catch (SQLException failure) {
-                primary.rollback();
-                throw failure;
             }
+            // Small runs release the primary before the first destination write.
+            if (count > 0) write.executeBatch();
+            return count;
+        }
+    }
+
+    private int readSnapshot(Connection primary, PreparedStatement write, boolean full,
+            Object[] audiences) throws SQLException {
+        primary.setAutoCommit(false);
+        int count = 0;
+        try (var read = primary.prepareStatement("""
+                select export_id, audience_id, name, platform, build, occurred_at from product_export
+                where occurred_at > now() - interval '89 days 23 hours'
+                """ + (full ? "" : " and audience_id=any(?)"))) {
+            if (!full) read.setArray(1, primary.createArrayOf("uuid", audiences));
+            read.setFetchSize(256);
+            read.setQueryTimeout(30);
+            try (var rows = read.executeQuery()) {
+                while (rows.next()) {
+                    if (count > 0 && count % 256 == 0) write.executeBatch();
+                    for (int field = 1; field <= 6; field++) write.setObject(field, rows.getObject(field));
+                    write.addBatch();
+                    count++;
+                }
+            }
+            primary.commit();
+            return count;
+        } catch (SQLException failure) {
+            primary.rollback();
+            throw failure;
         }
     }
 }

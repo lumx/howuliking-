@@ -120,9 +120,11 @@
             <p th:if="${privacyReady == false}" class="notice">This privacy notice is incomplete. Please wait for the full notice before joining the beta.</p>
             <p th:if="${contactUnavailable == true}" class="notice">Email support is unavailable on this site. In-app options are listed below.</p>
             <div th:if="${action != null}" class="contact">
+                <!--email_off-->
                 <a class="action" th:href="${action}" th:text="${actionLabel}"
                    th:attr="data-export-open=${exportLink == true ? 'true' : null}"></a>
                 <p th:if="${contactEmail != null}" th:text="${contactEmail}"></p>
+                <!--/email_off-->
             </div>
         </div>
         <div class="reading" th:if="${sections != null}">

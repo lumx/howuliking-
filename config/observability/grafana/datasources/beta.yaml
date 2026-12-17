@@ -13,6 +13,13 @@ datasources:
     access: proxy
     url: http://tempo:3200
     editable: false
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-2m'
+        spanEndTimeShift: '2m'
+        customQuery: true
+        query: '{job=~"spring|notifications"} |= "$${__span.traceId}"'
   - name: Loki
     uid: loki
     type: loki

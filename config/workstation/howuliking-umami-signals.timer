@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh private Umami signals every minute
+
+[Timer]
+OnStartupSec=10
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

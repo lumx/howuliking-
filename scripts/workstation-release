@@ -11,7 +11,7 @@ stage=$(mktemp -d "$(dirname "$destination")/.howuliking-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 chart=config/benchmarks/workstation/chart
 helm package "$chart" --destination "$stage"
-cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-store-beta.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,render-moderation-tunnel.py,photos-lifecycle.json} "$stage/"
+cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-store-beta.yaml,values-public-beta.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,render-moderation-tunnel.py,photos-lifecycle.json} "$stage/"
 mkdir -p "$stage/config/workstation"
 python3 scripts/workstation-release-settings.py write-package "$PWD" "$stage" "$rehearsal_cert"
 packages=("$stage"/*.tgz)
@@ -185,7 +185,8 @@ mkdir -p "$stage/apps/moderation" "$stage/scripts/fixtures" "$stage/backend/src/
 cp scripts/fixtures/moderation-text-challenge.json "$stage/scripts/fixtures/"
 cp backend/src/main/resources/moderation/filter-evaluation.json "$stage/backend/src/main/resources/moderation/"
 cp apps/moderation/{README.md,review.py} "$stage/apps/moderation/"
-cp scripts/umami-init scripts/prune-backups.mjs "$stage/scripts/"
+cp config/workstation/howuliking-{umami-signals,beta-infrastructure}.{service,timer} "$stage/"
+cp scripts/umami-init scripts/umami-beta-signals scripts/beta-infrastructure scripts/prune-backups.mjs "$stage/scripts/"
 cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
 cp config/workstation/{compose.hdd-logs.yaml,store-pages.json} "$stage/config/workstation/"
 cp config/workstation/{postgres-1g,notification-subscriptions,product-sender-grants,moderation-worker}.sql "$stage/config/workstation/"

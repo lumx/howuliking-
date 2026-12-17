@@ -137,6 +137,18 @@ function profile(jwt, init) {
   return request('/v1/me', jwt, init);
 }
 
+async function notifications(token, includeAllVotesIn = false) {
+  const params = new URLSearchParams({ view: 'NOTIFICATIONS', includeAllVotesIn: String(includeAllVotesIn) });
+  const items = [];
+  for (;;) {
+    const page = await jsonRequest(`/v1/activity/feed?${params}`, token, 200);
+    items.push(...page.items);
+    if (!page.nextCursor || items.length >= 100) return items.slice(0, 100);
+    assert.notEqual(page.nextCursor, params.get('cursor'), 'Notification cursor must advance.');
+    params.set('cursor', page.nextCursor);
+  }
+}
+
 async function jsonRequest(path, jwt, expectedStatus, method, body, headers = {}) {
   const response = await request(path, jwt, {
     method,
@@ -225,7 +237,7 @@ async function runMobileSmoke(voterEmail, roundId, { voterToken, hostToken, outs
     let updated = false;
     do {
       const results = await jsonRequest(`/v1/rounds/${roundId}/results`, hostToken, 200);
-      const activity = await jsonRequest('/v1/activity?includeAllVotesIn=true', hostToken, 200);
+      const activity = await notifications(hostToken, true);
       updated = results.summary.votedCount === 1 && results.summary.average === 3
         && activity.some(item => item.kind === 'ALL_VOTES_IN' && item.entityId === roundId);
       if (!updated) await delay(150);
@@ -241,7 +253,7 @@ async function runMobileSmoke(voterEmail, roundId, { voterToken, hostToken, outs
     assert.equal((await preview()).newCount, 0, 'A pending request does not confer recipient eligibility.');
     await jsonRequest(`/v1/friend-requests/${outgoing.id}/decision`, outsiderToken, 200, 'POST', { decision: 'ACCEPT' });
     flow('friend-request-refreshed', {});
-    const activity = await jsonRequest('/v1/activity', voterToken, 200);
+    const activity = await notifications(voterToken);
     assert.ok(activity.some(item => item.kind === 'FRIEND_ACCEPTED' && item.entityId === outgoing.id),
       'The sender receives an acceptance activity item for this request.');
     assert.deepEqual((await preview()).recipients.map(person => person.id), [outsiderId]);
@@ -344,7 +356,7 @@ try {
   const { assetId: avatarId } = await upload(accessToken, randomUUID(), 'AVATAR');
   assert.equal((await request(`/v1/media/${avatarId}`, voterToken)).status, 404);
   await jsonRequest('/v1/me', accessToken, 200, 'PATCH', { username, displayName, avatarId });
-  const friends = await jsonRequest('/v1/friends', voterToken, 200);
+  const { items: friends } = await jsonRequest('/v1/friends/page?q=' + encodeURIComponent(username), voterToken, 200);
   assert.ok(friends.some((person) => person.id === identity && person.avatarId === avatarId));
   const friendAvatar = await request(`/v1/media/${avatarId}`, voterToken);
   assert.equal(friendAvatar.status, 200);
@@ -382,7 +394,7 @@ try {
     assert.equal(previewBytes.readUInt16BE(frame + 5), 160);
     assert.equal(previewBytes.readUInt16BE(frame + 7), 160);
   }
-  const activity = await jsonRequest('/v1/activity', voterToken, 200);
+  const activity = await notifications(voterToken);
   assert.ok(activity.some((item) => item.kind === 'ROUND_INVITE' && item.entityId === round.id && item.pending));
   const sampleScores = [0, 5, 4];
   const ballot = { scores: round.questions.map((question, index) => ({ questionId: question.id, score: sampleScores[index] })) };
@@ -416,7 +428,7 @@ try {
     assert.equal((await request('/v1/public/templates/' + shareId, voterToken)).status, 200);
     const demand = ['Change your vote or I publish your private messages.'];
     const directKey = randomUUID();
-    const discoveryBefore = await jsonRequest('/v1/activity', voterToken, 200);
+    const discoveryBefore = await notifications(voterToken);
     const deniedRound = await jsonRequest('/v1/rounds', accessToken, 422, 'POST', {
       title: 'Vote tonight', assetId, questions: demand, recipients: send.recipients,
     }, { 'Idempotency-Key': directKey });
@@ -435,7 +447,7 @@ try {
     for (const key of [directKey, cardKey]) {
       await jsonRequest('/v1/rounds/published', accessToken, 404, 'GET', undefined, { 'Idempotency-Key': key });
     }
-    const discoveryAfter = await jsonRequest('/v1/activity', voterToken, 200);
+    const discoveryAfter = await notifications(voterToken);
     assert.deepEqual(discoveryAfter.map(item => item.id), discoveryBefore.map(item => item.id));
     console.log('Signed publication rehearsal passed for a visible benign template, denied direct round, shared template and OCR-only harmful upload.');
   }

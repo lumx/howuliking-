@@ -34,8 +34,8 @@ public record DirectoryPage<T>(List<T> items, String nextCursor) {
         }
         String boundary = newestFirst ? "(page_key, id) < (cast(:key as timestamptz), :id)"
                 : "(page_key, id) > (:key, :id)";
-        String query = "select * from (" + source + ") directory where cast(:key as text) is null or "
-                + boundary + " order by " + (newestFirst ? "page_key desc, id desc" : "page_key, id") + " limit :limit";
+        String query = "select * from (" + source + ") directory"
+                + (cursor == null ? "" : " where " + boundary) + " order by " + (newestFirst ? "page_key desc, id desc" : "page_key, id") + " limit :limit";
         var rows = JdbcClient.create(jdbc).sql(query).params(parameters).param("key", key).param("id", id)
                 .param("limit", PageSizes.DIRECTORY + 1).query((rs, row) -> new Row<>(mapper.mapRow(rs, row),
                         newestFirst ? rs.getObject("page_key", OffsetDateTime.class).toString() : rs.getString("page_key"),

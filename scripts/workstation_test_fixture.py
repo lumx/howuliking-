@@ -15,6 +15,10 @@ IMAGES = ("api", "migrate", "sender", "nginx", "kratos", "redis", "pgdog", "mode
           "postgres-exporter", "redis-exporter")
 
 
+REVIEWER_ACCESS = ("production.moderationWeb.enabled=true,production.moderationWeb.team=review-fixture,"
+                   "production.moderationWeb.audience=" + "a" * 64)
+
+
 def helm_cli():
     for candidate in (os.environ.get("HELM"), ROOT / ".data/workstation-bench/tools/helm", shutil.which("helm")):
         if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
@@ -22,8 +26,8 @@ def helm_cli():
     raise SystemExit("Helm is required (set HELM or install helm on PATH)")
 
 
-def render_workstation(*options, release="app", invited=True, images=IMAGES):
-    command = [helm_cli(), "template", release, str(CHART), "-n", "howuliking-live",
+def render_workstation(*options, release="app", invited=True, images=IMAGES, namespace="howuliking-live"):
+    command = [helm_cli(), "template", release, str(CHART), "-n", namespace,
                "-f", str(CHART / "values-production.yaml")]
     if invited:
         command.extend(("-f", str(INVITED_VALUES)))

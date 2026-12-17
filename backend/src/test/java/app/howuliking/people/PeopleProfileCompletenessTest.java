@@ -66,8 +66,6 @@ class PeopleProfileCompletenessTest {
         UUID friend = incompleteAccount();
         jdbc.sql("insert into friendships(user_id,friend_id) values (:owner,:friend),(:friend,:owner)")
                 .param("owner", recipient).param("friend", friend).update();
-        http.perform(get("/v1/friends").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(0)));
         http.perform(get("/v1/friends/page").with(as(recipient))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(0)));
 
@@ -77,8 +75,6 @@ class PeopleProfileCompletenessTest {
         UUID requestRecipient = incompleteAccount();
         jdbc.sql("insert into friend_requests(sender_id,recipient_id) values (:sender,:recipient)")
                 .param("sender", requestSender).param("recipient", requestRecipient).update();
-        http.perform(get("/v1/friend-requests").with(as(requestSender))).andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(0)));
         http.perform(get("/v1/friend-requests/page").with(as(requestSender))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(0)));
 
@@ -91,8 +87,6 @@ class PeopleProfileCompletenessTest {
 
         http.perform(put("/v1/blocks/{id}", blocked).with(as(recipient)))
                 .andExpect(status().isNoContent());
-        http.perform(get("/v1/blocks").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(0)));
         http.perform(get("/v1/blocks/page").with(as(recipient))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(0)));
         assertThat(jdbc.sql("select count(*) from friendships where (user_id=:owner and friend_id=:friend) or (user_id=:friend and friend_id=:owner)")
@@ -102,16 +96,16 @@ class PeopleProfileCompletenessTest {
         setup(blocked, "recovered_blocked");
         setup(requestRecipient, "recovered_request");
         setup(linkCreator, "recovered_link");
-        http.perform(get("/v1/friends").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].username").value("recovered_friend"));
-        http.perform(get("/v1/friend-requests").with(as(requestSender))).andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].sender.username").value("request_sender"))
-                .andExpect(jsonPath("$[0].recipient.username").value("recovered_request"));
-        http.perform(get("/v1/blocks").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].username").value("recovered_blocked"));
+        http.perform(get("/v1/friends/page").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].username").value("recovered_friend"));
+        http.perform(get("/v1/friend-requests/page").with(as(requestSender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].sender.username").value("request_sender"))
+                .andExpect(jsonPath("$.items[0].recipient.username").value("recovered_request"));
+        http.perform(get("/v1/blocks/page").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].username").value("recovered_blocked"));
         http.perform(get("/v1/friend-links/{token}", token).with(as(recipient)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.username").value("recovered_link"));
         http.perform(post("/v1/friend-links/{token}/accept", token).with(as(sender)))

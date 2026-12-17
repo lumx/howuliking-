@@ -47,8 +47,8 @@ class ModerationDeskViewTest {
 
     @Test
     void settingsCompareBeforeSavingAndRejectStaleOrPartialChanges() {
-        var moderation = mock(ModerationController.class);
-        var view = new ModerationWebController(moderation, new ObjectMapper(), null, null);
+        var moderation = mock(ModerationRules.class);
+        var view = new ModerationWebController(null, null, null, moderation, null, null, new ObjectMapper(), null, null);
         var model = new ExtendedModelMap();
         assertThatThrownBy(() -> view.settings("current", model)).isInstanceOf(ApiFailure.class);
         org.springframework.test.util.ReflectionTestUtils.setField(view, "prePublish", true);
@@ -90,10 +90,10 @@ class ModerationDeskViewTest {
 
     @Test
     void rulesEditorExplainsThatStoreBetaFlagsBlockBeforePublication() {
-        var moderation = mock(ModerationController.class);
-        var view = new ModerationWebController(moderation, new ObjectMapper(), null, null);
+        var moderation = mock(ModerationRules.class);
+        var view = new ModerationWebController(null, null, null, moderation, null, null, new ObjectMapper(), null, null);
         var state = new ModerationRulesState(1L, List.of()).counts7d(List.of()).starterRules(List.of());
-        when(moderation.getModerationRules(null)).thenReturn(org.springframework.http.ResponseEntity.ok(state));
+        when(moderation.getModerationRules(null)).thenReturn(state);
         var model = new org.springframework.ui.ExtendedModelMap();
         view.rules(false, model);
         assertThat(render(model)).contains("Send to review").doesNotContain("Block before sharing");
@@ -104,9 +104,9 @@ class ModerationDeskViewTest {
 
     @Test
     void urgentSubmissionComesFirstAndAccountActionsHaveSeparateConfirmations() {
-        var moderation = mock(ModerationController.class);
+        var moderation = mock(ReportReviews.class);
         var desk = mock(ReviewDesk.class);
-        var view = new ModerationWebController(moderation, new ObjectMapper(), null, desk);
+        var view = new ModerationWebController(null, moderation, null, null, null, null, new ObjectMapper(), null, desk);
         UUID id = UUID.randomUUID();
         UUID batch = UUID.randomUUID();
         var now = OffsetDateTime.parse("2026-01-03T11:00:00Z");
@@ -114,9 +114,9 @@ class ModerationDeskViewTest {
         reports.add(new ReportSubmission("Urgent <example>", now).category(ReportCategory.SAFETY_THREAT));
         var review = new ReportReview(true, "Fixture", "", List.of(), true, false)
                 .source(ModerationCaseSource.REPORT).reviewBatchId(batch).submissions(reports);
-        when(moderation.reviewCase(id)).thenReturn(new ModerationController.CaseDetail("ACCOUNT", review));
+        when(moderation.reviewCase(id)).thenReturn(new ReportReviews.CaseDetail("ACCOUNT", review));
 
-        var html = render(view.report(id, ModerationController.QueueSource.URGENT, null, null).getModel());
+        var html = render(view.report(id, ReportQueue.QueueSource.URGENT, null, null).getModel());
         assertThat(html).contains("Urgent &lt;example&gt;", "Routine", batch.toString(), "100 reports",
                 "view-photo?source=URGENT", "Remove profile photo only", "confirmSuspension", "confirmRemoval");
         assertThat(html.indexOf("Urgent &lt;example&gt;")).isLessThan(html.indexOf("Routine"));

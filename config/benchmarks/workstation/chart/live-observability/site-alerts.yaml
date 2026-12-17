@@ -3,12 +3,24 @@ groups:
     rules:
       - alert: WorkstationProbeFailed
         expr: |
-          probe_success{job="probes"} == 0 or up{job="probes"} == 0
+          probe_success{job="probes",service!~"openbao(-member)?"} == 0 or up{job="probes",service!~"openbao(-member)?"} == 0
           or absent(up{job="probes",service="cloudflare-api"})
           or absent(up{job="probes",service="cloudflare-auth"})
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "Workstation service probe failed"}
+      # Both targets belong to the same single-member store. Emit a single
+      # incident even if the client Service loses its endpoint during a seal.
+      - alert: WorkstationOpenBaoUnavailable
+        expr: |
+          (min(probe_success{job="probes",service="openbao"}) or vector(0)) == 0
+          or (min(probe_success{job="probes",service="openbao-member"}) or vector(0)) == 0
+          or min(up{job="probes",service=~"openbao(-member)?"}) == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "OpenBao service or member health check failed"
+          description: "Check member HTTP status in Service overview and confirm seal state before troubleshooting credential sync."
       - alert: WorkstationMetricsUnavailable
         expr: up{job=~"pgdog|postgres|external-secrets|alloy|loki|tempo|grafana|alertmanager"} == 0 or absent(up{job="external-secrets"}) or absent(up{job="spring"})
         for: 3m
@@ -20,10 +32,16 @@ groups:
         labels: {severity: critical}
         annotations: {summary: "PostgreSQL exporter cannot query the site database"}
       - alert: WorkstationSecretSyncFailed
-        expr: externalsecret_status_condition{condition="Ready",status="False"} == 1
+        # Suppress the cascade only when the client path is actually failing.
+        # Missing probe telemetry alone must not hide independent ESO failures.
+        expr: |
+          (sum by(namespace) (max by(namespace,name) (
+            externalsecret_status_condition{job="external-secrets",condition="Ready",status="False"}
+          )) > 0)
+          unless on(namespace) (probe_success{job="probes",service="openbao"} == 0)
         for: 2m
         labels: {severity: critical}
-        annotations: {summary: "An application credential has failed to synchronize"}
+        annotations: {summary: "Application credential synchronization failed. Check affected resources in Service overview."}
       - alert: WorkstationLokiDiskFull
         expr: increase(loki_ingester_wal_disk_full_failures_total[5m]) > 0
         labels: {severity: critical}

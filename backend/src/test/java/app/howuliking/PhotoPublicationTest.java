@@ -51,6 +51,35 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class PhotoPublicationTest extends AppFlowFixture {
     @Test
+    void approvedSweepSkipsActiveClaimsAndCannotOverwriteAReclaimedPage() {
+        var job = context.getBean("mediaUploadJob");
+        var starts = new ArrayList<String>();
+        doAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            starts.add(call.<ListObjectsV2Request>getArgument(0).startAfter());
+            // A second replica reclaims the abandoned lease during a slow listing.
+            jdbc.sql("""
+                    update approved_photo_sweep set revision=revision+1, after_key='approved/later.jpg',
+                        lease_until=now()+interval '1 minute' where singleton
+                    """).update();
+            return ListObjectsV2Response.builder().isTruncated(false).build();
+        }).when(storage).listObjectsV2(any(ListObjectsV2Request.class));
+        try {
+            jdbc.sql("update approved_photo_sweep set after_key='approved/old.jpg', lease_until=now()+interval '1 minute'").update();
+            ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
+            assertThat(starts).isEmpty();
+            jdbc.sql("update approved_photo_sweep set lease_until=now()-interval '1 second'").update();
+            ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
+            ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
+            assertThat(starts).containsExactly("approved/old.jpg");
+            assertThat(jdbc.sql("select after_key from approved_photo_sweep where singleton")
+                    .query(String.class).single()).isEqualTo("approved/later.jpg");
+        } finally {
+            jdbc.sql("update approved_photo_sweep set after_key='', lease_until=null").update();
+        }
+    }
+
+    @Test
     void approvedSweepResumesAfterFailureAndPreservesOwnedObjects() throws Exception {
         UUID owner = profile("sweepowner");
         UUID asset = UUID.randomUUID();
@@ -357,8 +386,8 @@ class PhotoPublicationTest extends AppFlowFixture {
         transfer(job, detail, null);
         http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-round"))
                 .andExpect(status().isNotFound());
-        performJson(put("/v1/groups/{id}", group).with(as(host)), Map.of("name", "Karaoke", "memberIds", List.of(added)))
-                .andExpect(status().isOk());
+        performJson(patch("/v2/groups/{id}", group).with(as(host)), Map.of("replacement", Map.of("name", "Karaoke", "memberIds", List.of(added))))
+                .andExpect(status().isNoContent());
         transfer(job, null, thumbnail);
 
         var result = awaitUpload(host, job.getId());
@@ -508,7 +537,7 @@ class PhotoPublicationTest extends AppFlowFixture {
                 .andExpect(jsonPath("$.code").value(changed.path("body").path("code").asString()));
         performJson(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "review-direct"), direct)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUDIENCE_CHANGED"));
-        http.perform(get("/v1/activity").with(as(eligible))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(eligible))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "review-direct"))
                 .andExpect(status().isNotFound());
 
@@ -555,7 +584,7 @@ class PhotoPublicationTest extends AppFlowFixture {
         http.perform(get("/v1/media/uploads/{id}", job.getId()).with(as(eligible))).andExpect(status().isNotFound());
         http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "partial-review"))
                 .andExpect(status().isNotFound());
-        http.perform(get("/v1/activity").with(as(eligible))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(eligible))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round)).andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.errorCode").value("AUDIENCE_CHANGED"));
     }
@@ -581,7 +610,7 @@ class PhotoPublicationTest extends AppFlowFixture {
         assertThat(failure.getAssetId()).isNull();
         http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-rollback"))
                 .andExpect(status().isNotFound());
-        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         assertThat(jdbc.sql("select id from media_assets where owner_id = :id")
                 .param("id", host).query(UUID.class).list()).isEmpty();
         var attempts = storage.listObjectsV2(request -> request.bucket(PHOTO_BUCKET).prefix("approved/")).contents();
@@ -668,7 +697,7 @@ class PhotoPublicationTest extends AppFlowFixture {
                 .param("id", toDelete.getId()).query(String.class).single()).isEqualTo("CANCELLED");
         assertThat(jdbc.sql("select count(*) from rounds where owner_id in (:cancel, :delete)")
                 .param("cancel", cancelOwner).param("delete", deleteOwner).query(Long.class).single()).isZero();
-        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
     }
 
     @Test
@@ -695,7 +724,7 @@ class PhotoPublicationTest extends AppFlowFixture {
                     transfer(job, photo, null);
                 }
                 assertThat(atProvider.await(10, TimeUnit.SECONDS)).isTrue();
-                requests.submit(() -> http.perform(get("/v1/activity").with(as(owners.getFirst())))
+                requests.submit(() -> http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(owners.getFirst())))
                         .andExpect(status().isOk()).andReturn()).get(2, TimeUnit.SECONDS);
                 assertThat(jdbc.sql("select count(*) from pg_stat_activity where state = 'idle in transaction'")
                         .query(Long.class).single()).isZero();

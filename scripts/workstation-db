@@ -94,7 +94,6 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
     howuliking.gdpr_support_cases,
     howuliking.media_assets,
     howuliking.media_upload_attempts,
-    howuliking.media_upload_buckets,
     howuliking.media_uploads,
     howuliking.mobile_diagnostics_batches,
     howuliking.mobile_diagnostics_consent,
@@ -109,7 +108,6 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
     howuliking.product_export_pending,
     howuliking.product_push_receipts,
     howuliking.push_devices,
-    howuliking.push_subscription_versions,
     howuliking.report_review_access,
     howuliking.reports,
     howuliking.review_batches,
@@ -120,10 +118,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
     howuliking.round_summaries,
     howuliking.round_summary_work,
     howuliking.rounds,
-    howuliking.template_favourites,
-    howuliking.template_questions,
-    howuliking.template_ratings,
-    howuliking.template_saves,
+    howuliking.template_interactions,
     howuliking.template_shadow_decisions,
     howuliking.template_stat_buckets,
     howuliking.template_tag_memberships,
@@ -159,7 +154,6 @@ GRANT DELETE ON TABLE
     howuliking.gdpr_support_cases,
     howuliking.media_assets,
     howuliking.media_upload_attempts,
-    howuliking.media_upload_buckets,
     howuliking.media_uploads,
     howuliking.mobile_diagnostics_batches,
     howuliking.mobile_diagnostics_consent,
@@ -177,10 +171,7 @@ GRANT DELETE ON TABLE
     howuliking.round_recipients,
     howuliking.round_summary_work,
     howuliking.rounds,
-    howuliking.template_favourites,
-    howuliking.template_questions,
-    howuliking.template_ratings,
-    howuliking.template_saves,
+    howuliking.template_interactions,
     howuliking.template_stat_buckets,
     howuliking.template_tag_memberships,
     howuliking.template_use_contributions,
@@ -201,6 +192,7 @@ GRANT SELECT ON TABLE
     howuliking.moderation_holds,
     howuliking.moderation_reviewable_flags,
     howuliking.moderation_visible_templates,
+    howuliking.template_questions,
     howuliking.template_stat_deltas,
     howuliking.visible_activity
     TO howuliking_api;
@@ -241,7 +233,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON push_deliveries TO howuliking_sender;
 GRANT SELECT, INSERT, UPDATE ON push_firebase_cooldowns TO howuliking_sender;
 GRANT SELECT, UPDATE (activity_id), DELETE ON notification_intents TO howuliking_sender;
 GRANT SELECT, UPDATE (id), DELETE ON push_devices TO howuliking_sender;
-GRANT SELECT, INSERT (user_id), UPDATE (revision, dirty) ON push_subscription_versions TO howuliking_sender;
 COMMIT;
 SQL
 ;;

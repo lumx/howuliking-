@@ -43,12 +43,17 @@ join accounts u on u.id = a.user_id and u.deleted_at is null and u.suspended_at 
 join push_devices d on d.user_id = a.user_id
 left join notification_preferences n on n.user_id = a.user_id
 where (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, i.registrations))
+  -- Match the sender's PushPolicy. It rechecks current visibility and round deadlines at dispatch.
+  and a.created_at + case a.kind
+      when 'ROUND_INVITE' then interval '7 days'
+      when 'ROUND_SENT' then interval '30 minutes'
+      else interval '24 hours' end > now()
   and (a.kind not in ('ROUND_SENT', 'ROUND_REMINDER') or :round_delivery)
-  and (a.kind not in ('ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT') or :moderation)
+  and (a.kind not in ('MODERATION_DECISION','MODERATION_APPEAL_RESULT') or :moderation)
   and case
       when a.kind in ('FRIEND_REQUEST','FRIEND_ACCEPTED') then coalesce(n.friend_activity, true)
       when a.kind in ('ROUND_INVITE','ROUND_REMINDER') then coalesce(n.round_invites, true)
-      when a.kind in ('FIRST_BALLOT','ALL_VOTES_IN','ROUND_CLOSED','ROUND_SENT','ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT') then coalesce(n.round_updates, true)
+      when a.kind in ('FIRST_BALLOT','ALL_VOTES_IN','ROUND_CLOSED','ROUND_SENT','MODERATION_DECISION','MODERATION_APPEAL_RESULT') then coalesce(n.round_updates, true)
       else false end
 on conflict do nothing;
 delete from notification_intents;

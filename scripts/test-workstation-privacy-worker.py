@@ -53,7 +53,7 @@ def main():
     config = resource(changed, "ConfigMap", "live-metrics")["data"]
     assert all(f"job_name: {name}" in config["prometheus.yaml"] for name in names)
     assert "PrivacyWorkerUnavailable" in config["site-alerts.yaml"]
-    assert "site-privacy.json" in resource(changed, "ConfigMap", "live-dashboards")["data"]
+    assert "rating_privacy_queue_pending" in resource(changed, "ConfigMap", "live-dashboards")["data"]["push-delivery.json"]
     invalid = render_workstation(
         *origin, "--set-string", "production.privacyWorkerImage=registry.example.test/privacy-worker:latest")
     assert invalid.returncode != 0

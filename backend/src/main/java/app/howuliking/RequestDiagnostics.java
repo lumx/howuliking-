@@ -52,14 +52,18 @@ class RequestDiagnostics extends OncePerRequestFilter {
         }
     }
 
+    private static boolean apiPath(String path) {
+        return path.startsWith("/v1/") || path.startsWith("/v2/");
+    }
+
     private void logCompletion(HttpServletRequest request, int status, long start) {
-        if (Boolean.TRUE.equals(request.getAttribute(ApiAdmissionFilter.REJECTED))) return;
         if (status >= 500) Span.current().setStatus(StatusCode.ERROR);
+        if (Boolean.TRUE.equals(request.getAttribute(ApiAdmissionFilter.REJECTED))) return;
         Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         String route;
-        if (pattern instanceof String matched && matched.startsWith("/v1/") && !matched.contains("*")) {
+        if (pattern instanceof String matched && apiPath(matched) && !matched.contains("*")) {
             route = matched;
-        } else if (pattern == null && status >= 400 && request.getRequestURI().startsWith("/v1/")) {
+        } else if (pattern == null && status >= 400 && apiPath(request.getRequestURI())) {
             route = "unmapped-api";
         } else {
             return;

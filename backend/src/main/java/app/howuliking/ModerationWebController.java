@@ -33,9 +33,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import app.howuliking.ModerationController.QueueSource;
+import app.howuliking.ReportQueue.QueueSource;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -68,16 +67,34 @@ class ModerationWebController {
             ModerationRuleSurface.ROUND, "Round", ModerationRuleSurface.TEMPLATE, "Public template");
     @Value("${rating.moderation.pre-publish:false}")
     private boolean prePublish;
-    private final ModerationController moderation;
+    private final ReportQueue queue;
+    private final ReportReviews reviews;
+    private final ReportDecisions decisions;
+    private final ModerationRules rules;
+    private final ModerationSupport assistance;
+    private final ModerationAccess access;
     private final ObjectMapper json;
     private final GdprSupportCases support;
     private final ReviewDesk desk;
 
-    ModerationWebController(ModerationController moderation, ObjectMapper json, GdprSupportCases support, ReviewDesk desk) {
-        this.desk = desk;
-        this.moderation = moderation;
+    ModerationWebController(ReportQueue queue,
+            ReportReviews reviews,
+            ReportDecisions decisions,
+            ModerationRules rules,
+            ModerationSupport assistance,
+            ModerationAccess access,
+            ObjectMapper json,
+            GdprSupportCases support,
+            ReviewDesk desk) {
+        this.queue = queue;
+        this.reviews = reviews;
+        this.decisions = decisions;
+        this.rules = rules;
+        this.assistance = assistance;
+        this.access = access;
         this.json = json;
         this.support = support;
+        this.desk = desk;
     }
 
     @ModelAttribute
@@ -86,11 +103,19 @@ class ModerationWebController {
         token.getToken();
     }
 
+    @GetMapping("/csrf")
+    @Transactional
+    ResponseEntity<Void> csrfHeader(CsrfToken token) {
+        access.lockReviewer();
+        return ResponseEntity.noContent().header(token.getHeaderName(), token.getToken()).build();
+    }
+
     @GetMapping
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Transactional
     String reports(@RequestParam(defaultValue = "ALL") QueueSource source,
                    @RequestParam(required = false) String cursor, @RequestParam(required = false) String flagCursor, Model model) {
-        var page = moderation.casePage(cursor, source);
+        desk.beginSnapshot();
+        var page = queue.casePage(cursor, source);
         model.addAttribute("queueSource", source.name()).addAttribute("caseCursor", cursor).addAttribute("flagCursor", flagCursor);
         model.addAttribute("totals",desk.totals());
         if ((source == QueueSource.ALL || source == QueueSource.FLAGS) && Boolean.TRUE.equals(page.getModelFlagsEnabled())) {
@@ -114,7 +139,7 @@ class ModerationWebController {
             throw invalid("Open the GDPR request list again.");
         }
         var view = reference == null ? filter : DataExports.ConsoleFilter.ALL;
-        model.addAttribute("exports", moderation.exportActivity(view, reference, anchor))
+        model.addAttribute("exports", assistance.exportActivity(view, reference, anchor))
                 .addAttribute("exportFilter", view.name()).addAttribute("exportReference", reference);
         if (view == DataExports.ConsoleFilter.ATTENTION) {
             model.addAttribute("overdueCases", support.list(null, null, false, supportAnchor, GdprSupportCases.Bucket.OVERDUE,null))
@@ -127,13 +152,13 @@ class ModerationWebController {
     }
 
     @GetMapping("/flags")
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Transactional
     String flags(@RequestParam(required = false) String cursor, Model model) {
         return reports(QueueSource.FLAGS, null, cursor, model);
     }
 
     private void addFlags(String cursor, Model model) {
-        var page = moderation.flagPage(cursor, true);
+        var page = queue.flagPage(cursor, true);
         var verdicts = new HashMap<UUID, VerdictDetails>();
         for (var flag : page.getItems()) {
             verdicts.put(flag.getId(), verdictDetails(flag.getResult()));
@@ -144,14 +169,15 @@ class ModerationWebController {
     @PostMapping("/flags/{id}/review")
     ModelAndView openFlag(@PathVariable UUID id, @RequestParam(defaultValue="ALL") QueueSource source,
                           @RequestParam(required=false) String cursor, @RequestParam(required=false) String flagCursor) {
-        return afterPost(PATH + "/cases/" + moderation.openModerationFlag(id).getBody().getId()+navigation(source,cursor,flagCursor));
+        return afterPost(PATH + "/cases/" + queue.openModerationFlag(id).getId()+navigation(source,cursor,flagCursor));
     }
 
     @GetMapping("/cases/{id}")
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Transactional
     ModelAndView report(@PathVariable UUID id, @RequestParam(defaultValue="ALL") QueueSource source,
                         @RequestParam(required=false) String cursor, @RequestParam(required=false) String flagCursor) {
-        var detail = moderation.reviewCase(id);
+        desk.beginSnapshot();
+        var detail = reviews.reviewCase(id);
         var review = detail.preview();
         var action = switch (detail.targetType()) {
             case "ROUND" -> "Remove round";
@@ -255,7 +281,7 @@ class ModerationWebController {
 
     @GetMapping("/cases/{id}/photo")
     ResponseEntity<Resource> photo(@PathVariable UUID id, @RequestParam(required = false) MediaVariant variant) {
-        return moderation.reviewReportPhoto(id, variant);
+        return ReviewPhoto.response(reviews.photo(id, variant == MediaVariant.THUMBNAIL));
     }
 
     @PostMapping("/cases/{id}/resolve")
@@ -288,11 +314,11 @@ class ModerationWebController {
         form.forEach((key,value) -> { if (key.startsWith("finding.")) feedback.put(key.substring(8),value); });
         var action = decision==ReviewDesk.Action.REMOVE ? ReportResolution.ActionEnum.REMOVE : ReportResolution.ActionEnum.DISMISS;
         String navigation = navigation(source,cursor,flagCursor);
-        moderation.decide(id,new ReportResolution(action).policyReason(policyReason).reviewBatchId(reviewBatchId)
-                        .removeSharedPhoto(decision==ReviewDesk.Action.REMOVE && "true".equals(form.get("removeSharedPhoto"))),
+        decisions.decide(id, new ReportDecisions.Resolution(action, reviewBatchId, policyReason,
+                        decision==ReviewDesk.Action.REMOVE && "true".equals(form.get("removeSharedPhoto"))),
                 new ReviewDesk.Decision(decision,rationale,note,feedback,suspension));
         if (next) {
-            var remaining = moderation.casePage(cursor,source).getItems();
+            var remaining = queue.casePage(cursor,source).getItems();
             for (var item : remaining) {
                 if (!item.getId().equals(id)) return afterPost(PATH+"/cases/"+item.getId()+navigation);
             }
@@ -311,7 +337,7 @@ class ModerationWebController {
     @GetMapping("/history")
     @Transactional
     String history(@RequestParam(required=false) String cursor, Model model) {
-        moderation.lockReviewer();
+        access.lockReviewer();
         var rows=desk.history(cursor==null ? null : PageAnchor.parse(cursor));
         if (rows.size()>50) {
             var last=rows.get(49);
@@ -325,7 +351,7 @@ class ModerationWebController {
     @PostMapping("/history/{id}/correct")
     @Transactional
     ModelAndView correct(@PathVariable UUID id,@RequestParam String reason,@RequestParam(defaultValue="false") boolean confirm) {
-        UUID owner=moderation.lockReviewer();
+        UUID owner=access.lockReviewer();
         if (!confirm) throw invalid("Confirm this correction.");
         desk.correct(id,owner,reason);
         return afterPost(PATH+"/history");
@@ -334,7 +360,7 @@ class ModerationWebController {
     @GetMapping("/quality")
     @Transactional
     String quality(Model model) {
-        moderation.lockReviewer();
+        access.lockReviewer();
         model.addAttribute("quality",desk.quality()).addAttribute("appealQuality",desk.appealQuality());
         return VIEW;
     }
@@ -346,7 +372,7 @@ class ModerationWebController {
 
     private ModerationTextRules.SettingsRevision currentSettings() {
         if (!prePublish) throw new ApiFailure(HttpStatus.NOT_FOUND, "BETA_DISABLED", "Store beta checks are off.");
-        return moderation.betaSettings(null);
+        return rules.betaSettings(null);
     }
 
     @GetMapping("/settings")
@@ -356,7 +382,7 @@ class ModerationWebController {
             case "current" -> active.settings();
             case "defaults" -> BetaModerationSettings.DEFAULTS;
             case "previous" -> active.revision() > 0
-                    ? moderation.betaSettings(active.revision() - 1).settings() : active.settings();
+                    ? rules.betaSettings(active.revision() - 1).settings() : active.settings();
             default -> throw invalid("Choose a settings revision.");
         };
         return settingsView(model, active, values, draft);
@@ -386,7 +412,7 @@ class ModerationWebController {
             return new ModelAndView(settingsView(model, active, settings, "preview"));
         }
         if (!"save".equals(action)) throw invalid("Choose a settings action.");
-        moderation.updateBetaSettings(revision, settings);
+        rules.updateBetaSettings(revision, settings);
         return afterPost(PATH + "/settings");
     }
 
@@ -409,9 +435,9 @@ class ModerationWebController {
 
     @GetMapping("/rules")
     String rules(@RequestParam(defaultValue = "false") boolean previous, Model model) {
-        var active = moderation.getModerationRules(null).getBody();
+        var active = rules.getModerationRules(null);
         var draft = previous && active.getPreviousRevision() != null
-                ? moderation.getModerationRules(active.getPreviousRevision()).getBody().getRules() : active.getRules();
+                ? rules.getModerationRules(active.getPreviousRevision()).getRules() : active.getRules();
         return rulesView(model, active, active.getRevision(), draft, "", ModerationRuleSurface.ROUND);
     }
 
@@ -422,21 +448,21 @@ class ModerationWebController {
                            Model model) {
         if (rows < 0 || rows > MAX_RULES || wording.length() > 2000) throw invalid("Check the draft fields.");
         var surface = ModerationRuleSurface.fromValue(surfaceValue);
-        var active = moderation.getModerationRules(null).getBody();
+        var active = rules.getModerationRules(null);
         var draft = readRules(form, rows);
         try {
             switch (action) {
                 case "add-starters" -> draft.addAll(availableStarters(active, draft));
-                case "test" -> model.addAttribute("preview", moderation.previewModerationRules(
-                        new ModerationRulesPreviewInput(revision, draft, surface, wording)).getBody());
+                case "test" -> model.addAttribute("preview", rules.previewModerationRules(
+                        new ModerationRulesPreviewInput(revision, draft, surface, wording)));
                 case "evaluate" -> {
-                    var evaluation = moderation.evaluateModerationRules(new ModerationRulesUpdate(revision, draft)).getBody();
+                    var evaluation = rules.evaluateModerationRules(new ModerationRulesUpdate(revision, draft));
                     var examples = evaluation.getSamples().stream()
                             .sorted(Comparator.comparing(sample -> sample.getActive() == sample.getDraft())).toList();
                     model.addAttribute("evaluation", evaluation).addAttribute("examples", examples);
                 }
                 case "activate" -> {
-                    moderation.activateModerationRules(new ModerationRulesUpdate(revision, draft));
+                    rules.activateModerationRules(new ModerationRulesUpdate(revision, draft));
                     return afterPost(PATH + "/rules");
                 }
                 default -> throw invalid("Choose a rule action.");

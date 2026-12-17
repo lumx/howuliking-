@@ -17,6 +17,8 @@ The browser GDPR console opens on **Needs attention**, with overdue support case
 
 ## ZIP format and scope
 
+New archives show inactive invitations as `INACTIVE` and omit the time of a private block. A sender sees a declined request when the recipient declines and blocks. Previously generated ZIPs keep their original contents until expiry.
+
 Extract the ZIP and open **index.html**. The summary works offline and groups records under labelled fields that wrap on a phone. Jump links lead to sections with records. The snapshot time is in UTC.
 
 | File | Contents |
@@ -33,7 +35,7 @@ The ZIP covers selected profile, terms, round, invitation, vote, relationship, t
 
 The standalone privacy worker runs in two roles. The archive role uses one scheduler thread in its own process. The maintenance role handles erasure, email and cleanup. The API can host the schedulers while the workers are unconfigured. A PostgreSQL lease admits one archive build across schedulers, with at least one minute between a completed attempt and the next claim. The ten-minute lease expires after an interrupted build. Only the current build may publish the ZIP. The archive worker polls every minute by default and can start up to three attempts, including interrupted builds. The maintenance worker clears the previous attempt's S3 object before the archive worker starts fresh. Infrastructure failures that exhaust retries and jobs that wait more than 72 hours release the active slot. Archives that exceed export limits go to support. During an upgrade, maintenance automatically publishes still-available archives held in the former review queue. [Worker setup, recovery and monitoring](gdpr-requests.md#gdpr-workers)
 
-Generation uses a read-only, 30-second database snapshot transaction with a two-second limit per statement and a 250 ms lock timeout. The snapshot caps each section at 5,000 rows, disables parallel database query workers and uses 2 MiB of work memory per query operation. The compressed ZIP is capped at 64 MiB and uses fast ZIP compression. The snapshot includes the photo storage variant, so ZIP creation streams each photo directly without a database lookup per photo. Each replica removes its temporary ZIP after a build and sweeps export ZIPs older than the build lease at startup and once a minute. Storage and SMTP run outside database transactions. Export maintenance updates or removes up to 50 queue rows per statement and attempts up to two S3 object removals per pass. Each replica allows two simultaneous ZIP downloads, with one active transfer per account on that replica. ZIP responses disable Nginx response buffering. A busy response is `429 DATA_EXPORT_TRANSFERS_BUSY` with a five-second `Retry-After`. The app keeps the ready download available for retry. Monitor queue age and provider failures before enabling exports or increasing throughput. The download screen polls only while preparing and refreshes on foreground or at an expiry or eligibility deadline.
+Generation reads a 30-second repeatable-read snapshot on the primary. It uses a read/write transaction for PgDog routing with a two-second limit per statement and a 250 ms lock timeout. The snapshot caps each section at 5,000 rows, disables parallel database query workers and uses 2 MiB of work memory per query operation. The compressed ZIP is capped at 64 MiB and uses fast ZIP compression. The snapshot includes the photo storage variant, so ZIP creation streams each photo directly without a database lookup per photo. Each replica removes its temporary ZIP after a build and sweeps export ZIPs older than the build lease at startup and once a minute. Storage and SMTP run outside database transactions. Export maintenance updates or removes up to 50 queue rows per statement and attempts up to two S3 object removals per pass. Each replica allows two simultaneous ZIP downloads, with one active transfer per account on that replica. ZIP responses disable Nginx response buffering. A busy response is `429 DATA_EXPORT_TRANSFERS_BUSY` with a five-second `Retry-After`. The app keeps the ready download available for retry. Monitor queue age and provider failures before enabling exports or increasing throughput. The download screen polls only while preparing and refreshes on foreground or at an expiry or eligibility deadline.
 
 For an operator queue check on the primary, use counts and age only. Compare ordinary API latency with the export queue idle and while it generates a representative archive on the target placement.
 
@@ -87,6 +89,8 @@ One active request, a verified download path and a separate support route follow
 
 ## GDPR workers
 
+Set `RATING_AUTH_ADMIN_URL` on every process running privacy maintenance, including the API when it hosts the scheduler. Maintenance refuses to start with a blank URL because account erasure must delete the identity before recording completion. Keep identity credentials off the archive-only worker with `RATING_PRIVACY_MAINTENANCE_ENABLED=false`.
+
 The API requires a signed-in account and a freshly verified email code before committing a job to PostgreSQL. It also serves completed downloads. The API and worker use the same job records and queue operations from [privacy-jobs](../../privacy-jobs/pom.xml). Worker instances connect through the application's PgDog pool, with one scheduler thread and a limit of two database connections each.
 
 [privacy-worker](../../privacy-worker/pom.xml) builds an executable Spring Boot JAR in the same Maven project as the notification service. Build it with `backend/mvnw -pl privacy-worker -am package` or build the `privacy-worker` Docker target. That image starts the worker directly and exposes only health and authenticated metrics. The same image runs in two roles. The archive role polls once a minute and builds one ZIP at a time. The maintenance role checks for deletion every 10 seconds by default and handles email and cleanup.
@@ -99,7 +103,7 @@ The maintenance worker claims up to two expired archive objects together and ack
 
 ### Monitor the workers
 
-The **GDPR workers** dashboard shows scrape health, the age of the last successful database check, queue counts and ages, job outcomes and poll duration. The workers sample aggregate queue state in the background. Prometheus scrapes those cached samples with the configured bearer token. Logs retain only allowlisted signals, and job traces use fixed operation names.
+The **Background jobs → GDPR workers** section shows scrape health, the age of the last successful database check, queue counts and ages, job outcomes and poll duration. The workers sample aggregate queue state in the background. Prometheus scrapes those cached samples with the configured bearer token. Logs retain only allowlisted signals, and job traces use fixed operation names.
 
 Alerts cover a missing worker, a stale queue snapshot, recurring failures, and work waiting more than 30 minutes for an archive, one hour for erasure or two hours for email. Check the matching queue and worker status before retrying an operation.
 

@@ -2,7 +2,9 @@ package app.howuliking.people;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -10,6 +12,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import app.howuliking.DirectoryPage;
+import app.howuliking.generated.model.FriendRequest;
+import app.howuliking.generated.model.GroupSummary;
+import app.howuliking.generated.model.Person;
 import app.howuliking.generated.model.PersonLookup;
 
 @Repository
@@ -29,7 +34,7 @@ class ProfileDirectory {
                 and sent.recipient_id = a.id and sent.status = 'PENDING'
             """;
     private static final String VISIBLE_TO_VIEWER = """
-            where a.id <> viewer.id and same_account_group(viewer.id, a.id)
+            where a.id <> viewer.id and a.store_review_group is not distinct from viewer.store_review_group
               and not exists (select 1 from blocks b
                   where (b.blocker_id = viewer.id and b.blocked_id = a.id)
                      or (b.blocker_id = a.id and b.blocked_id = viewer.id))
@@ -39,15 +44,80 @@ class ProfileDirectory {
             order by match_rank, lower(a.display_name), lower(a.username), a.id
             """;
 
+    static final String FRIENDS = """
+            select a.id, a.username, a.display_name, media.id as avatar_id, lower(coalesce(a.display_name, a.username)) page_key,
+                m.user_id is not null as member
+            from friendships f join accounts viewer on viewer.id = f.user_id
+            join active_profiles a on a.id = f.friend_id
+            left join friend_group_members m on m.group_id = :group and m.user_id = a.id
+            left join media_assets media on media.id = a.avatar_id and moderation_asset_visible(media.id) and media.owner_id = a.id and media.kind = 'AVATAR' and media.ready
+            where f.user_id = :owner and a.store_review_group is not distinct from viewer.store_review_group
+                and (cast(:group as uuid) is null or exists (select 1 from friend_groups g where g.id = :group and g.owner_id = :owner))
+                and (not :membersOnly or m.user_id is not null)
+                and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((:owner, a.id), (a.id, :owner)))
+                and (:q = '' or strpos(lower(concat_ws(' ', a.display_name, a.username)), lower(:q)) > 0)
+            """;
+
+    // Filter on request columns so both pending indexes are usable. Keep the scope check here:
+    // comparing the two joined group columns regressed plans for recipients with long histories.
+    static final String REQUESTS = "select " + RequestRows.COLUMNS_AND_JOINS + """
+            where :owner in (r.sender_id, r.recipient_id) and r.status = 'PENDING'
+                and same_account_group(s.id, t.id)
+                and (cast(:requestId as uuid) is null or r.id = :requestId)
+                and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((s.id,t.id),(t.id,s.id)))
+                and (:q = '' or strpos(lower(case when s.id = :owner then concat_ws(' ',t.display_name,t.username)
+                    else concat_ws(' ',s.display_name,s.username) end), lower(:q)) > 0)
+            """;
+
     private final JdbcTemplate jdbc;
 
-    ProfileDirectory(JdbcTemplate jdbc) {
+    private final PeopleMapper mapper;
+
+    ProfileDirectory(JdbcTemplate jdbc, PeopleMapper mapper) {
+        this.mapper = mapper;
         this.jdbc = jdbc;
+    }
+
+    DirectoryPage<Person> friendsPage(UUID owner, String q, String cursor, UUID groupId, boolean membersOnly) {
+        var params = new HashMap<String, Object>(Map.of("owner", owner, "q", DirectoryPage.search(q), "membersOnly", membersOnly));
+        params.put("group", groupId);
+        return DirectoryPage.read(jdbc, FRIENDS, params, cursor, false, (row, index) ->
+                new Person(row.getObject("id", UUID.class), row.getString("display_name"), row.getString("username"))
+                    .avatarId(row.getObject("avatar_id", UUID.class)).groupMember(row.getBoolean("member")));
+    }
+
+    DirectoryPage<FriendRequest> requestsPage(UUID owner, String q, String cursor, UUID requestId) {
+        var params = new HashMap<String, Object>(Map.of("owner", owner, "q", DirectoryPage.search(q)));
+        params.put("requestId", requestId);
+        return DirectoryPage.read(jdbc, REQUESTS, params, cursor, true,
+                (rs, n) -> mapper.friendRequest(RequestRows.request(rs, RequestState.PENDING)));
+    }
+
+    DirectoryPage<Person> blocksPage(UUID owner, String q, String cursor) {
+        return DirectoryPage.read(jdbc, """
+                select a.id, a.display_name, a.username, b.created_at page_key
+                from blocks b join accounts viewer on viewer.id=b.blocker_id
+                join active_profiles a on a.id=b.blocked_id
+                where b.blocker_id=:owner and a.store_review_group is not distinct from viewer.store_review_group
+                    and (:q = '' or strpos(lower(concat_ws(' ', a.display_name, a.username)), lower(:q)) > 0)
+                """, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, true,
+                (rs, n) -> new Person(rs.getObject("id", UUID.class), rs.getString("display_name"), rs.getString("username")));
+    }
+
+    DirectoryPage<GroupSummary> groupsPage(UUID owner, String q, String cursor) {
+        return DirectoryPage.read(jdbc, """
+                select g.id, g.name, lower(g.name) page_key, (select count(*) from friend_group_members m
+                    join accounts a on a.id=m.user_id and a.deleted_at is null and a.suspended_at is null
+                    where m.group_id=g.id and a.store_review_group is not distinct from viewer.store_review_group) member_count
+                from friend_groups g join accounts viewer on viewer.id=g.owner_id
+                where g.owner_id=:owner and (:q = '' or strpos(lower(g.name), lower(:q)) > 0)
+                """, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, false,
+                (rs, n) -> new GroupSummary(rs.getObject("id", UUID.class), rs.getString("name"), rs.getInt("member_count")));
     }
 
     Optional<PersonLookup> lookup(UUID viewer, String username) {
         if (username == null || username.isBlank()) return Optional.empty();
-        return jdbc.query(PROFILE_LOOKUP + " from active_profiles a cross join (select ?::uuid as id) viewer "
+        return jdbc.query(PROFILE_LOOKUP + " from active_profiles a join accounts viewer on viewer.id=? "
                 + PROFILE_RELATIONSHIPS + VISIBLE_TO_VIEWER + " and lower(a.username) = lower(?)",
                 ProfileDirectory::lookupRow, viewer, username.trim()).stream().findFirst();
     }
@@ -58,13 +128,13 @@ class ProfileDirectory {
         // A full page from the ranked sample is final. Search past it only when more visible profiles may exist.
         return jdbc.query("""
             with search_term as (select lower(?) as term),
-            viewer as not materialized (select ?::uuid as id),
+            viewer as (select id, store_review_group from accounts where id=?),
             search as (
                 select term, '%' || replace(replace(replace(term, '!', '!!'), '%', '!%'), '_', '!_') || '%' as pattern
                 from search_term
             ),
             matching_profiles as not materialized (
-                select a.id, a.username, a.display_name,
+                select a.id, a.username, a.display_name, a.store_review_group,
                        case when lower(a.username) = search.term then 0
                             when starts_with(lower(a.username), search.term) then 1
                             when starts_with(lower(a.display_name), search.term) then 2
@@ -85,7 +155,8 @@ class ProfileDirectory {
                    and (select count(*) from visible_sample) < 20 as needed
             ), fallback as (
                 select a.* from matching_profiles a cross join viewer
-                where (select needed from full_search) and a.id <> viewer.id and same_account_group(viewer.id, a.id)
+                where (select needed from full_search) and a.id <> viewer.id
+                    and a.store_review_group is not distinct from viewer.store_review_group
                     and not exists (
                         select from (
                             select b.blocked_id as id from blocks b where b.blocker_id = viewer.id

@@ -20,11 +20,13 @@ class PhotoChecksTelemetryTest {
     void idleWorkerScrapeIncludesAllReviewMetrics() {
         var jdbc = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
         when(jdbc.sql(anyString()).query(Double.class).single()).thenReturn(0.0);
+        when(jdbc.sql(anyString()).query(Long.class).single()).thenReturn(0L);
         var meters = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
         try {
             new ReviewManagement().moderationPrimary(jdbc, meters);
             var scrape = meters.scrape();
-            assertThat(scrape).contains("rating_moderation_exhausted 0", "rating_moderation_appeals_pending 0",
+            assertThat(scrape).contains("rating_visual_inference_queued{path=\"review\"} 0",
+                    "rating_moderation_exhausted 0", "rating_moderation_appeals_pending 0",
                     "rating_moderation_oldest_appeal_seconds 0", "rating_moderation_oldest_exhausted_seconds 0");
             assertThat(scrape.lines().filter(line -> line.startsWith("rating_moderation_reviews_total{"))).hasSize(4);
             assertThat(scrape.lines().filter(line -> line.startsWith("rating_photo_image_checks_total{"))).hasSize(3);

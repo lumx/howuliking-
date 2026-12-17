@@ -43,11 +43,6 @@ class AccountDatabaseErasure {
                 where r.owner_id = :account and a.entity_id = r.id
                     and a.kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED', 'ROUND_SENT', 'ROUND_REMINDER')
                 """, account);
-        update("""
-                delete from activity_items a using friend_requests f
-                where (f.sender_id = :account or f.recipient_id = :account) and a.entity_id = f.id
-                    and a.kind in ('FRIEND_REQUEST', 'FRIEND_ACCEPTED')
-                """, account);
         update("delete from rounds where owner_id = :account", account);
         update("delete from ballots where voter_id = :account", account);
         update("delete from round_recipients where user_id = :account", account);
@@ -58,6 +53,7 @@ class AccountDatabaseErasure {
         update("delete from friend_group_members where user_id = :account", account);
         update("delete from friend_groups where owner_id = :account", account);
         update("delete from friendships where user_id = :account or friend_id = :account", account);
+        // The request deletion trigger also removes activity belonging to the other participant.
         update("delete from friend_requests where sender_id = :account or recipient_id = :account", account);
         update("delete from friend_links where creator_id = :account or accepted_by = :account", account);
         update("delete from blocks where blocker_id = :account or blocked_id = :account", account);
@@ -68,23 +64,20 @@ class AccountDatabaseErasure {
                 targets as (
                     select id from owned
                     union all select t.id from templates t join owned on owned.id=t.source_id
-                    union all select template_id from template_ratings where account_id=:account
-                    union all select template_id from template_favourites where account_id=:account
+                    union all select template_id from template_interactions
+                        where account_id=:account and (stars is not null or favourite)
                     union all select c.template_id from template_use_contributions c join product_consent p using(audience_id)
                         where p.account_id=:account
                 )
                 select count(*) from (select t.id from templates t where t.id in (select id from targets)
                     order by t.id for no key update of t) locked
                 """).param("account", account).query(Long.class).single();
-        update("delete from template_ratings where account_id=:account", account);
-        update("delete from template_favourites where account_id=:account", account);
-        update("delete from template_saves where account_id=:account", account);
+        update("delete from template_interactions where account_id=:account", account);
         update("delete from templates where owner_id = :account", account);
         update("delete from product_consent where account_id = :account", account);
         update("delete from mobile_diagnostics_consent where account_id = :account", account);
         update("delete from notification_preferences where user_id = :account", account);
         update("delete from account_action_budgets where account_id = :account", account);
-        update("delete from media_upload_buckets where id = :account", account);
         update("delete from creator_warnings where owner_id=:account", account);
         update("delete from review_batches where reviewer=:account", account);
         update("update review_events set reviewer=null where reviewer=:account", account);

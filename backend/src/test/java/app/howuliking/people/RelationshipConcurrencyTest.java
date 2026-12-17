@@ -30,7 +30,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 })
 @ActiveProfiles("local")
 class RelationshipConcurrencyTest {
-    @Autowired PeopleService people;
+    @Autowired FriendRequests requests;
+    @Autowired FriendLinks links;
+    @Autowired FriendGroups groups;
+    @Autowired ProfileDirectory profiles;
     @Autowired JdbcClient jdbc;
     @Autowired TransactionTemplate transactions;
 
@@ -43,11 +46,11 @@ class RelationshipConcurrencyTest {
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             Future<FriendRequestView> left = executor.submit(() -> {
                 start.await(10, TimeUnit.SECONDS);
-                return people.request(first, second);
+                return requests.request(first, second);
             });
             Future<FriendRequestView> right = executor.submit(() -> {
                 start.await(10, TimeUnit.SECONDS);
-                return people.request(second, first);
+                return requests.request(second, first);
             });
             start.countDown();
             left.get(10, TimeUnit.SECONDS);
@@ -65,17 +68,17 @@ class RelationshipConcurrencyTest {
         UUID creator = account("link-creator");
         UUID first = account("link-first");
         UUID second = account("link-second");
-        FriendLinkView link = people.createFriendLink(creator, "http://localhost:8080");
+        FriendLinkView link = links.createFriendLink(creator);
         var start = new CountDownLatch(1);
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             Future<FriendLinkInfo> left = executor.submit(() -> {
                 start.await(10, TimeUnit.SECONDS);
-                return people.acceptFriendLink(first, link.token());
+                return links.acceptFriendLink(first, link.token());
             });
             Future<FriendLinkInfo> right = executor.submit(() -> {
                 start.await(10, TimeUnit.SECONDS);
-                return people.acceptFriendLink(second, link.token());
+                return links.acceptFriendLink(second, link.token());
             });
             start.countDown();
             int successes = 0;
@@ -115,7 +118,7 @@ class RelationshipConcurrencyTest {
                 }
             }));
             assertThat(tombstoneWritten.await(5, TimeUnit.SECONDS)).isTrue();
-            var request = executor.submit(() -> people.request(sender, recipient));
+            var request = executor.submit(() -> requests.request(sender, recipient));
             try {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 boolean waiting = false;
@@ -145,10 +148,11 @@ class RelationshipConcurrencyTest {
         jdbc.sql("insert into friendships(user_id, friend_id) values (:owner, :first), (:first, :owner), (:owner, :second), (:second, :owner)")
                 .param("owner", owner).param("first", first).param("second", second).update();
 
-        people.createGroup(owner, new GroupRequest("Ordered", java.util.List.of(second, first)), null);
-        people.createGroup(owner, new GroupRequest("Empty", java.util.List.of()), null);
+        groups.createGroup(owner, new GroupRequest("Ordered", java.util.List.of(second, first)), null);
+        groups.createGroup(owner, new GroupRequest("Empty", java.util.List.of()), null);
 
-        assertThat(people.groups(owner))
+        assertThat(profiles.groupsPage(owner, null, null).items().stream()
+                .map(group -> groups.getGroup(owner, group.getId())).toList())
                 .extracting(GroupView::name, GroupView::memberIds)
                 .containsExactly(
                         org.assertj.core.groups.Tuple.tuple("Empty", java.util.List.of()),

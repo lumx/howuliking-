@@ -96,17 +96,34 @@ loki.process "redacted" {
   stage.json {
     expressions = { "message" = "message", "level" = "level", "traceId" = "traceId", "spanId" = "spanId", "requestId" = "requestId", "attemptId" = "attemptId", "surface" = "surface", "reason" = "reason", "configuredRule" = "configuredRule", "outcome" = "outcome", "failureType" = "failureType" }
   }
+  // Match the parsed message in full. Never forward a free-form suffix.
+  stage.regex {
+    source = "message"
+    expression = string.join([
+      `^(?P<approved>`,
+      `API request completed \(method=(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|OTHER), route=[a-zA-Z0-9/{}_-]+, status=[0-9]{3}, durationMs=[0-9]+\)`,
+      `|API retention failed \(table=(?:mobile_diagnostics_batches|product_push_receipts|product_events|push_devices|api_session_revocations|review_batches|reports|gdpr_support_cases), exception=[\w$]+\)`,
+      `|API request failed \(status=5[0-9]{2}, (?:code=[A-Z0-9_]+|exception=[\w$]+, location=(?:framework|app\.howuliking\.[\w.$:() -]+))\)`,
+      `|(?:Photo (?:processing|observation|workspace cleanup|maintenance|attempt cleanup) will retry|Unused photo cleanup will retry|Orphan photo deletion deferred until next scan|Beta KPI refresh unavailable) \(exception=[\w$]+\)`,
+      `|Data export download(?: count)? unavailable \([\w$]+\)|Analytics reconciliation failed type=[\w$]+`,
+      `|Configured moderation phrase rejected|Moderation observation recorded`,
+      `|Shadow photo decision could not be recorded|Shadow template check could not finish)$`,
+    ], "")
+  }
   stage.labels {
-    values = { level = "level" }
+    values = { level = "level", approved = "approved" }
   }
   stage.match {
-    selector = `{job="spring"} !~ "\"message\":\"(API request (completed|failed)|Photo processing will retry|Beta KPI refresh unavailable|Configured moderation phrase rejected|Moderation observation recorded|Shadow photo decision could not be recorded|Shadow template check could not finish)"`
+    selector = `{job="spring", approved=""}`
     action = "drop"
     drop_counter_reason = "not_allowlisted"
   }
+  stage.label_drop {
+    values = ["approved"]
+  }
   stage.template {
     source = "line"
-    template = `{{ $line := dict "message" .message "traceId" .traceId "spanId" .spanId "requestId" .requestId "attemptId" .attemptId }}{{ if eq .message "Configured moderation phrase rejected" }}{{ $_ := set $line "surface" .surface }}{{ $_ := set $line "reason" .reason }}{{ $_ := set $line "configuredRule" .configuredRule }}{{ else if eq .message "Moderation observation recorded" }}{{ $_ := set $line "surface" .surface }}{{ $_ := set $line "outcome" .outcome }}{{ else if or (eq .message "Shadow photo decision could not be recorded") (eq .message "Shadow template check could not finish") }}{{ $_ := set $line "failureType" .failureType }}{{ end }}{{ $line | toJson }}`
+    template = `{{ $line := dict "message" .message "level" .level "traceId" .traceId "spanId" .spanId "requestId" .requestId "attemptId" .attemptId }}{{ if eq .message "Configured moderation phrase rejected" }}{{ $_ := set $line "surface" .surface }}{{ $_ := set $line "reason" .reason }}{{ $_ := set $line "configuredRule" .configuredRule }}{{ else if eq .message "Moderation observation recorded" }}{{ $_ := set $line "surface" .surface }}{{ $_ := set $line "outcome" .outcome }}{{ else if or (eq .message "Shadow photo decision could not be recorded") (eq .message "Shadow template check could not finish") }}{{ $_ := set $line "failureType" .failureType }}{{ end }}{{ $line | toJson }}`
   }
   stage.output {
     source = "line"
@@ -125,13 +142,13 @@ loki.source.file "notifications" {
 
 loki.process "notifications" {
   stage.json {
-    expressions = { message = "message", level = "level", traceId = "traceId", spanId = "spanId", originTraceIds = "originTraceIds", stage = "stage", failureType = "failureType", claimed = "claimed", accepted = "accepted", local_us = "local_us", provider_us = "provider_us", rejected = "rejected", unregistered = "unregistered", retry = "retry", exhausted = "exhausted", affected = "affected", code = "code" }
+    expressions = { message = "message", level = "level", traceId = "traceId", spanId = "spanId", originTraceIds = "originTraceIds", stage = "stage", failureType = "failureType", claimed = "claimed", accepted = "accepted", local_us = "local_us", provider_us = "provider_us", rejected = "rejected", unregistered = "unregistered", retry = "retry", exhausted = "exhausted", affected = "affected", code = "code", blockedUntil = "blockedUntil" }
   }
   stage.labels {
     values = { event = "message", level = "level" }
   }
   stage.match {
-    selector = `{job="notifications", event!~"Push (batch complete|processing failed|provider failure|provider outcomes|shutdown incomplete)"}`
+    selector = `{job="notifications", event!~"Push (batch complete|processing failed|provider failure|provider outcomes|shutdown incomplete)|Firebase project cooldown extended"}`
     action = "drop"
     drop_counter_reason = "not_allowlisted"
   }
@@ -140,7 +157,8 @@ loki.process "notifications" {
   }
   stage.template {
     source = "line"
-    template = `{{ dict "message" .message "traceId" .traceId "spanId" .spanId "originTraceIds" .originTraceIds "stage" .stage "failureType" .failureType "claimed" .claimed "accepted" .accepted "local_us" .local_us "provider_us" .provider_us "rejected" .rejected "unregistered" .unregistered "retry" .retry "exhausted" .exhausted "affected" .affected "code" .code | toJson }}`
+    // Keep zero counts, omit fields that do not apply to this event.
+    template = `{{ $line := dict }}{{ $event := . }}{{ range $key := list "message" "level" "traceId" "spanId" "originTraceIds" "stage" "failureType" "claimed" "accepted" "local_us" "provider_us" "rejected" "unregistered" "retry" "exhausted" "affected" "code" "blockedUntil" }}{{ $value := index $event $key }}{{ if ne $value nil }}{{ $_ := set $line $key $value }}{{ end }}{{ end }}{{ $line | toJson }}`
   }
   stage.output {
     source = "line"

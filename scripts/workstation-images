@@ -61,6 +61,7 @@ def build(directory, monitoring=False, with_privacy_worker=False):
         stage.mkdir()
         values = {}
         defaults = (ROOT / "config/benchmarks/workstation/chart/values.yaml").read_text()
+        linux = platform.system() == "Linux"
         components = list(MONITORING if monitoring else NAMES)
         if with_privacy_worker:
             components.append("privacy-worker")
@@ -70,13 +71,13 @@ def build(directory, monitoring=False, with_privacy_worker=False):
             upstream = name == "clamav" or (monitoring and name not in MONITORING_CONTEXTS)
             if upstream:
                 ref = re.search(rf"^  {name}: (\S+@sha256:[a-f0-9]{{64}})$", defaults, re.M)[1]
-                # Stream upstream blobs to the shared output volume, outside Podman image storage.
+                # Stream upstream blobs to the shared output volume, outside local image storage.
                 tagged_name, digest = ref.split("@")
                 repository = tagged_name.rsplit(":", 1)[0]
                 copy = ["skopeo", "--override-os", "linux", "--override-arch", "amd64",
                         "copy", "--retry-times", "3", f"docker://{repository}@{digest}",
                         f"oci-archive:{archive}:{tag}"]
-                if shutil.which("skopeo"):
+                if linux or shutil.which("skopeo"):
                     run(*copy)
                 else:
                     run("podman", "machine", "ssh", shlex.join(["env", f"TMPDIR={temp}", *copy]))
@@ -95,9 +96,15 @@ def build(directory, monitoring=False, with_privacy_worker=False):
                         hosts += ["codeload.github.com", "proxy.golang.org", "sum.golang.org", "storage.googleapis.com"]
                     for host in hosts:
                         host_options.extend(["--add-host", f"{host}:{socket.gethostbyname(host)}"])
-                run("podman", "build", "--platform", "linux/amd64", *host_options, "-t", tag, *context)
-            if not upstream:
-                run("podman", "save", "--format", "oci-archive", "-o", archive, tag)
+                if linux:
+                    # Keep one platform manifest for the bundle's digest verifier.
+                    run("docker", "--context", "default", "build", "--platform", "linux/amd64",
+                        "--provenance=false", "--load", "-t", tag, *context)
+                    run("docker", "--context", "default", "save", "--platform", "linux/amd64",
+                        "-o", archive, tag)
+                else:
+                    run("podman", "build", "--platform", "linux/amd64", *host_options, "-t", tag, *context)
+                    run("podman", "save", "--format", "oci-archive", "-o", archive, tag)
             _, digest, _ = metadata(archive)
             values[name] = f"howuliking.invalid/{name}@{digest}"
         overrides = {"images": values}

@@ -21,6 +21,12 @@ class GdprSupportCases {
     private static final ZoneId SUPPORT_ZONE = ZoneId.of("Europe/Amsterdam");
     private static final Pattern CONTACT_REFERENCE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]{0,39}");
     private static final int PAGE_SIZE = 25;
+    private static final String CASE_COLUMNS = """
+            id, kind, access_scope, source, contact_reference, export_reference, erasure_reference,
+            received_on, due_on, created_at, created_by, verified_at, verified_by, verification_method,
+            extended_due_on, extension_reason, extension_notified_on, extension_recorded_at, extension_recorded_by,
+            export_revoked_at, export_revoked_by, disposition, responded_on, closed_at, closed_by
+            """;
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -66,7 +72,7 @@ class GdprSupportCases {
         boolean byDeadline = List.of(Bucket.OVERDUE, Bucket.TODAY, Bucket.WEEK).contains(bucket);
         var date = today();
         List<CaseItem> rows = jdbc.sql("""
-                select *, case when :byDeadline then coalesce(extended_due_on, due_on) else received_on end as sort_date
+                select %s, case when :byDeadline then coalesce(extended_due_on, due_on) else received_on end as sort_date
                 from gdpr_support_cases
                 where (cast(:reference as uuid) is null or id=:reference or export_reference=:reference)
                     and (cast(:account as uuid) is null or erasure_reference=:account)
@@ -84,7 +90,7 @@ class GdprSupportCases {
                     and (cast(:after as date) is null or (case when :byDeadline then coalesce(extended_due_on, due_on) else received_on end, id) > (:after, :afterId))
                 order by sort_date, id
                 limit :pageSize
-                """).param("reference", reference).param("account", accountReference)
+                """.formatted(CASE_COLUMNS)).param("reference", reference).param("account", accountReference)
                 .param("byDeadline", byDeadline).param("today", date).param("week",date.plusDays(7))
                 .param("bucket",bucket.name()).param("ticket",ticket)
                 .param("includeClosed", bucket == Bucket.CLOSED || (bucket == Bucket.OPEN && includeClosed)).param("after", anchor == null ? null : anchor.time().toLocalDate())
@@ -154,9 +160,15 @@ class GdprSupportCases {
             throw new FieldFailure("exportReference","An incident is already open for this export. Look up the reference.");
     }
 
-    List<java.util.Map<String,Object>> amendments(UUID id) {
-        return jdbc.sql("select * from gdpr_case_amendments where case_id=:id order by id")
-                .param("id",id).query().listOfRows();
+    record Amendment(String previousTicket, LocalDate previousReceived, UUID previousExport, String ticket,
+            LocalDate received, UUID correctedExport, String reason, OffsetDateTime at, UUID operatorId) {}
+
+    List<Amendment> amendments(UUID id) {
+        return jdbc.sql("""
+                select previous_ticket, previous_received, previous_export, ticket, received,
+                    corrected_export, reason, at, operator_id
+                from gdpr_case_amendments where case_id=:id order by id
+                """).param("id", id).query(Amendment.class).list();
     }
 
     @Transactional
@@ -180,7 +192,9 @@ class GdprSupportCases {
         }
         if (java.util.Objects.equals(ticket,item.contactReference()) && received.equals(item.receivedOn())
                 && java.util.Objects.equals(export,item.exportReference())) return;
-        if (amendments(id).size()!=revision) throw conflict("The case changed. Check the latest intake before correcting it.");
+        long currentRevision = jdbc.sql("select count(*) from gdpr_case_amendments where case_id=:id")
+                .param("id", id).query(Long.class).single();
+        if (currentRevision != revision) throw conflict("The case changed. Check the latest intake before correcting it.");
         if (ticket!=null) checkDuplicate(id,ticket,item.kind());
         if (item.kind()==Kind.UNEXPECTED_EXPORT) checkIncident(id,export);
         jdbc.sql("""
@@ -265,7 +279,7 @@ class GdprSupportCases {
                 .orElseThrow(() -> conflict("This export is already unavailable. Record the outcome after replying to the requester."));
         jdbc.sql("""
                 update data_exports set state='EXPIRED', expires_at=now(), support_revoked_at=now(),
-                    recipient_email=null, receipt_after=null, email_after=null, download_token_hash=null
+                    recipient_email=null, receipt_after=null, email_after=null
                 where id=:export
                 """).param("export", item.exportReference()).update();
         jdbc.sql("delete from data_export_download_tokens where export_id=:export")
@@ -344,8 +358,10 @@ class GdprSupportCases {
         return null;
     }
 
-    private CaseItem load(UUID id, boolean lock) {
-        return jdbc.sql("select * from gdpr_support_cases where id=:id" + (lock ? " for update" : ""))
+    private CaseItem load(UUID id, boolean editing) {
+        // Keep the displayed fields and amendment revision together until the console finishes reading.
+        return jdbc.sql("select " + CASE_COLUMNS + " from gdpr_support_cases where id=:id"
+                + (editing ? " for update" : " for share"))
                 .param("id", id).query((row, index) -> mapCase(row)).optional()
                 .orElseThrow(() -> new ApiFailure(HttpStatus.NOT_FOUND, "GDPR_CASE_NOT_FOUND", "This support case is unavailable."));
     }

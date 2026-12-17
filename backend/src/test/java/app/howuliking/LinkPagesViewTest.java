@@ -83,8 +83,8 @@ class LinkPagesViewTest {
         var pages = new LinkPages("", "help+beta@howuliking.org", "", "howuliking", "", "",
                 "Operator <fixture>", "Reviewed details");
         for (var page : List.of(pages.support(), pages.privacy(), pages.deleteAccount())) {
-            assertThat(render(page)).contains("<p>help+beta@howuliking.org</p>", "href=\"mailto:help+beta@howuliking.org")
-                    .doesNotContain("TODO");
+            assertThat(render(page)).containsSubsequence("<!--email_off-->", "href=\"mailto:help+beta@howuliking.org",
+                    "<p>help+beta@howuliking.org</p>", "<!--/email_off-->").doesNotContain("TODO");
         }
         assertThat(render(pages.terms())).contains("Version 2", "adults aged 18 and over",
                 "When self-ratings are enabled", "score your own appearance",

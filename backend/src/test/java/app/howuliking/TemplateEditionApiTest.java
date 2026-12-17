@@ -57,7 +57,8 @@ class TemplateEditionApiTest extends AppFlowFixture {
                 , """
                         {"name":"Karaoke & friends","tagIds":["legacy-song"],"questions":["Second song","First song"]}
                         """).andExpect(status().isOk()).andReturn(), "id");
-        var published = http.perform(post("/v1/templates/{id}/publish", template).with(as(author)))
+        var published = performJson(put("/v2/templates/{id}/visibility", template).with(as(author)),
+                Map.of("visibility", "LINK", "expectedRevision", 1))
                 .andExpect(status().isOk()).andReturn();
         String share = field(published, "shareId");
         http.perform(get("/t/{shareId}", share)).andExpect(status().isOk())
@@ -82,15 +83,16 @@ class TemplateEditionApiTest extends AppFlowFixture {
                 , """
                         {"name":"Different write","questions":["Sound"]}
                         """).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
-        performJson(put("/v1/templates/{id}", template).with(as(author)).param("expectedRevision", field(published, "editRevision"))
+        var updated = performJson(put("/v1/templates/{id}", template).with(as(author)).param("expectedRevision", field(published, "editRevision"))
                 , """
                         {"name":"Updated","questions":["New question"]}
-                        """).andExpect(status().isOk());
+                        """).andExpect(status().isOk()).andReturn();
         http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
                 .header("Idempotency-Key", "copy-link")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(copy))
                 .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
-        http.perform(delete("/v1/templates/{id}/publish", template).with(as(author))).andExpect(status().isOk());
+        performJson(put("/v2/templates/{id}/visibility", template).with(as(author)),
+                Map.of("visibility", "PRIVATE", "expectedRevision", Long.parseLong(field(updated, "editRevision")))).andExpect(status().isOk());
         http.perform(secondPhone).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(copy));
         http.perform(get("/v1/public/templates/{shareId}", share).with(as(friend))).andExpect(status().isNotFound());
         http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
@@ -120,7 +122,7 @@ class TemplateEditionApiTest extends AppFlowFixture {
             try (var lock = holder.prepareStatement("select id from templates where id=? for share")) {
                 lock.setObject(1, UUID.fromString(field(edition, "id")));
                 lock.executeQuery().close();
-                var save = executor.submit(() -> http.perform(put("/v1/public/templates/{id}/save", field(edition, "shareId")).with(as(reader)))
+                var save = executor.submit(() -> performJson(patch("/v2/public/templates/{id}/interaction", field(edition, "shareId")).with(as(reader)), Map.of("saved",true))
                         .andExpect(status().isNoContent()));
                 save.get(5, TimeUnit.SECONDS);
             } finally {
@@ -142,7 +144,7 @@ class TemplateEditionApiTest extends AppFlowFixture {
                 var editor = context.getBean(javax.sql.DataSource.class).getConnection()) {
             editor.setAutoCommit(false);
             try (var edit = editor.prepareStatement("update templates set name='New title' where id=?");
-                    var prompt = editor.prepareStatement("update template_questions set prompt='New question' where template_id=?")) {
+                    var prompt = editor.prepareStatement("update templates set prompts=array['New question'] where id=?")) {
                 edit.setObject(1, UUID.fromString(id));
                 edit.executeUpdate();
                 prompt.setObject(1, UUID.fromString(id));

@@ -8,6 +8,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.IdlePoll;
 import app.howuliking.WriteReplay;
 import app.howuliking.generated.model.*;
 import org.springframework.http.HttpStatus;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class TemplateDirectory {
+    private final IdlePoll compaction = new IdlePoll();
     private static final Pattern SIMPLE_WORD = Pattern.compile("[a-z0-9]+");
     private static final String TITLE_VECTOR = "to_tsvector('simple',template_title_text(t.name))";
     private static final String WORDS = "nullif(template_title_text(:term),'')";
@@ -26,12 +28,18 @@ class TemplateDirectory {
     private static final String AUTHORS = """
             join accounts a on a.id=t.owner_id and a.deleted_at is null and a.suspended_at is null
             """;
-    private static final String VISIBLE = """
-            same_account_group(:viewer, t.owner_id) and not exists(select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=t.owner_id)
+    // Read the viewer once and use the author already joined by AUTHORS. A missing
+    // viewer must not match an ordinary author through a null scalar subquery.
+    private static final String SAME_GROUP = """
+            a.store_review_group is not distinct from (select store_review_group from accounts where id=:viewer)
+            and exists(select from accounts where id=:viewer and deleted_at is null and suspended_at is null)
+            """;
+    private static final String VISIBLE = SAME_GROUP + """
+            and not exists(select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=t.owner_id)
                 or (b.blocked_id=:viewer and b.blocker_id=t.owner_id))
             """;
-    private static final String AUTHOR_CTE = """
-            author as materialized (select a.id from accounts a where lower(a.username)=:handle and same_account_group(:viewer, a.id)
+    private static final String AUTHOR_CTE = "author as materialized (select a.id from accounts a where lower(a.username)=:handle and "
+            + SAME_GROUP + """
                 and a.deleted_at is null and a.suspended_at is null and not exists(
                     select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=a.id)
                         or (b.blocked_id=:viewer and b.blocker_id=a.id)))
@@ -71,15 +79,16 @@ class TemplateDirectory {
             select balances.editions,balances.ratings+changes.ratings as ratings,balances.stars+changes.stars as stars
             from balances cross join changes
             """;
+    private static final String CARD_JOINS = AUTHORS + CARD_DELTAS + """
+            left join template_interactions mine on mine.account_id=:viewer and mine.template_id=t.id
+            """;
     private static final String SUMMARY = """
             t.id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,
             """ + RATING_COUNT + " as rating_count," + STAR_SUM + " as star_sum," + """
             t.use_count,t.favourite_count+coalesce(d.favourites,0) as favourite_count,
             t.owner_id=:viewer as owned,
             (select c.id from moderation_visible_templates c where c.owner_id=:viewer and c.source_id=t.id and c.borrowed) private_copy,
-            exists(select 1 from template_favourites f where f.template_id=t.id and f.account_id=:viewer) favourited,
-            exists(select 1 from template_saves s where s.template_id=t.id and s.account_id=:viewer) saved,
-            (select r.stars from template_ratings r where r.template_id=t.id and r.account_id=:viewer) my_rating,
+            coalesce(mine.favourite,false) favourited, coalesce(mine.saved,false) saved, mine.stars my_rating,
             array(select m.tag_id from template_tag_memberships m where m.template_id=t.id order by slot) tags
             """;
     private final JdbcClient jdbc;
@@ -141,8 +150,8 @@ class TemplateDirectory {
         String from = " from moderation_visible_templates t " + (handle.isEmpty() ? AUTHORS : "");
         var eligibility = new StringBuilder(" where t.listed and ")
                 .append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
-        if (order == TemplateSort.rated) eligibility.append(" and exists(select 1 from template_ratings r where r.template_id=t.id) ");
-        if (favourites) eligibility.append(" and exists(select 1 from template_favourites f where f.account_id=:viewer and f.template_id=t.id)");
+        if (order == TemplateSort.rated) eligibility.append(" and exists(select 1 from template_interactions r where r.template_id=t.id and r.stars is not null) ");
+        if (favourites) eligibility.append(" and exists(select 1 from template_interactions f where f.account_id=:viewer and f.template_id=t.id and f.favourite)");
 
         var filter = new StringBuilder();
         for (int i = 0; i < filters.size(); i++) {
@@ -180,7 +189,7 @@ class TemplateDirectory {
             page = selectPage(key, from + eligibility + after, filter.toString(), probe);
         }
 
-        String cards = "select " + SUMMARY + ",page.k from page join moderation_visible_templates t using(id) " + AUTHORS + CARD_DELTAS;
+        String cards = "select " + SUMMARY + ",page.k from page join moderation_visible_templates t using(id) " + CARD_JOINS;
         String sql = "with " + (handle.isEmpty() ? "" : AUTHOR_CTE + ",")
                 + (order == TemplateSort.rated ? "ranking_prior as materialized (" + RANKING_PRIOR + ")," : "")
                 + "page as materialized (" + page + ") ";
@@ -268,10 +277,10 @@ class TemplateDirectory {
     @Transactional
     public PublicTemplate detail(UUID viewer,UUID token) {
         String sql = "select " + SUMMARY + """
-                ,array(select q.prompt from template_questions q where q.template_id=t.id order by q.position) as questions,
+                ,t.prompts as questions,
                 source.name as source_name, source.public_token as source_token
                 from moderation_visible_templates t
-                """ + AUTHORS + CARD_DELTAS + """
+                """ + CARD_JOINS + """
                 left join lateral (
                     select p.name, p.public_token from moderation_visible_templates p
                     join accounts pa on pa.id=p.owner_id and pa.suspended_at is null and pa.deleted_at is null
@@ -290,41 +299,69 @@ class TemplateDirectory {
         }).optional().orElseThrow(TemplateService::unavailable);
     }
 
-    enum Action { SAVE, FAVOURITE, UNFAVOURITE, RATE, UNRATE }
-
     @Transactional
-    public void interact(UUID viewer,UUID token,Action action,Integer stars) {
+    public void patch(UUID viewer, UUID token, boolean saved, Boolean favourite, boolean changeRating, Integer stars) {
         UUID author = access.lockActorAndFindAuthor(viewer, token.toString());
         access.lockSharingPair(viewer, author);
-        var t=jdbc.sql("select t.id,t.owner_id,t.listed from moderation_visible_templates t "+AUTHORS+
-                " where t.public_token=:token and t.visibility='PUBLIC' and "+VISIBLE+" for share of t")
+        var t = jdbc.sql("select t.id,t.owner_id,t.listed from moderation_visible_templates t "
+                + AUTHORS + " where t.public_token=:token and t.visibility='PUBLIC' and " + VISIBLE + " for share of t")
                 .param("viewer",viewer).param("token",token.toString()).query((r,i)->new Target(r.getObject(1,UUID.class),
                         r.getObject(2,UUID.class),r.getBoolean(3))).optional().orElseThrow(TemplateService::unavailable);
-        if (action!=Action.SAVE && !t.listed) throw TemplateService.unavailable();
-        String sql=switch(action) {
-            case SAVE -> "insert into template_saves(account_id,template_id) values(:viewer,:id) on conflict do nothing";
-            case FAVOURITE -> "insert into template_favourites(account_id,template_id) values(:viewer,:id) on conflict do nothing";
-            case UNFAVOURITE -> "delete from template_favourites where account_id=:viewer and template_id=:id";
-            case UNRATE -> "delete from template_ratings where account_id=:viewer and template_id=:id";
-            case RATE -> {
-                if (t.owner.equals(viewer) || !jdbc.sql("select exists(select 1 from template_saves where account_id=:viewer and template_id=:id)")
-                        .param("viewer",viewer).param("id",t.id).query(Boolean.class).single())
-                    throw new ApiFailure(HttpStatus.FORBIDDEN,"RATING_INELIGIBLE","Save another author’s listed template to rate it.");
-                if (stars==null || stars<1 || stars>5) throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_STARS","Choose 1–5 stars.");
-                yield "insert into template_ratings(account_id,template_id,stars) values(:viewer,:id,:stars) on conflict(account_id,template_id) do update set stars=excluded.stars where template_ratings.stars<>excluded.stars";
-            }
-        };
-        var write=jdbc.sql(sql).param("viewer",viewer).param("id",t.id);
-        if (action==Action.RATE) write=write.param("stars",stars);
-        write.update();
+        if (!t.listed && (favourite != null || changeRating)) throw TemplateService.unavailable();
+        if (changeRating && stars != null) {
+            if (t.owner.equals(viewer) || !saved && !jdbc.sql("""
+                    select exists(select from template_interactions where account_id=:viewer and template_id=:id and saved)
+                    """).param("viewer",viewer).param("id",t.id).query(Boolean.class).single())
+                throw new ApiFailure(HttpStatus.FORBIDDEN,"RATING_INELIGIBLE","Save another author’s listed template to rate it.");
+            if (stars < 1 || stars > 5) throw invalidStars();
+        }
+        patchInteraction(viewer, t.id, saved, favourite, changeRating, stars);
+    }
+
+    private void write(UUID viewer, UUID id, String sql) {
+        jdbc.sql(sql).param("viewer", viewer).param("id", id).update();
+    }
+
+    private void patchInteraction(UUID viewer, UUID id, boolean saved, Boolean favourite, boolean changeRating, Integer stars) {
+        // Positive writes can race a copy, save or favourite. Preserve every field the caller omitted.
+        if (saved || Boolean.TRUE.equals(favourite) || changeRating && stars != null) {
+            jdbc.sql("""
+                    insert into template_interactions as i(account_id,template_id,saved,favourite,stars)
+                    values(:viewer,:id,:saved,coalesce(cast(:favourite as boolean),false),cast(:stars as smallint))
+                    on conflict(account_id,template_id) do update set
+                        saved=i.saved or excluded.saved,
+                        favourite=coalesce(cast(:favourite as boolean),i.favourite),
+                        stars=case when :changeRating then excluded.stars else i.stars end
+                    where (excluded.saved and not i.saved)
+                        or i.favourite <> coalesce(cast(:favourite as boolean),i.favourite)
+                        or (:changeRating and i.stars is distinct from excluded.stars)
+                    """).param("viewer",viewer).param("id",id).param("saved",saved || changeRating && stars != null)
+                    .param("favourite",favourite).param("changeRating",changeRating).param("stars",changeRating ? stars : null).update();
+            return;
+        }
+        // Removing the final favourite-only receipt must not erase a concurrently acquired save.
+        if (Boolean.FALSE.equals(favourite)) {
+            write(viewer, id, "delete from template_interactions where account_id=:viewer and template_id=:id and not saved");
+        }
+        jdbc.sql("""
+                update template_interactions set favourite=case when :clearFavourite then false else favourite end,
+                    stars=case when :changeRating then null else stars end
+                where account_id=:viewer and template_id=:id and saved
+                    and ((:clearFavourite and favourite) or (:changeRating and stars is not null))
+                """).param("viewer",viewer).param("id",id).param("clearFavourite",Boolean.FALSE.equals(favourite))
+                .param("changeRating",changeRating).update();
+    }
+
+    private static ApiFailure invalidStars() {
+        return new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_STARS","Choose 1–5 stars.");
     }
 
     private record Target(UUID id,UUID owner,boolean listed) {}
 
+    // Live reads include unmerged deltas. Only the single atomic SQL call needs a transaction.
     @Scheduled(fixedDelay=1_000,initialDelay=5_000)
-    @Transactional
     public void compactStats() {
-        jdbc.sql("select compact_template_stats()").query(Integer.class).single();
+        compaction.tick(() -> jdbc.sql("select compact_template_stats()").query(Integer.class).single() > 0);
     }
 
     @Scheduled(fixedDelay=60_000,initialDelay=30_000)

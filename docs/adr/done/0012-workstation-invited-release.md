@@ -9,7 +9,7 @@ Accepted 26 November 2026. The workstation hosts persistent beta accounts and ph
 
 ## Release commands
 
-The operator builds from a clean published checkout on the Linux workstation. Use a fresh output directory per candidate. Prepare the [Android signing inputs](../../runbooks/android-push-release-check.md#private-beta-release), Docker for identity qualification, and local Podman and Skopeo for image export.
+The operator builds from a clean published checkout on the Linux workstation. Use a fresh output directory per candidate. Prepare the [Android signing inputs](../../runbooks/android-push-release-check.md#private-beta-release), Docker with Buildx for identity qualification and image builds, and local Skopeo for upstream image export.
 
 ```sh
 (

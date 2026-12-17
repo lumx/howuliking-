@@ -19,23 +19,65 @@ A signed-out redirect verifies the Cloudflare Access entry point. To check for a
 
 On repeat visits, the browser can reuse fingerprinted Grafana JavaScript and CSS under `/public/build/` for one day. Verify that only successful bundle requests without a response cookie receive `private, max-age=86400, immutable`. Dashboard pages, queries, logs and errors retain `private, no-store`. No shared cache is needed.
 
-The invited Grafana home page opens **Operations → Service overview** by default. The firing-alerts graph shows a zero line while the site rules are evaluating and no alert is firing. It leaves a gap when that evaluation signal is stale. Choose the affected endpoint and time range. The **Workstation dashboards** menu carries that time range into the next dashboard. Dashed orange lines mark thresholds. Check **Firing alerts** for rules that have met their duration and volume requirements. The six standard dashboards show panels for the services configured in the release. A separate GDPR dashboard appears with dedicated privacy workers. Configuring a private node exporter adds a capacity panel comparing the HDD and capped SSD filesystems.
+The invited Grafana home page opens **Operations → Service overview** by default. The firing-alerts graph shows a zero line while the site rules are evaluating and no alert is firing. It leaves a gap when that evaluation signal is stale. Choose the affected endpoint and time range. The **Workstation dashboards** menu carries that time range into the next dashboard. Dashed orange lines mark thresholds. Check **Firing alerts** for rules that have met their duration and volume requirements. Five dashboards cover application services. The existing k3d beta also has one Infrastructure dashboard. Expand **Telemetry pipeline** on the overview for scrape, log, trace and alert delivery health. With dedicated privacy workers, expand **GDPR workers** under **Background jobs** for queue snapshots, age and outcomes. Replace old bookmarks to `site-telemetry` and `site-privacy` after provisioning. Configuring a private node exporter adds a capacity panel comparing the HDD and capped SSD filesystems.
 
 | Folder | Dashboard | Question it answers |
 | --- | --- | --- |
 | Operations | [Service overview](https://howuliking-grafana.zhaveli.com/d/site-overview) | Can the workstation reach the two Cloudflare routes, Kratos, OpenBao, OpenModerate, SeaweedFS and the optional Umami heartbeat? Are credentials ready or alerts firing? What fraction of API responses returned 5xx in the last five minutes? |
+| Operations | [Infrastructure](https://howuliking-grafana.zhaveli.com/d/site-infrastructure) | Are the host collectors fresh, which workloads lack replicas and what changed in Helm? Expand Helm releases, Kubernetes pods and limits, Docker containers or Workstation hardware. |
 | Application | [Requests and dependencies](https://howuliking-grafana.zhaveli.com/d/site-api) | Which HTTP status classes are affected? Compare traffic and p95 latency with photo backlog and dispatch delay. Asynchronous moderation shows pending review age and outcomes. Image checks, SingGuard, OCR and analytics export panels depend on the enabled processing path. |
 | Application | [Databases and connection pools](https://howuliking-grafana.zhaveli.com/d/site-postgres) | Which PostgreSQL database has more sessions or deadlocks? Are Hikari pools saturated, PgDog clients waiting or Redis keys being evicted? |
-| Application | [Push delivery](https://howuliking-grafana.zhaveli.com/d/push-delivery) | Compare the configured replicas with sender scrape health and overdue work. With Firebase enabled, compare provider wait with local batch time, volume and the share of full batches within 500 ms. |
-| Diagnostics | [GDPR workers](https://howuliking-grafana.zhaveli.com/d/site-privacy) | Check each replica’s scrape health and snapshot age before comparing pending jobs, oldest age and outcomes. Snapshot age starts at the first successful sample for the assigned queue. |
+| Application | [Background jobs](https://howuliking-grafana.zhaveli.com/d/push-delivery) | Compare the configured replicas with sender scrape health and overdue work. With Firebase enabled, compare provider wait with local batch time, volume and the share of full batches within 500 ms. |
 | Diagnostics | [Service logs](https://howuliking-grafana.zhaveli.com/d/site-logs) | Which services emitted the selected signal? Compare counts and inspect the matching records on the same screen. |
-| Diagnostics | [Telemetry pipeline](https://howuliking-grafana.zhaveli.com/d/site-telemetry) | Which scrape targets are healthy? Are logs arriving, spans being refused or alert notifications failing? |
 
 The invited profile provisions nine monitoring deployments and six retained HDD claims. Loki stores logs, Prometheus stores metrics, Tempo stores traces, Grafana stores its database, Alertmanager stores silences and notification state, and Alloy stores collection positions. Grafana queries Prometheus, Loki and Tempo. Alertmanager receives firing alerts privately. The invited beta uses a receiver with zero notification integrations. On an upgrade, the file provider retires obsolete dashboards it owned. Grafana may retain an empty legacy folder named **Workstation services**. The fresh installation creates the three folders above.
 
+### OpenBao and credential health
+
+Start on **Operations → Service overview**. The client probe follows the same Kubernetes Service as External Secrets Operator (ESO). When a sealed pod leaves the ready endpoints the client probe can fail without receiving an HTTP status. The chart also probes `openbao-internal`, the headless Service that publishes unready members. Both checks use HTTPS, the site CA and the certificate name `openbao.<namespace>.svc`. Neither requires a token, follows redirects or exposes a public endpoint.
+
+On releases with only the client probe, including beta revision 71, use the [member status check](production-secrets.md#restart-recovery) directly. Check for **OpenBao member HTTP status** to identify the new dashboard configuration.
+
+| Member status | Interpretation and next step |
+| --- | --- |
+| 200 | The member answered normally. If the client probe fails, check Service endpoints, DNS and policy. If only synchronization fails, inspect the store and ESO. |
+| 503 | The member normally reports a seal. Confirm with `bao status` and verify the reason for the seal before recovery. |
+| 501 | The member reports an uninitialized store. Check the namespace and persistent volumes before taking any action. |
+| 0 or no sample | Check the probe scrape, DNS, CA, certificate name and member reachability. This alone does not establish a seal. |
+
+**Credentials needing attention** counts failed resources in the namespace. Expand **Telemetry pipeline → Credential readiness by resource** to find affected names. A Ready condition can outlive a stopped controller. The cluster check separately verifies refresh timestamps. It rejects missing timestamps, ages above 15 minutes and clock skew more than one minute into the future.
+
+The updated rules combine failures from the two OpenBao probes into one critical alert after two minutes. While the client probe explicitly fails, the same namespace’s credential failures stay visible in Grafana without generating a cascade of alerts. Missing probe data alone does not suppress credential failures. After the client path recovers, persistent failures raise one critical alert per namespace after two minutes. Verify fresh synchronization before closing the incident. [December recovery evidence](../adr/done/workstation-release-evidence.md#openbao-recovery-on-17-december-2026)
+
+### Infrastructure on the existing beta
+
+Keep `monitoring.betaInfrastructure=true` only for `howuliking-beta`. The user timer publishes a snapshot every 30 seconds. A small Nginx container beside Prometheus serves exactly one file on pod loopback. The monitoring pod mounts only the dedicated snapshot directory from the host, read-only. It receives no Docker socket, host credentials or Kubernetes API token. The host collector uses the existing workstation tools, Python with psutil, Docker default context, curl, NVIDIA tools and the private site kubeconfig. It reads beta container statistics, pod and workload state, the Kubernetes metrics API and the last ten app releases. Only selected resource names, versions, state and numeric measurements enter the snapshot.
+
+From the checkout on the existing machine, install the collector before enabling the chart input.
+
+```sh
+root="$HOME/.local/share/howuliking-beta/kubernetes"
+install -d -m 755 "$root/volumes/beta-infrastructure"
+install -m 700 scripts/beta-infrastructure "$root/collect-infrastructure"
+install -m 600 config/workstation/howuliking-beta-infrastructure.{service,timer} "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now howuliking-beta-infrastructure.timer
+systemctl --user start howuliking-beta-infrastructure.service
+```
+
+Check the timer’s last run and **Collector health** before acting on resource graphs. The snapshot can remain readable if the producer stops. The stale snapshot alert checks its timestamp. Allow at least two distinct snapshots and scrapes for rates. A GPU runtime mismatch can occur after a host update. The collector can use a matching installed Flatpak NVML runtime for its own NVIDIA process. It leaves the host driver unchanged.
+
+The Docker node includes the nested pods. Do not sum those two layers. CPU and memory ratios appear only where a container has that limit. The OOM panel shows the most recent termination reason and can miss intermediate restarts. A Helm annotation marks a revision observed within two minutes of deployment. Check the history for status and rollbacks. To withdraw, remove the chart input first, then disable the user timer.
+
+### Follow a slow request
+
+On **Requests and dependencies**, expand **Endpoint latency and slow traces**. Use P50, P95 and P99 with route volume to distinguish common delays from a long tail. Latency panel links open server spans lasting at least 750 ms for the selected time range. Expand a slow request log to open its own sampled trace. Status filtering affects the latency charts. Error shares always use all statuses. UNKNOWN can include pre-handler failures.
+
+Expand **Nginx connections and limits** to compare upstream time with request duration. Active connections are sampled at request completion. Bandwidth excludes Grafana requests. A missing limiter series can mean no request used a limit zone. **JVM and worker threads** shows heap, garbage collection, blocked threads, executor occupancy and queued work. On **Databases and connection pools**, compare mean PgDog query time with Hikari connection acquisition time. The query average covers only traffic through PgDog.
+
 ### Diagnose an empty graph
 
-Start with **Telemetry pipeline** and check the affected job, scrape duration and related counters. A zero is a measurement. An empty query can mean no matching traffic, an absent metric or an unavailable data source. For a query error, compare the response status in the panel inspector with a retry before changing instrumentation.
+Start with **Service overview → Telemetry pipeline** and check the affected job, scrape duration and related counters. A zero is a measurement. An empty query can mean no matching traffic, an absent metric or an unavailable data source. For a query error, compare the response status in the panel inspector with a retry before changing instrumentation.
 
 The provisioning check compares Grafana panel IDs and expressions with the installed ConfigMap. It reports dashboard and panel IDs for queries that returned no finite sample or no matching logs under at least one filter. Check the All selection and a longer range before investigating a missing event. The full check requires fresh application scrapes and continuously exported worker and API metrics on each discovered replica. It can pass during an idle period without generating requests or sending a notification.
 
@@ -47,7 +89,7 @@ After an upgrade, compare the installed chart and the API and sender image diges
 
 ### Investigate a Grafana timeout
 
-Record the UTC time and HTTP status. In **Telemetry pipeline**, compare **Grafana origin responses** and **Grafana time to response headers · P95**. In Explore, select Loki and use `{job="nginx"} |= " service=grafana " |= "status=504 "`. Compare the total duration, upstream status, connection time and time to response headers in seconds. A dash indicates a missing upstream measurement. The timing record excludes paths, queries, addresses and credentials.
+Record the UTC time and HTTP status. In **Service overview → Telemetry pipeline**, compare **Grafana origin responses** and **Grafana time to response headers · P95**. In Explore, select Loki and use `{job="nginx"} |= " service=grafana " |= "status=504 "`. Compare the total duration, upstream status, connection time and time to response headers in seconds. A dash indicates a missing upstream measurement. The timing record excludes paths, queries, addresses and credentials.
 
 If no matching origin record appears, check log intake and the tunnel and Access routes for that interval. Compare Grafana's own request and data source timings before changing timeout settings. For repeated Live reconnections, verify an authenticated HTTP 101 upgrade on `/api/live/ws`. The [Grafana reverse proxy guide](https://grafana.com/tutorials/run-grafana-behind-a-proxy/) describes the [WebSocket headers](https://nginx.org/en/docs/http/websocket.html).
 
@@ -63,11 +105,11 @@ The existing beta uses `monitoring.postgresDatabases: [howuliking, kratos]`. Fre
 
 Metrics-server reports current per-pod CPU and memory through `kubectl top pods --containers`. The beta Prometheus scrape configuration collects application and service metrics. Historical per-pod CPU and RAM would require a workload metrics source. The optional private host disk exporter is absent on this installation. Use the read-only filesystem check below for current free capacity. The budget lists every workload’s requests, limits and measured working set. [Workstation resource budget](workstation-resource-budget.md)
 
-Umami keeps product events in its own database and dashboard. For service health, set `production.umamiHealthURL` to a private, reachable `/api/heartbeat` URL. A Compose instance bound to loopback needs a private access-controlled route for the probe. Leave the value empty until available. Check **Push delivery → External phone delivery** for the configured sender mode. Sender health is visible even without deliveries. Provider timing needs dispatch traffic. A gap in the 5xx share or full-batch ratio can mean no matching traffic or missing samples. Check **Telemetry pipeline** before interpreting gaps.
+Umami keeps product events in its own database and dashboard. **Requests and dependencies → Umami export age** measures time since the latest successful reconciliation, including an idle check. A healthy heartbeat alone does not confirm export. Compare failures and primary pool wait before investigating the destination. For service health, set `production.umamiHealthURL` to a private, reachable `/api/heartbeat` URL. A Compose instance bound to loopback needs a private access-controlled route for the probe. Leave the value empty until available. Check **Background jobs → External phone delivery** for the configured sender mode. Sender health is visible even without deliveries. Provider timing needs dispatch traffic. A gap in the 5xx share or full-batch ratio can mean no matching traffic or missing samples. Check **Telemetry pipeline** before interpreting gaps.
 
 ## Private alert inbox
 
-Open **Grafana → Operations → Service overview → Firing alerts** for current and recent firing rules. **Diagnostics → Telemetry pipeline** shows alert counts held by Alertmanager and Prometheus handoff failures. For an alert’s labels, start time and silences, open [Alertmanager](https://howuliking-alertmanager.zhaveli.com) through Cloudflare Access. The loopback connection is available for workstation recovery.
+Open **Grafana → Operations → Service overview → Firing alerts** for current and recent firing rules. **Service overview → Telemetry pipeline** shows alert counts held by Alertmanager and Prometheus handoff failures. For an alert’s labels, start time and silences, open [Alertmanager](https://howuliking-alertmanager.zhaveli.com) through Cloudflare Access. The loopback connection is available for workstation recovery.
 
 ```sh
 kubectl --context k3d-howuliking-beta -n howuliking-beta port-forward --address 127.0.0.1 svc/alertmanager 9093:9093
@@ -78,9 +120,11 @@ Visit [the private inbox](http://127.0.0.1:9093) while that command runs. A rule
 | Signal to start with | When it triggers | First check |
 | --- | --- | --- |
 | Public API, auth or private service probe | Probe fails for 2 minutes, or either required Cloudflare target disappears for 2 minutes | Find the failed service under **Operations → Service overview**. For a public endpoint check the tunnel and origin. |
+| OpenBao service or member unavailable | A check fails or its result disappears for two minutes | Compare [client and member health](#openbao-and-credential-health) before investigating individual credentials. |
+| Credential synchronization failed | At least one failure persists in the namespace for two minutes without a confirmed client outage | Inspect resource readiness and refresh timestamps, then the SecretStore and ESO. |
 | PostgreSQL or Redis unreachable | Exporter reports it cannot reach the service for 2 minutes | Open the database or Redis dashboard and check exporter health and database readiness. |
 | Photo jobs not progressing | More than 8 processing for 10 minutes, or dispatch overdue by more than 120 seconds for 2 minutes | Check the worker, storage and model timings under **Application → Requests and dependencies**. |
-| Prometheus cannot hand off alerts | No discovered Alertmanager for 2 minutes, or delivery errors or queue drops in a 5-minute window that stays positive for 2 minutes | Check **Diagnostics → Telemetry pipeline**, then the Alertmanager Service and pod. A handoff failure can be visible only on the Prometheus side. |
+| Prometheus cannot hand off alerts | No discovered Alertmanager for 2 minutes, or delivery errors or queue drops in a 5-minute window that stays positive for 2 minutes | Check **Service overview → Telemetry pipeline**, then the Alertmanager Service and pod. A handoff failure can be visible only on the Prometheus side. |
 | Rule evaluation failure | A rule group’s failure counter increases within 5 minutes and the condition holds for 1 minute | Port-forward `svc/prometheus 9090:9090` in the same context and inspect the group on `/rules`. |
 
 The live workstation defaults to a dashboard-only receiver. The `app-observability` OpenBao bundle supplies the mounted `alertmanager.yaml` configuration. Keep `production.alertmanagerRoute=dashboard` for the private beta and leave its receiver free of notification integrations.
@@ -147,20 +191,28 @@ Verify dashboard queries over the full retention window under representative loa
 
 ## Read an API burst in Grafana
 
-Open **Application → Requests and dependencies** on the invited workstation or **API and infrastructure** in the synthetic stack. On the invited dashboard, match admission refusals to in-flight requests using the instance and traffic labels. Compare the same instance in **Hikari waiters by replica**. Each gauge reports the value at scrape time. The `lane_limit` reason identifies a saturated read, ballot or ordinary-write lane. The `total_limit` reason identifies the shared per-replica limit. Use **Application → Databases and connection pools** to compare Hikari waiters with PgDog clients waiting. When asynchronous moderation is enabled, **Oldest pending moderation review** shows whether review work is building up. The **Telemetry pipeline** job selector includes the enabled moderation and privacy workers. The admission panels begin showing data when the API publishes the metrics. The production Helm profile samples 10% of API traces through `tracing.sampleRate`, while the synthetic chart defaults to full sampling when trace export is enabled. Successful and failed API request log coverage stays the same.
+Open **Application → Requests and dependencies** on the invited workstation or **API and infrastructure** in the synthetic stack. On the invited dashboard, match admission refusals to in-flight requests using the instance and traffic labels. Compare the same instance in **Hikari waiters by replica**. Each gauge reports the value at scrape time. The `lane_limit` reason identifies a saturated read, ballot or ordinary-write lane. The `total_limit` reason identifies the shared per-replica limit. Use **Application → Databases and connection pools** to compare Hikari waiters with PgDog clients waiting. When asynchronous moderation is enabled, **Oldest pending moderation review** shows whether review work is building up. The **Telemetry pipeline** job selector includes the enabled moderation and privacy workers. The admission panels begin showing data when the API publishes the metrics. The production Helm profile samples 10% of API traces through `tracing.sampleRate`, while the synthetic chart defaults to full sampling when trace export is enabled. Sampling does not affect request logs.
+
+Both v1 and v2 use the same admission metrics. An admission refusal marks the recorded span as an error but skips the completion log to limit noise during overload. Use **API admission refusals** for the rate and reason. A 503 may have no corresponding Loki record. Only traces that pass head sampling reach Alloy.
 
 ## Find an event in Loki
 
-Open **Diagnostics → Service logs**, select one or more log sources, and narrow the time around the incident. **Contains any** filters both panels. The default opens the last hour of API logs. **Matching records** previews the newest 200 matches. The volume graph covers the selected time range. To see more records or search for an exact phrase, a numeric field, or a known request ID, open Grafana Explore, choose Loki, and use LogQL. Narrow the stream and time first, apply a literal line filter next, then parse the remaining records. Request and trace IDs stay in the record body. For a sampled trace still in retention, expand the API or sender record and follow its **Trace** link. [Loki query practices](https://grafana.com/docs/loki/latest/query/bp-query/)
+Open **Diagnostics → Service logs**, select one or more log sources, and narrow the time around the incident. **Contains any** filters both panels. The default searches the last hour across configured sources for warning and failure terms or HTTP 5xx. These are text matches. Select **All** under **Contains any** to include successes, routine lifecycle messages and other statuses. A failure and completion can describe the same request. Use the API metrics for request counts. **Matching records** previews the newest 200 matches. The volume graph covers the selected time range. To see more records or search for an exact phrase, a numeric field, or a known request ID, open Grafana Explore, choose Loki, and use LogQL. Narrow the stream and time first, apply a literal line filter next, then parse the remaining records. Request and trace IDs stay in the record body. For a sampled trace still in retention, expand the API or sender record and follow its **Trace** link. From a Tempo span, open its logs to search API and sender records for the trace ID from two minutes before the span through two minutes after it. Widen the time range for delayed batches. A matching ID can be a sender origin link. Head sampling happens before Alloy, so a missing trace does not rule out an error. [Loki query practices](https://grafana.com/docs/loki/latest/query/bp-query/)
 
 | Investigation | Explore query |
 | --- | --- |
+| API completions over 750 ms | `{job="spring"} \|= "API request completed" \| json \| line_format "{{.message}}" \| regexp "durationMs=(?P<ms>[0-9]+)" \| ms > 750 \| __error__=""` |
+| API retention failures | `{job="spring"} \|= "API retention failed"` |
+| Photo retries | `{job="spring"} \|= "will retry"` |
+| Push provider failures | `{job="notifications"} \|= "Push provider failure"` |
 | API failures | `{job="spring"} \|= "API request failed"` |
 | One known request | `{job="spring"} \|= "REQUEST_ID" \| json \| requestId="REQUEST_ID"` (replace both placeholders) |
 | Upstream errors at Nginx | `{job="nginx"} \|= "status=5" \| logfmt \| status=~"5[0-9]{2}"` |
 | OpenBao or ESO warnings and failures | `{job=~"openbao\|external-secrets"} \|~ "(?i)warn\|err\|fail"` |
 
-Alloy reads allowlisted containers in the application namespace and the scoped ESO release. Nginx emits numeric status, duration and upstream status. API and sender records pass structured allowlists. Other collected container output is reduced to a single severity or lifecycle word before entering Loki. For standalone Umami, an optional journal input selects the web server, database and cleanup worker of one instance. Only a severity or lifecycle word enters Loki. The private OpenBao audit file, general host journal, application PostgreSQL server log and Umami product events remain outside Grafana log search. Cloudflare is monitored with HTTPS probes from the cluster. Use the private host journal for connector troubleshooting.
+For a retention failure, check the table and exception class, then compare the same time window with database and connection pool health. These cleanup tasks run in the API, separate from the privacy workers. The event excludes SQL, row data and exception messages. A later successful cleanup emits no event, so silence alone cannot confirm recovery.
+
+Alloy reads allowlisted containers in the application namespace and the scoped ESO release. Nginx emits response codes, timings, connection and byte counts and a fixed rate limiter state. It excludes paths and client addresses. API and sender records pass structured allowlists. API completions retain the method, route template, response status and elapsed milliseconds. Retry messages identify the failed operation and exception class. Sender durations ending in `_us` are microseconds. A Firebase cooldown records the pause deadline in `blockedUntil`. Zero counts are retained when present. Other collected containers emit a severity or lifecycle word, with fixed phrases for recognized privacy queue and Kratos mail failures. No recipient or queue record is needed to identify the failed step. The [beta signal timer](umami.md#existing-beta-k3d-node) reports Umami service state and fixed log signals. Native Fedora can use the separate journal input. The private OpenBao audit file, general host journal, application PostgreSQL server log and Umami product events remain outside Grafana log search. Cloudflare is monitored with HTTPS probes from the cluster. Use the private host journal for connector troubleshooting.
 
 ## Retention and disk placement
 

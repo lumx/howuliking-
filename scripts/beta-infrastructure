@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Read only beta resource counters. Publish an atomic, bounded Prometheus snapshot."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+import psutil
+
+ROOT = Path.home() / ".local/share/howuliking-beta/kubernetes"
+OUT = ROOT / "volumes/beta-infrastructure"
+NS = "howuliking-beta"
+CTX = "k3d-" + NS
+KUBE = [str(ROOT / "tools/kubectl"), "--kubeconfig", str(ROOT / "kubeconfig"),
+        "--context", CTX, "-n", NS, "get"]
+metrics = []
+
+
+def emit(metric, value, **labels):
+    if any(not re.fullmatch(r"[a-zA-Z0-9._+-]{1,160}", str(v)) for v in labels.values()):
+        raise ValueError("Unexpected resource label")
+    tags = ",".join(f'{key}="{v}"' for key, v in labels.items())
+    metrics.append(f'beta_{metric}{{{tags}}} {float(value)}\n')
+
+
+def read(*cmd, **kwargs):
+    return subprocess.check_output(cmd, timeout=10, stderr=subprocess.DEVNULL, text=True, **kwargs)
+
+
+def quantity(s):
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([a-zA-Z]*)", s)
+    if not m:
+        raise ValueError("Unsupported quantity")
+    return float(m[1]) * {"": 1, "n": 1e-9, "u": 1e-6, "m": .001, "Ki": 1024, "Mi": 2**20,
+                          "Gi": 2**30, "Ti": 2**40, "k": 1000, "M": 1e6, "G": 1e9}[m[2]]
+
+
+def pods():
+    items = json.loads(read(*KUBE, "pods", "-o", "json"))["items"]
+    for pod in items:
+        name = pod["metadata"]["name"]
+        state = pod["status"]
+        if state["phase"] == "Succeeded":
+            continue
+        emit("pod_ready", int(any(c["type"] == "Ready" and c["status"] == "True"
+                                  for c in state.get("conditions", []))), pod=name)
+        for c in state.get("containerStatuses", []):
+            tags = dict(pod=name, container=c["name"])
+            emit("pod_restarts_total", c["restartCount"], **tags)
+            last = c.get("lastState", {}).get("terminated", {})
+            current = c.get("state", {}).get("terminated", {})
+            emit("pod_last_oom", int((current or last).get("reason") == "OOMKilled"), **tags)
+        for c in pod["spec"]["containers"]:
+            for key, value in c.get("resources", {}).get("limits", {}).items():
+                if key in ("cpu", "memory"):
+                    emit("pod_" + key + "_limit", quantity(value), pod=name, container=c["name"])
+    workloads = json.loads(read(*KUBE, "deployments,statefulsets", "-o", "json"))["items"]
+    for item in workloads:
+        tags = dict(workload=item["metadata"]["name"])
+        emit("replicas_desired", item["spec"]["replicas"], **tags)
+        emit("replicas_ready", item["status"].get("readyReplicas", 0), **tags)
+
+
+def usage():
+    data = json.loads(read(*KUBE, "--raw", f"/apis/metrics.k8s.io/v1beta1/namespaces/{NS}/pods"))
+    if not data["items"]:
+        raise ValueError("No pod usage")
+    for item in data["items"]:
+        if time.time() - datetime.fromisoformat(item["timestamp"]).timestamp() > 120:
+            raise ValueError("Stale metrics server")
+        for c in item["containers"]:
+            for key in ("cpu", "memory"):
+                emit("pod_" + key, quantity(c["usage"][key]), pod=item["metadata"]["name"], container=c["name"])
+
+
+def helm():
+    history = json.loads(read(str(ROOT / "tools/helm"), "--kubeconfig", str(ROOT / "kubeconfig"),
+                              "--kube-context", CTX, "-n", NS, "history", "app", "--max", "10", "-o", "json"))
+    for entry in history:
+        emit("helm_release_seconds", datetime.fromisoformat(entry["updated"]).timestamp(),
+             revision=entry["revision"], chart=entry["chart"], status=entry["status"])
+    emit("helm_revision", history[-1]["revision"])
+    emit("helm_failed", int(history[-1]["status"] == "failed"))
+
+
+def docker():
+    names = read("docker", "--context", "default", "ps", "--format", "{{.Names}}").splitlines()
+    selected = [n for n in names if re.fullmatch(
+        r"k3d-howuliking-beta-server-0|howuliking-beta-cloudflared(?:-replica)?|howuliking-umami-beta-(?:db|dashboard|retention|umami)-1", n)]
+    if not selected:
+        raise ValueError("No beta containers")
+    for name in selected:
+        data = json.loads(read("curl", "-fsS", "--unix-socket", "/var/run/docker.sock",
+                               f"http://localhost/containers/{name}/stats?stream=false&one-shot=true"))
+        mem = data["memory_stats"]
+        emit("docker_cpu_seconds_total", data["cpu_stats"]["cpu_usage"]["total_usage"] / 1e9, container=name)
+        emit("docker_memory_bytes", mem["usage"] - mem["stats"].get("inactive_file", 0), container=name)
+        for direction in ("rx", "tx"):
+            emit("docker_network_bytes_total", sum(net[direction + "_bytes"] for net in data["networks"].values()),
+                 container=name, direction=direction)
+        for direction in ("read", "write"):
+            io = data["blkio_stats"]["io_service_bytes_recursive"] or []
+            emit("docker_io_bytes_total", sum(v["value"] for v in io if v["op"].lower() == direction),
+                 container=name, direction=direction)
+
+
+def host():
+    cpu = psutil.cpu_times()
+    for mode in ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"):
+        emit("host_cpu_seconds_total", getattr(cpu, mode), mode=mode)
+    mem = psutil.virtual_memory()
+    emit("host_memory_used_ratio", 1 - mem.available / mem.total)
+    for disk, path in (("system", "/"), ("telemetry", ROOT / "volumes/howuliking-hdd")):
+        stat = psutil.disk_usage(path)
+        emit("disk_free_bytes", stat.free, disk=disk)
+        emit("disk_capacity_bytes", stat.total, disk=disk)
+    for name, dev in psutil.disk_io_counters(perdisk=True).items():
+        if re.fullmatch(r"sd[a-z]+|nvme\d+n\d+", name):
+            emit("disk_io_bytes_total", dev.read_bytes, disk=name, direction="read")
+            emit("disk_io_bytes_total", dev.write_bytes, disk=name, direction="write")
+    for name, net in psutil.net_io_counters(pernic=True).items():
+        if re.fullmatch(r"(?:en|wl|eth)[a-zA-Z0-9]+", name):
+            emit("host_network_bytes_total", net.bytes_recv, device=name, direction="rx")
+            emit("host_network_bytes_total", net.bytes_sent, device=name, direction="tx")
+
+
+def temperature():
+    values = [int(f.with_name(f.name.replace("label", "input")).read_text()) for f in
+              Path("/sys/class/hwmon").glob("hwmon*/temp*_label") if f.read_text().strip() in ("Tdie", "Package id 0")]
+    emit("cpu_temperature_celsius", max(values) / 1000)
+
+
+def gpu():
+    env = os.environ.copy()
+    # Use the installed matching NVML runtime if a newer driver awaits a reboot.
+    version = re.search(r"Module for x86_64\s+([0-9.]+)", Path("/proc/driver/nvidia/version").read_text())
+    if version and not Path("/usr/lib64/libnvidia-ml.so." + version[1]).exists():
+        runtime = Path("/var/lib/flatpak/runtime/org.freedesktop.Platform.GL.nvidia-" + version[1].replace(".", "-"))
+        library = next(runtime.glob("x86_64/*/active/files/lib/libnvidia-ml.so.1"), None)
+        if library:
+            env["LD_LIBRARY_PATH"] = str(library.parent)
+    for row in read("nvidia-smi", "--query-gpu=index,utilization.gpu,temperature.gpu,memory.used,memory.total",
+                    "--format=csv,noheader,nounits", env=env).splitlines():
+        index, util, temp, used, total = row.split(", ")
+        emit("gpu_utilization_ratio", float(util)/100, gpu=index)
+        emit("gpu_temperature_celsius", temp, gpu=index)
+        emit("gpu_memory_ratio", float(used)/float(total), gpu=index)
+
+
+def main():
+    for source in (host, temperature, gpu, docker, pods, usage, helm):
+        offset = len(metrics)
+        try:
+            source()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError, ZeroDivisionError) as error:
+            del metrics[offset:]
+            print(source.__name__, type(error).__name__)
+        emit("source_up", int(len(metrics) > offset), source=source.__name__)
+    emit("snapshot_seconds", time.time())
+    temp = OUT / ".metrics.tmp"
+    temp.write_text("".join(metrics))
+    temp.chmod(0o644)
+    temp.replace(OUT / "metrics")
+
+
+if __name__ == "__main__":
+    main()

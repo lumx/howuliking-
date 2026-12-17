@@ -26,10 +26,10 @@ These commands operate on the existing k3d release in `howuliking-beta`. Use its
 
 - [x] Select the admission target by context and namespace. On 29 November `python3 scripts/test-workstation-admission.py` passed six offline command and origin fixtures. They covered open and close in `howuliking-beta`, the packaged `howuliking-live` default, an ineligible release, a failed write and a policy that failed to propagate. Earlier disposable Kubernetes and Kratos runs verified projection and rejection of both a pending and a fresh registration after closing. [Admission helper](../../../scripts/workstation-admission) · [Regression checks](../../../scripts/test-workstation-admission.py) · [Recorded integration checks](../done/workstation-release-evidence.md#store-profile-and-admission-rehearsal)
 
-The operator owns one ConfigMap, `app-public-registration`, outside the Helm release. Only the presence of its `open` file enables registration. The optional directory mount gives Nginx the new policy on Kubernetes’ next projection update. Each native flow start and submission checks it. The sign-in screen reads the same policy on focus and foreground, and defaults to invitation-only if the request fails. Login stays available in either state. [Kubernetes ConfigMap propagation](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
+The operator owns one ConfigMap, `app-public-registration`, outside the Helm release. The public profile requires a qualified marker issued with [release-bound admission evidence](../../runbooks/releases.md#public-admission). Invited releases ignore the marker. The optional directory mount gives Nginx the new policy on Kubernetes’ next projection update. Each native flow start and submission checks it. The sign-in screen reads the same policy on focus and foreground, and defaults to invitation-only if the request fails. Login stays available in either state. [Kubernetes ConfigMap propagation](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
 
 ```sh
-./workstation-admission open --context "$APP_CONTEXT" --namespace howuliking-beta
+./workstation-admission open --context "$APP_CONTEXT" --namespace howuliking-beta --evidence "$PRIVATE_INPUT_DIR/public-admission.json"
 ./workstation-check public --admission open --rehearsal-cert "$APK_SHA256_FINGERPRINT" --play-cert "$PLAY_CERT"
 ```
 

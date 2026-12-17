@@ -15,9 +15,9 @@ import app.howuliking.generated.model.MediaUploadKind;
 import app.howuliking.generated.model.MediaUploadStatus;
 import app.howuliking.generated.model.MediaUploadStatus.StatusEnum;
 import app.howuliking.generated.model.ModerationPhotoEvidence;
-import app.howuliking.generated.model.PublishRoundRequest;
-import app.howuliking.generated.model.QueuedRoundInput;
+import app.howuliking.rounds.RoundMapper;
 import app.howuliking.generated.model.RecipientSelection;
+import app.howuliking.generated.model.QueuedRoundInput;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import app.howuliking.rounds.RoundService;
 import app.howuliking.rounds.RoundText;
@@ -133,7 +133,7 @@ class MediaUploads {
                 }
                 var audience = roundInput == null ? Set.<UUID>of()
                         : Set.copyOf(rounds.queuedAudience(owner, roundInput.getTitle(), roundInput.getQuestions(),
-                                roundInput.getRecipients(), roundInput.getAudienceConfirmed()));
+                                RoundMapper.audience(roundInput.getRecipients()), roundInput.getAudienceConfirmed()));
                 jdbc.sql("update media_uploads set payload = cast(:payload as jsonb) where id = :id")
                         .param("id", id).param("payload", json.writeValueAsString(new Payload(input, audience))).update();
             }
@@ -143,17 +143,16 @@ class MediaUploads {
 
     private static void normalizeRound(QueuedRoundInput round) {
         if (round == null) return;
-        var selection = round.getRecipients();
-        if (selection.getFriendIds().stream().anyMatch(id -> id == null)
-                || selection.getGroupIds().stream().anyMatch(id -> id == null)) {
+        try {
+            var audience = RoundMapper.audience(round.getRecipients());
+            round.setRecipients(new RecipientSelection(audience.friendIds(), audience.groupIds()));
+        } catch (ApiFailure invalidAudience) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND", "Check your questions and audience.");
         }
         var text = new RoundText(round.getTitle(), round.getQuestions());
         if (round.getClosesAt() != null) round.setClosesAt(round.getClosesAt().withOffsetSameInstant(ZoneOffset.UTC));
         round.setTitle(text.title());
         round.setQuestions(text.questions());
-        round.setRecipients(new RecipientSelection(selection.getFriendIds().stream().distinct().sorted().toList(),
-                selection.getGroupIds().stream().distinct().sorted().toList()));
     }
 
     // Preserve the fingerprint of queued reservations made by older clients.
@@ -290,10 +289,7 @@ class MediaUploads {
         var intention = payload.input().getRound();
         UUID roundId = null;
         if (intention != null) {
-            var request = new PublishRoundRequest(intention.getTitle(), claim.token(),
-                    intention.getQuestions(), intention.getRecipients()).sourceEditionId(intention.getSourceEditionId())
-                    .measurementRevision(intention.getMeasurementRevision()).closesAt(intention.getClosesAt())
-                    .votingDurationMinutes(intention.getVotingDurationMinutes());
+            var request = RoundMapper.queued(intention, claim.token());
             var round = rounds.publishQueued(claim.owner(), intention.getPublishKey(), request, payload.audience());
             if (!claim.token().equals(round.getAssetId())) {
                 throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH", "This round was already sent.");

@@ -58,16 +58,18 @@ jest.doMock("@howuliking/api-client", () => {
   class DiscoveryApi {
       searchListings(params) { return fixture.search(params.cursor, params); }
       getTemplateAuthorStats({ username }) { return fixture.stats(username); }
-      rateTemplate({ templateStars }) { return fixture.rate(templateStars.stars); }
-      removeTemplateRating() { return fixture.rate(undefined); }
-      favouriteTemplate({ shareId }) { return fixture.favourite(shareId, true); }
-      unfavouriteTemplate({ shareId }) { return fixture.favourite(shareId, false); }
+    }
+  class TemplateEditsApi {
+      updateTemplateInteraction({ shareId, templateInteraction: change }) {
+        if ('stars' in change) return fixture.rate(change.stars ?? undefined);
+        return fixture.favourite(shareId, change.favourite);
+      }
     }
   class TemplatesApi {
       getPublicTemplate({ shareId }) { return fixture.read ? fixture.read(shareId) : { listing: fixture.current, questions: ['Sound?'] }; }
     }
   class ModerationApi {}
-  return { DiscoveryApi, TemplatesApi, ModerationApi };
+  return { DiscoveryApi, TemplateEditsApi, TemplatesApi, ModerationApi };
 });
 jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => fixture.currentSession !== false }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: error => ({ message: error.message, status: error.status }) }));

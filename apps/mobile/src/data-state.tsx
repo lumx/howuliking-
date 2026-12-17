@@ -90,7 +90,7 @@ export function DataProvider({ children }: PropsWithChildren) {
       return;
     }
     if (!sessionId) throw new Error('Your session expired. Please sign in again.');
-    await api.clients(sessionId).groups.editGroupMembers({ id, groupChanges: { name, add, remove } });
+    await api.editGroup(id, name, add, remove, sessionId);
   };
 
   const deleteGroup = async (id: string) => {

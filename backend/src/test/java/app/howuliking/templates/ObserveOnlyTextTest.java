@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.generated.model.PublishRoundRequest;
+import app.howuliking.rounds.RoundMapper;
 import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.rounds.RoundService;
 import org.junit.jupiter.api.Test;
@@ -42,8 +43,8 @@ class ObserveOnlyTextTest {
                     '{"version":1,"mode":"observe","variants":{"main":{"openModerate":{"outcome":"flag"}},"thumbnail":{"sameAs":"main"}}}'::jsonb)
                 """)
                 .param("asset", asset).param("host", host).update();
-        var request = new PublishRoundRequest("FIXTURE–phrase", asset, List.of("Which?"),
-                new RecipientSelection(List.of(guest), List.of()));
+        var request = RoundMapper.publish(new PublishRoundRequest("FIXTURE–phrase", asset, List.of("Which?"),
+                new RecipientSelection(List.of(guest), List.of())));
         String key = UUID.randomUUID().toString();
         assertThatThrownBy(() -> rounds.publish(host, key, request)).isInstanceOf(ApiFailure.class);
         jdbc.sql("insert into friendships(user_id,friend_id) values (:host,:guest)")
@@ -65,17 +66,17 @@ class ObserveOnlyTextTest {
     void observesSharedTemplateIncludingRetainedDescriptionAndClearsOnWithdrawal() {
         UUID host = account();
         var draft = templates.create(host, new TemplateRequest("Draft", "Fixture phrase", List.of("First?"),
-                null, null, "PRIVATE"), null);
+                null, null, TemplateVisibility.PRIVATE), null);
         var active = jdbc.sql("""
                 select text_moderation_result->>'outcome' from templates where id=:id and text_moderation_at is not null
                 """).param("id", draft.id()).query(String.class);
         assertThat(active.optional()).isEmpty();
-        var shared = templates.publish(host, draft.id());
+        var shared = templates.visibility(host, draft.id(), TemplateVisibility.LINK, draft.editRevision());
         assertThat(active.single()).isEqualTo("flag");
         var stamp = jdbc.sql("select text_moderation_at from templates where id=:id")
                 .param("id", draft.id()).query(OffsetDateTime.class);
         var observed = stamp.single();
-        templates.publish(host, draft.id());
+        templates.visibility(host, draft.id(), TemplateVisibility.LINK, draft.editRevision());
         var tagged = templates.update(host, draft.id(), new TemplateRequest("Draft", null, List.of("First?"),
                 Set.of("games"), null, null), shared.editRevision());
         assertThat(stamp.single()).isEqualTo(observed);
@@ -83,10 +84,10 @@ class ObserveOnlyTextTest {
                 null, null, null), tagged.editRevision());
         assertThat(active.single()).isEqualTo("flag");
         assertThat(stamp.single()).isAfter(observed);
-        templates.update(host, draft.id(), new TemplateRequest("Edit", "Permitted", List.of("Second?"),
+        var permitted = templates.update(host, draft.id(), new TemplateRequest("Edit", "Permitted", List.of("Second?"),
                 null, null, null), edited.editRevision());
         assertThat(active.single()).isEqualTo("allow");
-        templates.unpublish(host, draft.id());
+        templates.visibility(host, draft.id(), TemplateVisibility.PRIVATE, permitted.editRevision());
         assertThat(active.optional()).isEmpty();
     }
 
@@ -94,11 +95,11 @@ class ObserveOnlyTextTest {
     @ExtendWith(OutputCaptureExtension.class)
     void logsOnlyAfterAnObservationCommits(CapturedOutput output) {
         UUID owner = account();
-        var invalid = new TemplateRequest("Fixture phrase", null, List.of("First?"), null, null, "LISTED");
+        var invalid = new TemplateRequest("Fixture phrase", null, List.of("First?"), null, null, TemplateVisibility.LISTED);
         assertThatThrownBy(() -> templates.create(owner, invalid, null)).isInstanceOfSatisfying(ApiFailure.class,
                 failure -> assertThat(failure.code()).isEqualTo("DESCRIPTION_REQUIRED"));
         assertThat(output.getAll()).doesNotContain("Moderation observation recorded");
-        templates.create(owner, new TemplateRequest("Fixture phrase", null, List.of("First?"), null, null, "LINK"), null);
+        templates.create(owner, new TemplateRequest("Fixture phrase", null, List.of("First?"), null, null, TemplateVisibility.LINK), null);
         assertThat(output.getAll()).contains("Moderation observation recorded");
     }
 

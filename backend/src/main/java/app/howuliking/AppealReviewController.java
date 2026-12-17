@@ -15,9 +15,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class AppealReviewController implements AppealReviewApi {
     private final AppealReviews reviews;
-    private final ModerationController moderation;
+    private final ModerationAccess moderation;
 
-    AppealReviewController(AppealReviews reviews, ModerationController moderation) {
+    AppealReviewController(AppealReviews reviews, ModerationAccess moderation) {
         this.reviews = reviews;
         this.moderation = moderation;
     }

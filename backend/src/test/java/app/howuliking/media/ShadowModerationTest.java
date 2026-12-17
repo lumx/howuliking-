@@ -38,6 +38,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doReturn;
@@ -198,8 +199,8 @@ class ShadowModerationTest {
         UUID owner = UUID.randomUUID();
         account(owner, "template_owner");
         jdbc.sql("""
-                insert into templates(owner_id,name,visibility,public_token) values
-                (:id,'Private fixture','PRIVATE',null),(:id,'Public fixture','PUBLIC',gen_random_uuid()::text)
+                insert into templates(prompts,owner_id,name,visibility,public_token) values
+                (array['Sound'],:id,'Private fixture','PRIVATE',null),(array['Sound'],:id,'Public fixture','PUBLIC',gen_random_uuid()::text)
                 """).param("id", owner).update();
         for (int revision = 1; revision <= 2; revision++) {
             if (revision == 2) jdbc.sql("update templates set name='Public revision',updated_at=now() where visibility='PUBLIC'").update();
@@ -218,7 +219,7 @@ class ShadowModerationTest {
         UUID owner = UUID.randomUUID();
         account(owner, "outage_owner");
         reply.set("unavailable");
-        jdbc.sql("insert into templates(owner_id,name,visibility,public_token) values(:id,'Example','PUBLIC',gen_random_uuid()::text)")
+        jdbc.sql("insert into templates(prompts,owner_id,name,visibility,public_token) values(array['Sound'],:id,'Example','PUBLIC',gen_random_uuid()::text)")
                 .param("id", owner).update();
         for (int attempt = 1; attempt <= 3; attempt++) {
             templates.observeOne();
@@ -246,7 +247,7 @@ class ShadowModerationTest {
         var auth = jwt().jwt(t -> t.subject(MODERATOR.toString()).claim("aal","aal2").claim("sid",MODERATOR.toString())
                 .claim("email","operator@example.test"));
         http.perform(get("/v1/moderation/reports/page").with(auth)).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
-        http.perform(get("/v1/moderation/reports").with(auth)).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/moderation/reports/page").with(auth)).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         insert.param("who", second).param("target", target).update();
         http.perform(get("/v1/moderation/reports/page").with(auth)).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(3));
         jdbc.sql("update reports set created_at=now()-interval '91 days' where reporter_id=:id").param("id", second).update();

@@ -1,0 +1,20 @@
+# Local synthetic runs only. The standalone migrator owns DDL outside tests.
+spring:
+  config:
+    activate:
+      on-profile: "local & !deployed"
+  datasource:
+    url: ${RATING_REWRITE_JDBC_URL}
+    hikari:
+      schema: howuliking_v2
+      connection-init-sql: >-
+        do $$ begin
+          if current_database()='howuliking_live' or to_regnamespace('howuliking') is not null then
+            raise exception 'Rewrite requires a separate database';
+          end if;
+        end $$;
+  flyway:
+    schemas: howuliking_v2
+    default-schema: howuliking_v2
+    locations: classpath:db/migration,classpath:db/rewrite
+    clean-disabled: true

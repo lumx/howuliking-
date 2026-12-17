@@ -21,19 +21,17 @@ class AccountErasureJobs {
     private final PrivacyMedia media;
     private final StagingCleanup staging;
     private final IdentityAdmin authAdmin;
-    private final PrivacyRequests requests;
     private final PrivacyMail mail;
     private final String privacyPage;
     private final BetaTelemetry telemetry;
 
     AccountErasureJobs(JdbcClient jdbc, AccountDatabaseErasure database, PrivacyMedia media, StagingCleanup staging, IdentityAdmin authAdmin,
-            PrivacyRequests requests, PrivacyMail mail, BetaTelemetry telemetry, @Value("${rating.public-url}") String publicUrl) {
+            PrivacyMail mail, BetaTelemetry telemetry, @Value("${rating.public-url}") String publicUrl) {
         this.jdbc = jdbc;
         this.database = database;
         this.media = media;
         this.staging = staging;
         this.authAdmin = authAdmin;
-        this.requests = requests;
         this.mail = mail;
         this.privacyPage = publicUrl.replaceFirst("/+$", "") + "/privacy";
         this.telemetry = telemetry;
@@ -58,11 +56,10 @@ class AccountErasureJobs {
                 log.info("Account deletion cleanup started (attemptId={})", attempt);
                 staging.cleanDeleted(account);
                 purgeDeletedUploadReceipts(account);
-                if (!media.removeAccountObjectBatch(account, attempt) || cleanupPending(account)) {
+                if (!media.removeAccountObjectBatch(account, attempt) || !prepareIdentityDeletion(account, attempt)) {
                     defer(account, attempt, 30);
                     continue;
                 }
-                if (!prepareReceipt(account, attempt)) continue;
                 authAdmin.delete(account);
                 if (completeDeletion(account, attempt)) {
                     telemetry.count("rating.privacy.jobs", "erasure_completed");
@@ -98,23 +95,22 @@ class AccountErasureJobs {
     private void defer(UUID account, UUID attempt, int seconds) {
         jdbc.sql("""
                 update account_deletions set cleanup_claim=null, next_attempt_at=now()+:seconds * interval '1 second'
-                where account_id=:account and cleanup_claim=:attempt
+                where account_id=:account and cleanup_claim=:attempt and next_attempt_at>now()
                 """).param("account", account).param("attempt", attempt).param("seconds", seconds).update();
     }
 
-    private boolean cleanupPending(UUID account) {
-        return jdbc.sql("select exists(select 1 from media_uploads where owner_id=:account)")
-                .param("account", account).query(Boolean.class).single() || requests.hasPendingObjects(account);
-    }
-
-    private boolean prepareReceipt(UUID account, UUID attempt) {
-        if (!mail.configured()) return true;
+    // Check ownership and both cleanup queues in one snapshot, even when email is disabled.
+    boolean prepareIdentityDeletion(UUID account, UUID attempt) {
         var ticket = jdbc.sql("""
                 select completion_email is not null
                 from account_deletions where account_id=:account and cleanup_claim=:attempt and next_attempt_at>now()
+                    and completed_at is null and not database_pending
+                    and not exists (select from media_uploads where owner_id=:account)
+                    and not exists (select from data_exports e join data_export_objects o on o.export_id=e.id
+                        where e.account_id=:account)
                 """).param("account", account).param("attempt", attempt).query(Boolean.class).optional();
         if (ticket.isEmpty()) return false;
-        if (ticket.get()) return true;
+        if (ticket.get() || !mail.configured()) return true;
         String recipient = authAdmin.verifiedEmail(account).orElse(null);
         // Persist before deleting the identity so a crash after the provider accepts the deletion can retry.
         return jdbc.sql("""
@@ -122,6 +118,25 @@ class AccountErasureJobs {
                 where account_id=:account and cleanup_claim=:attempt and next_attempt_at>now()
                 """).param("account", account).param("attempt", attempt)
                 .param("recipient", recipient, java.sql.Types.VARCHAR).update() == 1;
+    }
+
+    void purgeExpiredFriendLinks() {
+        // Independent limits keep a backlog of unused links from starving measured acceptances.
+        jdbc.sql("""
+                with expired as (
+                    select token_hash from friend_links
+                    where expires_at <= now() and (not collection_enabled or accepted_at is null)
+                    order by expires_at, token_hash limit 250 for update skip locked
+                ), measured as (
+                    select token_hash from friend_links
+                    where collection_enabled and accepted_at is not null
+                      and accepted_at < now() - interval '90 days' and expires_at <= now()
+                    order by accepted_at, token_hash limit 250 for update skip locked
+                )
+                delete from friend_links where token_hash in (
+                    select token_hash from expired union all select token_hash from measured
+                )
+                """).update();
     }
 
     void purgeDeletedUploadReceipts() {
@@ -145,7 +160,7 @@ class AccountErasureJobs {
         return jdbc.sql("""
                 update account_deletions set completed_at=now(), cleanup_claim=null,
                     email_after=case when completion_email is not null then now() end
-                where account_id=:account and cleanup_claim=:attempt
+                where account_id=:account and cleanup_claim=:attempt and next_attempt_at>now()
                 """).param("account", account).param("attempt", attempt).update() == 1;
     }
 

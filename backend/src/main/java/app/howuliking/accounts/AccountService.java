@@ -1,13 +1,15 @@
 package app.howuliking.accounts;
 
+import java.util.Optional;
 import java.util.UUID;
 
+import app.howuliking.RequestFailures;
 import app.howuliking.ApiFailure;
+import app.howuliking.CurrentAccount;
 import app.howuliking.StoreReview;
 import app.howuliking.media.ReviewEvents;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -28,8 +30,9 @@ public class AccountService {
         this.jdbc = jdbc;
     }
 
-    public UUID accountId(Jwt token) {
-        UUID accountId = subjectId(token);
+    public UUID ensureCurrentAccount() {
+        Jwt token = CurrentAccount.jwt();
+        UUID accountId = CurrentAccount.id();
         String subject = token.getSubject();
         // Kratos owns email addresses. Requests look up the stable subject and initialize it once.
         if (!Boolean.TRUE.equals(jdbc.queryForObject(
@@ -42,18 +45,6 @@ public class AccountService {
         return accountId;
     }
 
-    private static UUID subjectId(Jwt token) {
-        String subject = token.getSubject();
-        if (subject == null || subject.isBlank()) {
-            throw new IllegalArgumentException("Token subject is required");
-        }
-        try {
-            return UUID.fromString(subject);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Token subject must be a UUID", e);
-        }
-    }
-
     private static String initialName(Jwt token) {
         String name = token.getClaimAsString("name");
         if (name == null || name.isBlank()) {
@@ -62,18 +53,22 @@ public class AccountService {
         return name == null ? "" : name.substring(0, Math.min(name.length(), 80));
     }
 
-    public AccountProfile profile(UUID id) {
-        try {
-            return jdbc.queryForObject("""
-            select id, username, display_name, case when moderation_asset_visible(avatar_id) then avatar_id end as avatar_id, accepted_terms_version
-            from active_profiles where id = ?
-            """, (rs, n) -> new AccountProfile(
-                rs.getObject("id", UUID.class), rs.getString("username"), rs.getString("display_name"),
-                rs.getObject("avatar_id", UUID.class),
-                rs.getInt("accepted_terms_version")), id);
-        } catch (EmptyResultDataAccessException e) {
-            throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
-        }
+    public AccountProfile currentProfile() {
+        return profile(CurrentAccount.id()).orElseThrow(() -> {
+            // First contact still creates the account before the client starts onboarding.
+            ensureCurrentAccount();
+            return RequestFailures.profileRequired();
+        });
+    }
+
+    private Optional<AccountProfile> profile(UUID id) {
+        return jdbc.query("""
+                select id, username, display_name, case when moderation_asset_visible(avatar_id) then avatar_id end as avatar_id,
+                    accepted_terms_version
+                from active_profiles where id = ?
+                """, (rs, n) -> new AccountProfile(
+                    rs.getObject("id", UUID.class), rs.getString("username"), rs.getString("display_name"),
+                    rs.getObject("avatar_id", UUID.class), rs.getInt("accepted_terms_version")), id).stream().findFirst();
     }
 
     public void acceptTerms(UUID id, int version) {
@@ -84,6 +79,10 @@ public class AccountService {
             update accounts set accepted_terms_version = ?, accepted_terms_at = now()
             where id = ? and deleted_at is null and suspended_at is null and accepted_terms_version <> ?
             """, version, id, version);
+    }
+
+    public UUID requireCurrentTerms() {
+        return requireTerms(CurrentAccount.id());
     }
 
     public UUID requireTerms(UUID id) {
@@ -123,7 +122,7 @@ public class AccountService {
             throw new ApiFailure(HttpStatus.CONFLICT, "USERNAME_TAKEN", "That username is already taken.");
         }
         if (request.avatarId() != null) reviews.enqueue("AVATAR", request.avatarId(), 1, id);
-        return profile(id);
+        return profile(id).orElseThrow(RequestFailures::profileRequired);
     }
 
     private boolean ownsAvatar(UUID account, UUID avatar) {

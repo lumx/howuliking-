@@ -44,7 +44,9 @@ def render_origin():
         "--set-string", "production.observabilityAccess.grafanaHost=grafana.edge.test",
         "--set-string", "production.observabilityAccess.team=test-team",
         "--set-string", "production.observabilityAccess.audience=" + "a" * 64,
-        "--set", "production.deferModeration=true",
+        "--set", "production.publicAdmission=true,production.redisTls=true,production.alertmanagerRoute=staffed",
+        "--set", "privateBetaModeration.singleOwner=false,privateBetaModeration.observeOnly=false",
+        "--set", "asyncModeration.enabled=true,asyncModeration.autoRemove=true",
         "--set", "production.secretsOnly=false",
         "--set", "production.crashReporting.enabled=true",
         "--set", "production.crashReporting.projectIDs={42,77}",
@@ -99,7 +101,7 @@ def check_log_privacy(nginx_conf, template):
         "access_log": {"off", "/dev/stdout beta_status", "/dev/stdout grafana_status"},
         "error_log": {"/dev/null", "/dev/stderr emerg"},
         "log_format": {
-            "beta_status 'status=$status duration=$request_time upstream=$upstream_status'",
+            "beta_status 'status=$status duration=$request_time upstream=$upstream_status connect=$upstream_connect_time response=$upstream_response_time active=$connections_active sent=$bytes_sent received=$request_length limiter=$limit_req_status'",
             "grafana_status 'status=$status duration=$request_time upstream=$upstream_status ' "
             "'service=grafana connect=$upstream_connect_time header=$upstream_header_time'",
         },
@@ -167,7 +169,7 @@ def main():
         add_header Cache-Control "public, max-age=600" always;
         return 401 '{"fixture":"cacheable"}';
     }
-    location = /moderation-console {
+    location ~ ^/(moderation-console|v1/moderation)(/|$) {
         if ($http_cf_access_jwt_assertion = "") { return 401; }
         default_type text/html;
         return 200 "review fixture";
@@ -327,16 +329,32 @@ server {
             ):
                 _, response, _ = fetch(engine, name, "grafana.edge.test", path, code, request_headers=headers)
                 expect_cache(response, cache)
-            denied = ("/v1/moderation", "/v1/moderation/", "/v1/moderation/reports/page")
+            reviewer_api = ("/v1/moderation/", "/v1/moderation/reports/page", "/v1/moderation/appeals",
+                            "/v1/moderation/data-exports", "/v1/moderation/accounts/fixture")
+            public_api = ("/v1/reports", "/v1/me/moderation-decisions", "/v1/me/data-export")
+            for path in (*reviewer_api, "/moderation-console", "/moderation-console/gdpr", "/moderation-console/csrf"):
+                fetch(engine, name, api, path, 404, request_headers=access)
+                fetch(engine, name, review, path, 401)
+                _, headers, _ = fetch(engine, name, review, path, 200, request_headers=access)
+                expect_cache(headers, private)
+            edit_id = "123e4567-e89b-12d3-a456-426614174000"
+            for path in (f"/v2/groups/{edit_id}", f"/v2/templates/{edit_id}/visibility",
+                         f"/v2/public/templates/{edit_id}/interaction"):
+                _, headers, _ = fetch(engine, name, api, path, 200)
+                expect_cache(headers, private)
+                fetch(engine, name, review, path, 404, request_headers=access)
+            for path in ("/v2/moderation/reports", "/v2/groups/invalid", f"/v2/groups/{edit_id}/private"):
+                fetch(engine, name, api, path, 404)
+            for path in public_api:
+                fetch(engine, name, api, path, 200)
+                fetch(engine, name, review, path, 404, request_headers=access)
             links = ("/r/123e4567-e89b-12d3-a456-426614174000", "/f/abcdefgh", "/t/abcdefgh")
             legal = ("/", "/support", "/terms", "/privacy", "/.well-known/apple-app-site-association")
             photo = "/photos/staging/12345678-1234-abcd-0000-123456789abc.jpg"
             signed_photo = photo + "?X-Amz-Signature=" + "a" * 64
             for host, path, status, cache in (
                 (api, "/v1/me", 401, private), (api, "/actuator/health", 404, private),
-                (review, "/moderation-console", 401, private),
-                *((api, path, 404, private) for path in denied),
-                *((review, path, 404, None) for path in (*denied, "/v1/reports")),
+                (api, "/v1/moderation", 404, private), (review, "/v1/moderation", 404, private),
                 *((host, "/moderation-console", 404, None) for host in (api, auth)),
                 *((api, path, 200, private) for path in links),
                 *((api, path, 200, public) for path in legal),

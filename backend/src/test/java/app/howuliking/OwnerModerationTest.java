@@ -9,10 +9,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Date;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
@@ -20,17 +17,6 @@ import java.util.concurrent.Executors;
 import app.howuliking.generated.model.ModerationFlagPage;
 import app.howuliking.generated.model.ModerationFlagTargetType;
 import app.howuliking.generated.model.ReportReview;
-import com.nimbusds.jose.JOSEException;
-import com.nimbusds.jose.JWSAlgorithm;
-import com.nimbusds.jose.JWSHeader;
-import com.nimbusds.jose.crypto.RSASSASigner;
-import com.nimbusds.jose.jwk.JWKSet;
-import com.nimbusds.jose.jwk.RSAKey;
-import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
-import com.nimbusds.jwt.JWTClaimsSet;
-import com.nimbusds.jwt.SignedJWT;
-import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,8 +25,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -56,34 +40,9 @@ import tools.jackson.databind.ObjectMapper;
         "rating.moderation.web.email=owner@example.test", "rating.moderation.observe-only=true"
 })
 @ActiveProfiles("local")
-class OwnerModerationTest {
+class OwnerModerationTest extends AccessTokenFixture {
     private static final UUID OWNER = UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final UUID AUTHOR = UUID.randomUUID();
-    private static RSAKey accessKey;
-    private static HttpServer accessKeys;
-    private static String issuer;
-    @DynamicPropertySource
-    static void connect(DynamicPropertyRegistry properties) throws Exception {
-        accessKey = new RSAKeyGenerator(2048).keyID("access-fixture").generate();
-        accessKeys = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        accessKeys.createContext("/cdn-cgi/access/certs", exchange -> {
-            try (exchange) {
-                byte[] keys = new JWKSet(accessKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, keys.length);
-                exchange.getResponseBody().write(keys);
-            }
-        });
-        accessKeys.start();
-        issuer = "http://127.0.0.1:" + accessKeys.getAddress().getPort();
-        properties.add("rating.moderation.web.issuer", () -> issuer);
-    }
-
-    @AfterAll
-    static void stopAccessKeys() {
-        if (accessKeys != null) accessKeys.stop(0);
-    }
-
     @Test
     void creatorAppealIsPrivateIdempotentAndReviewerCanRestoreVoting() throws Exception {
         jdbc.sql("update accounts set username='author_test',display_name='Author' where id=:author").param("author",AUTHOR).update();
@@ -97,14 +56,14 @@ class OwnerModerationTest {
                 .andExpect(status().isNoContent());
         UUID report = jdbc.sql("select id from reports where target_id=:id").param("id",round).query(UUID.class).single();
         http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1"))).andExpect(status().isOk());
-        var controller = context.getBean(ModerationController.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",true);
+        var access = context.getBean(ModerationAccess.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(access,"async",true);
         try {
             http.perform(patch("/v1/moderation/reports/{id}",report).with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsString(java.util.Map.of("action","REMOVE","policyReason","Fixture finding"))))
                     .andExpect(status().isNoContent());
         } finally {
-            org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",false);
+            org.springframework.test.util.ReflectionTestUtils.setField(access,"async",false);
         }
         UUID decision = jdbc.sql("select id from moderation_reviews where source_report=:id").param("id",report).query(UUID.class).single();
         String path="/v1/me/moderation-decisions/"+decision;
@@ -223,8 +182,8 @@ class OwnerModerationTest {
                     .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
         }
         UUID report = jdbc.sql("select id from reports where round_photo").query(UUID.class).single();
-        var controller = context.getBean(ModerationController.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",true);
+        var access = context.getBean(ModerationAccess.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(access,"async",true);
         try {
             http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1")))
                     .andExpect(jsonPath("$.items.length()").value(2));
@@ -235,7 +194,7 @@ class OwnerModerationTest {
                     .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
                             java.util.Map.of("action","REMOVE","removeSharedPhoto",true)))).andExpect(status().isNoContent());
         } finally {
-            org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",false);
+            org.springframework.test.util.ReflectionTestUtils.setField(access,"async",false);
         }
         assertThat(jdbc.sql("select count(*) from rounds where not moderation_round_visible(id,asset_id)")
                 .query(Integer.class).single()).isEqualTo(2);
@@ -450,23 +409,12 @@ class OwnerModerationTest {
         }
     }
 
-    private static RequestPostProcessor access(String email, String audience) throws JOSEException {
-        var claims = new JWTClaimsSet.Builder().issuer(issuer).audience(audience).subject("access-owner-fixture")
-                .claim("email", email).claim("type", "app").expirationTime(Date.from(Instant.now().plusSeconds(120))).build();
-        var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(accessKey.getKeyID()).build(), claims);
-        token.sign(new RSASSASigner(accessKey));
-        return request -> {
-            request.addHeader("Cf-Access-Jwt-Assertion", token.serialize());
-            return request;
-        };
-    }
-
     @Test
     void gdprConsoleShowsDeliveryActivityToTheActiveBrowserOwner() throws Exception {
         UUID ready = jdbc.sql("""
-                insert into data_exports (account_id, state, reviewed_at, expires_at, email_sent_at, download_token_hash,
+                insert into data_exports (account_id, state, reviewed_at, expires_at, email_sent_at,
                     first_link_opened_at, completed_downloads, last_downloaded_at)
-                values (:account, 'READY', now(), now()+interval '1 hour', now(), repeat('a',64), now(), 2, now())
+                values (:account, 'READY', now(), now()+interval '1 hour', now(), now(), 2, now())
                 returning id
                 """).param("account", AUTHOR).query(UUID.class).single();
         UUID referral = jdbc.sql("""
@@ -618,6 +566,14 @@ class OwnerModerationTest {
                 .andExpect(status().isConflict())
                 .andExpect(content().string(containsString("CASE-FIXTURE-1")))
                 .andExpect(content().string(containsString("value=\"" + received + "\"")));
+        http.perform(post(path + "/" + caseId + "/amend").with(owner).cookie(cookie).param("_csrf", csrf)
+                        .param("ticket", "CASE-CORRECTED").param("received", received)
+                        .param("reasonTicket", "CORRECTION-1").param("revision", "0"))
+                .andExpect(status().isSeeOther());
+        http.perform(get(path + "/" + caseId).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("CASE-FIXTURE-1")))
+                .andExpect(content().string(containsString("CASE-CORRECTED")))
+                .andExpect(content().string(containsString("CORRECTION-1")));
         http.perform(post(path + "/" + caseId + "/verify").with(owner).cookie(cookie).param("_csrf", csrf)
                         .param("method", "VERIFIED_EMAIL").param("confirmVerification", "true"))
                 .andExpect(status().isSeeOther());
@@ -648,7 +604,7 @@ class OwnerModerationTest {
     @Autowired JdbcClient jdbc;
     @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired ObjectMapper json;
-    @Autowired GdprSupportCaseRetention retention;
+    @Autowired ApiRetention retention;
     MockMvc http;
 
     @BeforeEach
@@ -993,8 +949,8 @@ class OwnerModerationTest {
     @Test
     void editingAFlaggedTemplateInvalidatesAnOpenCase() throws Exception {
         var template = jdbc.sql("""
-                insert into templates(owner_id,name,visibility,public_token,text_moderation_at,text_moderation_result)
-                values (:author,'First revision','PUBLIC',gen_random_uuid()::text,now(),'{"version":1,"outcome":"flag"}')
+                insert into templates(prompts,owner_id,name,visibility,public_token,text_moderation_at,text_moderation_result)
+                values (array['Sound'],:author,'First revision','PUBLIC',gen_random_uuid()::text,now(),'{"version":1,"outcome":"flag"}')
                 returning id
                 """).param("author", AUTHOR).query(UUID.class).single();
         var report = openOnlyFlag();

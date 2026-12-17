@@ -47,11 +47,6 @@ class DataExports {
     private static final CacheControl PRIVATE = CacheControl.noStore().cachePrivate();
     private static final int CONSOLE_PAGE_SIZE = 25;
     private static final int RESEND_COOLDOWN_MINUTES = 5;
-    private static final String VALID_DOWNLOAD_TOKEN = """
-            (e.download_token_hash=:tokenHash or exists (
-                select 1 from data_export_download_tokens t
-                where t.export_id=e.id and t.token_hash=:tokenHash))
-            """;
     private static final String DELIVERY_STATE = """
             case when e.state='READY' and e.expires_at>now() then
                 case when e.email_after is not null then coalesce(e.delivery_issue, 'QUEUED')
@@ -87,14 +82,16 @@ class DataExports {
 
     DataExportStatus latest(UUID owner) {
         if (!enabled()) return new DataExportStatus(StateEnum.UNAVAILABLE);
-        var current = jdbc.sql("""
+        return jdbc.sql("""
                 select id, requested_at, expires_at, email_after, failure_reason, case
                     when state='READY' and expires_at<=now() then 'EXPIRED'
                     when state='REVIEW' and expires_at<=now() then 'CONTACT_SUPPORT'
                     when state in ('QUEUED','REVIEW') then 'PREPARING'
                     else state end as status,
                     %s as delivery_state,
-                    case when cooldown.next_at>now() then cooldown.next_at end as next_resend_at
+                    case when cooldown.next_at>now() then cooldown.next_at end as next_resend_at,
+                    lead(case when requested_at > now() - interval '168 hours' then requested_at + interval '168 hours' end)
+                        over (order by requested_at desc, id desc) as next_request_at
                 from data_exports e cross join lateral (
                     select greatest(e.resend_after, e.email_sent_at + :cooldown * interval '1 minute') as next_at
                 ) cooldown
@@ -113,17 +110,11 @@ class DataExports {
                         status.setExpiresAt(r.getObject("expires_at", OffsetDateTime.class));
                         status.setNextDeliveryAttemptAt(r.getObject("email_after", OffsetDateTime.class));
                         status.setNextResendAt(r.getObject("next_resend_at", OffsetDateTime.class));
+                    } else if (state == StateEnum.EXPIRED) {
+                        status.setNextRequestAt(r.getObject("next_request_at", OffsetDateTime.class));
                     }
                     return status;
                 }).optional().orElseGet(() -> new DataExportStatus(StateEnum.NONE));
-        if (current.getState() == StateEnum.EXPIRED) {
-            jdbc.sql("""
-                    select requested_at + interval '168 hours' from data_exports
-                    where account_id=:owner and state<>'REVOKED' and requested_at > now() - interval '168 hours'
-                    order by requested_at desc, id desc offset 1 limit 1
-                    """).param("owner", owner).query(OffsetDateTime.class).optional().ifPresent(current::setNextRequestAt);
-        }
-        return current;
     }
 
     @Transactional
@@ -149,7 +140,7 @@ class DataExports {
         jdbc.sql("""
                 with expired as (
                     update data_exports set state='EXPIRED', recipient_email=null, email_after=null,
-                        download_token_hash=null, delivery_issue=null
+                        delivery_issue=null
                     where account_id=:owner and state='READY' and expires_at<=now()
                     returning id
                 )
@@ -255,7 +246,7 @@ class DataExports {
                     and a.deleted_at is null and a.suspended_at is null
                     and e.state='READY' and e.expires_at>now() and %s
                     and e.first_link_opened_at is null
-                """.formatted(VALID_DOWNLOAD_TOKEN)).param("id", id).param("viewer", viewer).param("tokenHash", hash).update();
+                """.formatted(PrivacyRequests.VALID_DOWNLOAD_TOKEN)).param("id", id).param("viewer", viewer).param("tokenHash", hash).update();
         if (updated == 0) availableObject(id, viewer, hash);
     }
 
@@ -347,7 +338,7 @@ class DataExports {
                 select e.object_id from data_exports e join accounts a on a.id=e.account_id
                 where e.id=:id and e.expires_at>now() and a.deleted_at is null and a.suspended_at is null
                     and e.account_id=:viewer and e.state='READY' and %s
-                """.formatted(VALID_DOWNLOAD_TOKEN)).param("id", id).param("viewer", viewer).param("tokenHash", tokenHash)
+                """.formatted(PrivacyRequests.VALID_DOWNLOAD_TOKEN)).param("id", id).param("viewer", viewer).param("tokenHash", tokenHash)
                 .query(UUID.class).optional().orElseThrow(DataExports::missing);
     }
 

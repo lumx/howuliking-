@@ -58,10 +58,19 @@ if helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-l
     exit 1
 fi
 grep -Fq 'Public admission requires' "$work/unsafe.yaml"
+public_values=("${courier_values[@]}" -f "$work/bundle/values-public-beta.yaml"
+    --set-string production.moderationWeb.team=review-fixture
+    --set-string "production.moderationWeb.audience=$(printf 'a%.0s' {1..64})")
+if helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
+    "${public_values[@]}" --set production.moderationWeb.enabled=false > "$work/no-access.yaml" 2>&1; then
+    echo "Public admission must require the reviewer Access host" >&2
+    exit 1
+fi
+grep -Fq 'Public admission requires' "$work/no-access.yaml"
 helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
-    "${courier_values[@]}" --set production.publicAdmission=true,production.redisTls=true,production.alertmanagerRoute=staffed \
-    --set privateBetaModeration.observeOnly=false,privateBetaModeration.singleOwner=false \
-    --set asyncModeration.enabled=true,asyncModeration.autoRemove=true > "$work/public.yaml"
+    "${public_values[@]}" > "$work/public.yaml"
+grep -Fq 'RATING_MODERATION_WEB_ENABLED, value: "true"' "$work/public.yaml"
+grep -Fq 'location ^~ /v1/moderation/ { proxy_pass http://beta_api; }' "$work/public.yaml"
 grep -Fq 'name: app-public-registration, optional: true, items: [{key: qualified, path: open}]' "$work/public.yaml"
 grep -Fq 'RATING_MODERATION_HOLD_EXHAUSTED, value: "true"' "$work/public.yaml"
 grep -Fq 'RATING_MODERATION_AUTO_REMOVE, value: "true"' "$work/public.yaml"

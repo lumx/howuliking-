@@ -4,13 +4,16 @@ cd "$(dirname "$0")/.."
 chart=config/benchmarks/workstation/chart
 state=${BENCH_STATE_DIR:-.data/workstation-bench}
 namespace=howuliking-bench
+default_engine=docker
+if [[ $OSTYPE == darwin* ]]; then default_engine=podman; fi
+engine=${CONTAINER_ENGINE:-$default_engine}
+if [[ $engine == docker ]]; then export DOCKER_CONTEXT=default; fi
 action=${1:-help}
 shift || true
 case "$action" in
   init) exec python3 config/benchmarks/workstation/init.py ;;
   build)
     [[ -s $state/settings.env ]] || { echo 'Initialize the benchmark state first.' >&2; exit 1; }
-    engine=${CONTAINER_ENGINE:-podman}
     for part in migrate api notification-service; do
       target=$part
       if [[ $part == api ]]; then target=api-ocr; fi
@@ -42,7 +45,6 @@ case "$action" in
     exit ;;
   archive)
     [[ -s $state/images.yaml ]] || { echo 'Build the candidate images first.' >&2; exit 1; }
-    engine=${CONTAINER_ENGINE:-podman}
     refs=()
     while read -r ref; do refs+=("$ref"); done < <(awk 'NF == 2 {print $2}' "$state/images.yaml")
     if [[ ${engine##*/} == podman ]]; then

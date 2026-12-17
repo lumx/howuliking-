@@ -52,7 +52,7 @@ public class AccountDeletionService {
     private void scheduleDeletion(UUID account, UUID operator) {
         if (update("""
                 update accounts set username = null, display_name = null, email = null, avatar_id = null,
-                    avatar_url = null, accepted_terms_version = 0, accepted_terms_at = null,
+                    accepted_terms_version = 0, accepted_terms_at = null,
                     deleted_at = now(), updated_at = now()
                 where id = :account and deleted_at is null
                 """, account) == 0) {

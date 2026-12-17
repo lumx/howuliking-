@@ -8,8 +8,9 @@ import app.howuliking.generated.model.ReportResolution;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import javax.sql.DataSource;
 
-import app.howuliking.people.PeopleService;
+import app.howuliking.people.Blocks;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,13 +36,82 @@ import org.springframework.test.context.ActiveProfiles;
 @ActiveProfiles("local")
 class PrivacyRetentionTest {
     @Autowired JdbcClient jdbc;
-    @Autowired PeopleService people;
+    @Autowired Blocks blocks;
     @Autowired ModerationController moderation;
+    @Autowired ApiRetention retention;
     @Autowired AccountErasureJobs deletions;
 
     @BeforeEach
     void clean() {
         jdbc.sql("truncate table accounts cascade").update();
+    }
+
+    @Test
+    void diagnosticRetentionDrainsMultipleBatchesAndRevisitsLockedRows(@Autowired DataSource source) throws Exception {
+        UUID owner = account("batchowner");
+        jdbc.sql("insert into mobile_diagnostics_consent(account_id, notice_version, enabled) values (?, 1, true)")
+                .param(owner).update();
+        jdbc.sql("""
+                insert into mobile_diagnostics_batches(account_id, id, received_at, events)
+                select ?, gen_random_uuid(), now() - interval '15 days', '[{}]' from generate_series(1,1002)
+                """).param(owner).update();
+        UUID recent = UUID.randomUUID();
+        jdbc.sql("insert into mobile_diagnostics_batches(account_id, id, events) values (?, ?, '[{}]')")
+                .param(owner).param(recent).update();
+
+        try (var connection = source.getConnection()) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("""
+                    select id from mobile_diagnostics_batches where account_id=? and id<>? limit 1 for update
+                    """)) {
+                lock.setObject(1, owner);
+                lock.setObject(2, recent);
+                try (var row = lock.executeQuery()) {
+                    assertThat(row.next()).isTrue();
+                    retention.purgeDiagnostics();
+                    assertThat(jdbc.sql("select id from mobile_diagnostics_batches where account_id=?")
+                            .param(owner).query(UUID.class).list()).containsExactlyInAnyOrder(recent, row.getObject(1, UUID.class));
+                }
+            } finally {
+                connection.rollback();
+            }
+        }
+        retention.purgeDiagnostics();
+        assertThat(jdbc.sql("select id from mobile_diagnostics_batches where account_id=?")
+                .param(owner).query(UUID.class).list()).containsExactly(recent);
+    }
+
+    @Test
+    void expiredLinksRespectReplayAndMeasurementWindowsAndBatchLimits() {
+        UUID owner = account("linkowner");
+        UUID peer = account("linkpeer");
+        jdbc.sql("""
+                insert into friend_links(token_hash, creator_id, expires_at)
+                select n::text, ?, now()-interval '1 day' from generate_series(1,251) n
+                """).param(owner).update();
+        jdbc.sql("""
+                insert into friend_links(token_hash, creator_id, expires_at, accepted_by, accepted_at, collection_enabled)
+                select label, :owner, now()+expiry, :peer, now()-age, measured from (values
+                    ('retry', interval '1 day', interval '1 hour', false),
+                    ('unmeasured', interval '-1 day', interval '2 days', false),
+                    ('recent', interval '-1 day', interval '89 days', true),
+                    ('old', interval '-1 day', interval '91 days', true)
+                ) links(label,expiry,age,measured)
+                """).param("owner", owner).param("peer", peer).update();
+        deletions.purgeExpiredFriendLinks();
+        assertThat(jdbc.sql("select count(*) from friend_links").query(Integer.class).single()).isEqualTo(4);
+        deletions.purgeExpiredFriendLinks();
+        assertThat(jdbc.sql("select token_hash from friend_links").query(String.class).list())
+                .containsExactlyInAnyOrder("recent", "retry");
+    }
+
+    @Test
+    void invalidRequestStatesAreRejected() {
+        UUID sender = account("requestsender");
+        UUID recipient = account("requestrecipient");
+        assertThatThrownBy(() -> jdbc.sql("insert into friend_requests(sender_id,recipient_id,status) values (?,?,'UNKNOWN')")
+                .params(sender, recipient).update()).isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("friend_requests_status");
     }
 
     @Test
@@ -103,8 +173,8 @@ class PrivacyRetentionTest {
         UUID first = round(host, guest, "OPEN");
         UUID second = round(guest, host, "OPEN");
         assertThatThrownBy(() -> jdbc.sql("""
-                insert into ballot_scores(ballot_id,question_id,score)
-                select b.id,q.id,0 from ballots b cross join round_questions q
+                insert into ballot_scores(round_id,ballot_id,question_id,score)
+                select b.round_id,b.id,q.id,0 from ballots b cross join round_questions q
                 where b.round_id=:first and q.round_id=:second
                 """).param("first", first).param("second", second).update())
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
@@ -145,7 +215,7 @@ class PrivacyRetentionTest {
         UUID other = account("anotherguest");
         UUID unaffected = round(host, other, "OPEN");
 
-        people.block(host, guest);
+        blocks.block(host, guest);
 
         assertThat(jdbc.sql("select count(*) from ballots where round_id in (:open, :closed)")
                 .param("open", openRound).param("closed", closedRound).query(Long.class).single()).isZero();
@@ -158,7 +228,7 @@ class PrivacyRetentionTest {
         assertThat(summary(closedRound, "voted_count")).isZero();
         assertThat(summary(closedRound, "score_count")).isZero();
 
-        people.unblock(host, guest);
+        blocks.unblock(host, guest);
         assertThat(jdbc.sql("select round_id from ballots").query(UUID.class).list()).containsExactly(unaffected);
         assertThat(jdbc.sql("select count(*) from round_recipients where status = 'BLOCKED'")
                 .query(Long.class).single()).isEqualTo(2L);
@@ -172,12 +242,28 @@ class PrivacyRetentionTest {
         UUID oldUnresolved = report(now.minusDays(91), null, null);
         UUID recentUnresolved = report(now.minusDays(10), null, null);
 
-        moderation.purgeExpiredReports();
+        retention.purgeExpiredReports();
 
         assertThat(reportExists(oldResolved)).isFalse();
         assertThat(reportExists(recentResolved)).isTrue();
         assertThat(reportExists(oldUnresolved)).isFalse();
         assertThat(reportExists(recentUnresolved)).isTrue();
+    }
+
+    @Test
+    void identityDeletionRequiresTheCurrentUnexpiredCleanupClaimEvenWithoutMail() {
+        UUID owner = account("cleanupclaim");
+        UUID claim = UUID.randomUUID();
+        jdbc.sql("update accounts set deleted_at=now() where id=:owner").param("owner", owner).update();
+        jdbc.sql("""
+                insert into account_deletions(account_id,cleanup_claim,next_attempt_at)
+                values (:owner,:claim,now()+interval '1 minute')
+                """).param("owner", owner).param("claim", claim).update();
+        assertThat(deletions.prepareIdentityDeletion(owner, UUID.randomUUID())).isFalse();
+        assertThat(deletions.prepareIdentityDeletion(owner, claim)).isTrue();
+        jdbc.sql("update account_deletions set next_attempt_at=now() where account_id=:owner")
+                .param("owner", owner).update();
+        assertThat(deletions.prepareIdentityDeletion(owner, claim)).isFalse();
     }
 
     @Test
@@ -219,7 +305,7 @@ class PrivacyRetentionTest {
                 .subject(operator.toString()).claim("aal", "aal2").build();
         TestSecurityContextHolder.setAuthentication(new JwtAuthenticationToken(jwt));
         try {
-            assertThatThrownBy(moderation::reports).isInstanceOfSatisfying(ApiFailure.class,
+            assertThatThrownBy(() -> moderation.pageReports(null)).isInstanceOfSatisfying(ApiFailure.class,
                     failure -> assertThat(failure.code()).isEqualTo("MODERATOR_REQUIRED"));
             assertThatThrownBy(() -> moderation.resolveReport(report, new ReportResolution(
                     ReportResolution.ActionEnum.DISMISS))).isInstanceOfSatisfying(ApiFailure.class,
@@ -257,8 +343,8 @@ class PrivacyRetentionTest {
                 .param("round", round).param("recipient", recipient).update();
         jdbc.sql("insert into ballots(id, round_id, voter_id) values (:id, :round, :voter)")
                 .param("id", ballot).param("round", round).param("voter", recipient).update();
-        jdbc.sql("insert into ballot_scores(ballot_id, question_id, score) values (:ballot, :question, 4)")
-                .param("ballot", ballot).param("question", question).update();
+        jdbc.sql("insert into ballot_scores(round_id, ballot_id, question_id, score) values (:round, :ballot, :question, 4)")
+                .param("round", round).param("ballot", ballot).param("question", question).update();
         jdbc.sql("select 1 from refresh_round_summary(:round)").param("round", round).query(Integer.class).single();
         return round;
     }

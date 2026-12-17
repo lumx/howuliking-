@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh beta infrastructure metrics
+
+[Timer]
+OnStartupSec=10s
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

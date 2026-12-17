@@ -27,7 +27,13 @@ spec:
             {{- if eq $name "postgres" }}
             - postgres
             {{- end }}
-            {{- range $setting := list "wal_level=replica" "max_locks_per_transaction=512" "shared_preload_libraries=pg_stat_statements" "track_io_timing=on" "wal_compression=lz4" (printf "shared_buffers=%s" $.Values.postgres.sharedBuffers) (printf "effective_cache_size=%s" $.Values.postgres.effectiveCacheSize) }}
+            {{- range $setting := list
+                "wal_level=replica" "max_locks_per_transaction=512"
+                "shared_preload_libraries=pg_stat_statements" "pg_stat_statements.track_utility=off"
+                "track_io_timing=on" "track_wal_io_timing=on" "wal_compression=lz4"
+                "autovacuum_work_mem=32MB"
+                (printf "shared_buffers=%s" $.Values.postgres.sharedBuffers)
+                (printf "effective_cache_size=%s" $.Values.postgres.effectiveCacheSize) }}
             - -c
             - {{ $setting | quote }}
             {{- end }}

@@ -18,27 +18,27 @@ class RoundAudienceSelectionTest {
         UUID second = UUID.fromString("00000000-0000-0000-0000-000000000002");
         UUID group = UUID.fromString("00000000-0000-0000-0000-000000000003");
 
-        var normalized = RoundService.normalizeSelection(new RecipientSelection(
+        var normalized = RoundMapper.audience(new RecipientSelection(
                 List.of(second, first, second), List.of(group, group)));
 
-        assertThat(normalized.getFriendIds()).containsExactly(first, second);
-        assertThat(normalized.getGroupIds()).containsExactly(group);
+        assertThat(normalized.friendIds()).containsExactly(first, second);
+        assertThat(normalized.groupIds()).containsExactly(group);
     }
 
     @Test
     void rejectsMissingSelectionsAndListsWithoutRejectingAnEmptyPreview() {
-        assertThatThrownBy(() -> RoundService.normalizeSelection(null)).isInstanceOf(ApiFailure.class);
-        assertThatThrownBy(() -> RoundService.normalizeSelection(new RecipientSelection(null, List.of())))
+        assertThatThrownBy(() -> RoundMapper.audience(null)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> RoundMapper.audience(new RecipientSelection(null, List.of())))
                 .isInstanceOf(ApiFailure.class);
-        assertThatThrownBy(() -> RoundService.normalizeSelection(new RecipientSelection(List.of(), null)))
+        assertThatThrownBy(() -> RoundMapper.audience(new RecipientSelection(List.of(), null)))
                 .isInstanceOf(ApiFailure.class);
         var empty = new RecipientSelection(List.of(), List.of());
-        assertThat(RoundService.normalizeSelection(empty)).isEqualTo(empty);
+        assertThat(RoundMapper.audience(empty)).isEqualTo(new Audience(List.of(), List.of()));
     }
 
     @Test
     void rejectsNullAudienceIdsBeforeBuildingSqlArrays() {
-        assertThatThrownBy(() -> RoundService.normalizeSelection(new RecipientSelection(
+        assertThatThrownBy(() -> RoundMapper.audience(new RecipientSelection(
                 Arrays.asList((UUID) null), List.of())))
                 .isInstanceOf(ApiFailure.class)
                 .hasMessageContaining("Choose at least one accepted friend");

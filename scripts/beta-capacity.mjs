@@ -421,4 +421,9 @@ try {
 publicationMs.sort((a, b) => a - b);
 const publicationP95Ms = publicationMs.length ? Math.round(publicationMs[Math.ceil(publicationMs.length * 0.95) - 1]) : null;
 console.log(JSON.stringify({ run, smoke, loadPercent, uploadsPerMinute, voteOrder, fixtureDevices, activityHistory, activityRevalidate, roundOpen, roundOpenApiRequests, publicationP95Ms, photoFailures, admission, ballotReplay, seconds, viewers, votesPerSecond, activityReadsPerSecond, verifiedBallots, streams }, null, 2));
+// Replay is an explicit recovery drill. Even one uncommitted ballot fails it.
+if (replayBusyBallots && verifiedBallots !== votes) {
+  console.error('Ballot recovery did not reconcile every offered vote.');
+  process.exitCode = 1;
+}
 if (verifiedBallots === null || streams.some(result => !result.passed)) process.exitCode = 1;

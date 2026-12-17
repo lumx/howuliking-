@@ -326,7 +326,7 @@ class MediaUploadJob {
         runMaintenance(cleaning, this::cleanup);
     }
 
-    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    @Scheduled(fixedDelay = 60_000, initialDelayString = "${rating.photo-reconciliation-initial-delay-ms:60000}")
     void scheduleReconciliation() {
         runMaintenance(reconciling, this::reconcileApprovedPage);
     }
@@ -373,8 +373,15 @@ class MediaUploadJob {
     // Catch writes that arrived after an expired attempt was already swept.
     private void reconcileApprovedPage() {
         record Cursor(String afterKey, long revision) {}
-        var cursor = jdbc.sql("select after_key, revision from approved_photo_sweep where singleton")
-                .query((row, index) -> new Cursor(row.getString("after_key"), row.getLong("revision"))).single();
+        // The atomic claim commits before storage I/O. A crashed worker leaves the page recoverable.
+        var cursor = jdbc.sql("""
+                update approved_photo_sweep
+                set lease_until=clock_timestamp()+interval '1 minute', revision=revision+1
+                where singleton and (lease_until is null or lease_until <= clock_timestamp())
+                returning after_key, revision
+                """).query((row, index) -> new Cursor(row.getString("after_key"), row.getLong("revision")))
+                .optional().orElse(null);
+        if (cursor == null) return;
         var page = storage.approvedObjects(cursor.afterKey());
         var cutoff = clock.instant().minus(Duration.ofDays(1));
         var candidates = new HashMap<String, UUID>();
@@ -405,10 +412,9 @@ class MediaUploadJob {
             });
         }
         String next = Boolean.TRUE.equals(page.isTruncated()) ? page.contents().getLast().key() : "";
-        if (next.equals(cursor.afterKey())) return;
-        // A slower worker may finish after another instance has already advanced the scan.
+        // Release even on an empty page, but never overwrite another replica's claim.
         jdbc.sql("""
-                update approved_photo_sweep set after_key=:next, revision=revision+1
+                update approved_photo_sweep set after_key=:next, lease_until=null
                 where singleton and revision=:revision
                 """).param("next", next).param("revision", cursor.revision()).update();
     }

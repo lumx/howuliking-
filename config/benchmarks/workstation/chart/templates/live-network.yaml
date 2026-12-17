@@ -40,7 +40,7 @@ spec:
   template:
     metadata:
       labels: {app: blackbox}
-      annotations: {checksum/probes: {{ .Files.Get "live-observability/blackbox.yaml" | sha256sum }}}
+      annotations: {checksum/probes: {{ tpl (.Files.Get "live-observability/blackbox.yaml") . | sha256sum }}}
     spec:
       automountServiceAccountToken: false
       securityContext:

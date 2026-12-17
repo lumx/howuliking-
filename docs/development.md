@@ -2,6 +2,77 @@
 
 [Quick start](../README.md#run-locally) · [Verification](../README.md#verify) · [Configuration](configuration.md)
 
+## Fast feedback
+
+Run the closest check from the checkout root. Fix the first failure and rerun it before expanding coverage. Run independent checks concurrently only when they use separate outputs, devices, fixtures and build locks. Collect every result.
+
+### Select checks from edits
+
+Preview with `./scripts/dev fast changed --plan`. Without paths, Git supplies tracked changes against HEAD and untracked, non-ignored files. In a shared or busy checkout, pass only the repository-relative files you edited. For example, run `./scripts/dev fast changed scripts/dev docs/development.md`. A plan runs no tests. The execution stops at the first failure.
+
+Selection uses filename matches, explicit presets and broader fallbacks. Mobile logic and UI files match tests by stem. Java classes match by name and selected related tests. Shared migrations exercise both database histories. Rewrite-only migrations and grants run `RewriteDatabaseTest`. Changes to operator scripts get syntax checks only where supported. The selector never runs those scripts. Review the listed gates separately, even on a passing smoke check. An empty selection or unmapped path produces exit 2 on execution, unless an earlier test failed. Use the preview to see which paths need manual review.
+
+### Agent results and timing
+
+Use `./scripts/dev fast --json unit` or `./scripts/dev quiet --json mobile:verify` to capture one JSON result. Read `exit`, `elapsed_ms` and any `errors`. A changed-file run includes the individual checks and outstanding gates. No raw log is stored by the wrapper.
+
+For comparable timings, run `./scripts/dev fast --json --repeat 3 --budget-ms 5000 unit`. Choose a budget from a local baseline on the same host. Between one and ten sequential runs are supported. Any test failure stops the sample immediately and keeps its exit status. A passing set over budget returns 3 and includes `budget_ms`. Use the reported median and individual samples to distinguish warm runs from recompilation. No timing data is written to the checkout.
+
+### Repeated Java edits
+
+For several edits to one pure Java source and its test, run `./scripts/dev fast loop SubmitBallotTest` on Linux. Also supported are `RoundMapperTest` and `NemotronPolicyTest`. Keep stdin open. After the initial Maven pass, send `run` or Enter after each edit. Send `quit` or close stdin to exit with the last result. With `--json`, each iteration emits one JSON line.
+
+The loop requires a passing Maven baseline, JDK 25 and the matching JUnit launcher in the Maven cache. It reuses the compiler and libraries, recompiles the selected pair into fresh temporary output and reloads application classes on each run. Other source, POM or compiled dependency changes require a restart. Keep Spring, container, annotation processor and cross-module work on Maven. Finish with `./scripts/dev fast backend SubmitBallotTest` using the relevant class, then complete applicable gates.
+
+### Presets
+
+| Command | Scope |
+| --- | --- |
+| `./scripts/dev fast runner` | Offline selector, JSON, timing and log checks |
+| `./scripts/dev fast unit` | Ballots, round mapping, audience selection and backend dependency boundaries |
+| `./scripts/dev fast db` | Account budgets and concurrent writes on disposable PostgreSQL |
+| `./scripts/dev fast integration` | Database smoke, GDPR support and standard upgrade history |
+| `./scripts/dev fast rewrite` | Fresh `howuliking_v2` schema, grants and lifecycle, plus current routes and API behavior on the standard profile |
+| `./scripts/dev fast backend SubmitBallotTest BackendBoundariesTest` | One Maven invocation for selected classes. Append `#methodName` to narrow a class |
+| `./scripts/dev fast node` | All mobile logic. Append a path such as `test/round-access.test.mjs` |
+| `./scripts/dev fast ui test/responsive-layout.ui.test.js` | Selected Jest files relative to `apps/mobile` |
+| `./scripts/dev fast layout` | Responsive layout and demo sessions |
+| `./scripts/dev fast contract` | Round client wire examples |
+| `./scripts/dev fast ios` or `./scripts/dev fast android` | Mocked platform behavior |
+| `./scripts/dev fast ios-simulator "$SIMULATOR_UDID"` | Relaunch the installed Local app on Mac |
+| `./scripts/dev fast types` or `./scripts/dev fast lint` | Mobile TypeScript or Expo lint |
+| `./scripts/dev fast desk` or `./scripts/dev fast docs` | Desktop unit tests or guide validation |
+
+For [full verification](../README.md#verify) use `./scripts/dev quiet check`, `./scripts/dev quiet mobile:verify` or the matching command from `./scripts/dev quiet --help`. The presets cover selected behavior. They do not replace required gates.
+
+Both modes print one status line and up to eight distinct diagnostics on failure. They preserve the command result and discard raw output. If a diagnostic is missing, narrow the selector or inspect the underlying test report locally. Keep raw reports out of chat. For an existing Compose project, use `./scripts/dev errors` for error metadata or `./scripts/dev logs` to follow errors. Correlate by [request ID](#local-observability).
+
+Specify each backend class once. Missing or fully skipped selectors fail even in a passing batch. Surefire stops scheduling after the first failure and Jest bails after a failed suite. Rerun after fixing the failure to cover skipped work.
+
+The backend shortcut runs Maven through the test phase with reactor dependencies. For short runs it defaults to HotSpot tier 1 compilation when `JDK_JAVA_OPTIONS` is unset. Use normal verification for performance and concurrency validation. Name each Java file after a type it declares, including files with several package-private records. Maven expects a matching class file and can otherwise recompile the entire module on every invocation.
+
+Use a full JDK 25. When the POMs are older than the generation record, the generator can reuse Java sources if the spec digest matches. After generator changes or suspected stale output, regenerate with `./scripts/dev api:generate java`. Keep full verification for packaging and contract checks.
+
+For repeated mobile edits, keep a compatible Local client and Metro running during the session. For an active watch session use `cd apps/mobile` and `node --watch --experimental-strip-types --test test/round-access.test.mjs`. Stop the watcher when done. On Mac, use Fast Refresh for JS edits and relaunch only for startup or session checks. The Simulator timer ends when the launch command returns. Check the visible screen separately. For native changes time the [Local build](../.agents/skills/mobile-build/SKILL.md) separately from relaunch. Report host, revision, test count, failures and wall time. Compare repeated runs with the same inputs and distinguish initial builds from warm runs.
+
+## Test environments and cleanup
+
+Start with the [smallest check](../README.md#verify) in the changed checkout. Mobile source tests and desktop unit tests need no backend. Run `backend:verify` and `check` directly on the Linux workstation. Integration tests use Testcontainers for dependencies such as Postgres and Redis. Let the runner manage them and check for leftovers by test session after it exits. No Compose startup is needed for these checks.
+
+For diagnostics, inspect the existing target read-only. For signed smoke, API writes or interactive moderation, reuse a running development project only after verifying the engine, project, revision, ports, synthetic data and disabled external delivery. Tests can migrate schemas, revoke sessions, delete accounts and write media. Keep them off persistent beta. Track the fixtures and sessions you create and remove them through supported flows on every exit. Preserve existing accounts and sessions. If the check needs a clean database or leaves state you cannot undo, use a fresh project.
+
+If no suitable project is available, finish independent checks and offer to report the remaining gap or run a temporary stack with teardown. Ask before starting it unless already requested. Never restart, rebuild or tear down a borrowed stack to make a test fit.
+
+For every skill, track temporary files and processes from the start, even when no containers are involved. Use a private scratch directory for sensitive artifacts. On success, failure or interruption, remove only what this run created for temporary use, verify removal and report leftovers or checks you could not complete. Preserve requested deliverables, existing files, running services and shared caches.
+
+### Temporary Compose runs
+
+1. Before startup, record the local engine, unused unique project name, Compose files, profiles, image tags and IDs, ports and paths. Check the effective configuration privately, including root `.env` overrides loaded by `scripts/dev`. The [setup example](../README.md#workstation-setup) uses fixed ports and shared image tags. Resolve conflicts with a run-specific override used throughout or stop and report the conflict. The launcher pins `-f compose.yaml`, so verify any extra file is explicitly included in every Compose invocation. A project name alone cannot isolate them.
+2. Use a fresh private directory for `LOCAL_AUTH_KEY_DIR`, `OBS_SECRETS_DIR`, `OBS_TEXTFILE_DIR`, `OBS_APP_LOG_DIR` and scratch files, with separate subdirectories. Verify `LOCAL_IDENTITY_VOLUME` and every other volume resolve to unused, project-owned names. Check database and storage destinations. Install an exit trap before startup covering partial startup, test failure and interruption. Record actual container and mount IDs before teardown. Preserve the test exit status and report cleanup failures separately.
+3. Recheck ownership and configuration before teardown. For a confirmed run-only Docker project, use the same environment, files and profiles as startup. For example, with only the base file and moderation profile, run `docker --context default compose -p "${run_project:?}" -f compose.yaml --profile moderation down --volumes --remove-orphans`. Include any overrides and observability files used. If ownership changed or is uncertain, leave those resources and report them.
+4. Check stopped and running containers, networks and volumes with `docker --context default` and each of `ps -a`, `network ls` and `volume ls` filtered by `--filter "label=com.docker.compose.project=${run_project:?}"`. Check recorded volume names and anonymous mount IDs too. Remove only newly created, unshared test image tags after matching their IDs and checking consumers. Never prune the engine, shared caches or dependency stores.
+5. Stop run-only processes and remove run-only keys, logs, downloads, captures and build artifacts after collecting redacted results. Preserve requested outputs, baselines and pre-existing files. Verify paths and Docker resources are gone. Report any retained resources, incomplete checks or failed cleanup with the test result.
+
 ## Native clients
 
 Start with [client setup](../README.md#connect-a-local-client). For JavaScript changes, reuse the development client with `./scripts/dev mobile local`.
@@ -75,6 +146,8 @@ Add Prometheus and Grafana with `./scripts/dev observability:up metrics`. Use `t
 
 ## Test fixtures
 
+- For a database-only service, load the service, JDBC, transactions, Flyway and the [PostgreSQL fixture](../backend/src/test/java/app/howuliking/PostgresTestConfiguration.java) as in [AccountActionBudgetTest](../backend/src/test/java/app/howuliking/AccountActionBudgetTest.java). Keep the full application context for HTTP, security, scheduling and application wiring checks.
+- On Linux, `./scripts/dev fast backend` uses a temporary anonymous Docker config for public fixtures unless Docker settings are explicit. With local Docker, Buildx and Ryuk it builds the [pinned PostgreSQL image](../config/images/postgres/Dockerfile) once per JVM using cached layers. Testcontainers removes the session-tagged image asynchronously. Each new database uses tmpfs and skips the initial disk sync. Flyway still runs against an empty database. Use `backend:verify` for standard storage and JVM settings. To use your registry credentials, set `DOCKER_CONFIG` explicitly before the fast command.
 - For API changes, extend the feature suite and reuse the PostgreSQL configuration and MockMvc helpers. Use the photo fixture for cases that need signed transfers or approved media. Use the worker queue fixture for migration and delivery scenarios. [API fixture](../backend/src/test/java/app/howuliking/ApiMvcFixture.java) · [Photo and round fixture](../backend/src/test/java/app/howuliking/AppFlowFixture.java) · [Worker fixture](../notification-service/src/test/java/app/howuliking/notifications/PushQueueFixture.java)
 - For mobile changes, prefer rendered tests that exercise the route, provider or accessible control. Reuse the Jest native setup, provider mount and in-memory storage where they fit. Use the scripted fetch helper to drive the generated API client with explicit responses. [Jest setup](../apps/mobile/jest.config.cjs) · [Mobile fixtures](../apps/mobile/test)
 - Keep shared wire examples in the round API fixture. The Java suite checks what Spring emits and the mobile suite checks what the generated client reads from the same examples. Cover input variants in a focused table and use native smoke for the end-to-end handoff. [Shared examples](../scripts/fixtures/round-api.json) · [API checks](../backend/src/test/java/app/howuliking/RoundBallotApiTest.java) · [Client checks](../apps/mobile/test/round-api.ui.test.ts)

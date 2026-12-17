@@ -8,6 +8,53 @@ These measurements describe the listed runs and versions. Use the [current proce
 
 A warmed workload and a sudden jump produced very different outcomes. Count first attempts separately from retries, record build activity and verify that ballots and deliveries reconcile after recovery.
 
+### 17 December 2026 · Sustained traffic and recovery
+
+Two [30-minute Compose trials](../runbooks/workstation-benchmarks.md#check-sustained-load-and-recovery) used local builds based on `1b7dc19`, with uncommitted changes. Each used two APIs, one fixture sender, 16 shared PgDog slots, a single PostgreSQL primary and 2,000 synthetic viewers. Each offered 144,000 fresh ballots, 288,000 Activity reads, 240,000 closed-result reads and 180 photo workflows after warm-up.
+
+| Measure | Before V82, immediate admission | V82, 150 ms ballot wait |
+| --- | ---: | ---: |
+| Ballots verified on first attempt | 143,991 | 144,000 |
+| Ballot HTTP 503 responses | 9 | 0 |
+| Vote p95 | 6.2 ms | 4.7 ms |
+| Activity p95 | 5.0 ms | 3.9 ms |
+| Closed results p95 | 3.3 ms | 2.4 ms |
+| Photo workflow p95 | 1,034.4 ms | 1,028.3 ms |
+| Accepted / expected fixture notifications | 36,684 / 36,684 | 36,720 / 36,720 |
+| Dropped iterations, summary mismatches, pending notifications | 0 | 0 |
+
+All nine refusals came from the ballot concurrency limit. Three rounds remained incomplete. Replay was off for the first trial and unnecessary in the second. Both trials completed all reads and photo workflows. The first overlapped integration builds. The second used revised SQL and a bounded admission wait, so the latency difference cannot be attributed to one change. The wait was a trial setting only.
+
+At the midpoint of the second trial, interleaved read-only plans for a 51-row Activity page showed median shared buffer hits of 1,139 with V75 and 762 with [V82](../../db-migrations/src/main/resources/db/migration/V82__activity_account_groups.sql) across 15 executions each. Separating round and photo holds allowed PostgreSQL to evaluate each set once. Round access went from 44 to 30 hits over 25 executions each. Both revised statements took longer to plan. Across 288,000 Activity queries, mean execution time was 1.909 ms and 1.522 ms respectively.
+
+Separate recovery tests paused Redis, simulated a provider cooldown and verified 1,080 unique acceptances after 120 opt-outs. Privacy tests covered lost upload responses, partial deletion, identity failures and replay of a deletion against an older logical backup. Live delivery, independent backup retrieval, standby failover and eight stalled uploads remain outside these trials.
+
+### 17 December 2026 · Standby promotion and isolated restore
+
+A separate Compose run on the workstation used local builds based on `1b7dc19` with uncommitted changes, two APIs, 16 shared PgDog slots, one fixture sender, 12 fixture devices and asynchronous PostgreSQL 17 replication. Trial waits were 150 ms for ballots and 100 ms for reads. All API traffic went to the writer. With replay paused and a block absent from the standby, both APIs denied conditional results and hid the blocked activity.
+
+At 2,000 viewers, 30 minutes of traffic produced 144,000 verified ballots, 288,000 Activity reads and 240,000 closed-result reads. First-attempt p95 was 5.1, 4.0 and 2.7 ms respectively. There were no dropped iterations, failures or retries. All 136 samples around the run showed streaming replication and eight unpublished uploads. The moderation fixture recorded active calls in 60 samples as workers timed out and retried. The sender accepted all 34,632 expected deliveries including setup traffic.
+
+Two separate 120-second windows continued at the same rates with the uploads held. In each, we killed and fenced the current writer, checked both APIs for liveness and loss of readiness, promoted its standby and recreated PgDog against the new writer. We rebuilt the standby from the new timeline before the second trial. Recovery times below start at writer loss and include an authorized read, new ballot and cross-instance replay on both APIs.
+
+| Measurement | First promotion | Patched API, second promotion |
+| --- | ---: | ---: |
+| Last sampled replay gap | 0 bytes | 0 bytes |
+| Both APIs unready and live | 9.647 s | 3.378 s |
+| Promotion confirmed | 9.864 s | 3.604 s |
+| Both APIs recovered | 30.513 s | 16.368 s |
+| First-attempt HTTP 500 / 503 / transport errors across all streams | 2 / 11,199 / 12 | 0 / 5,910 / 0 |
+| Acknowledged ballots matched before retry | 7,201 / 7,201 | 8,338 / 8,338 |
+| Ballots requiring replay | 2,399 | 1,262 |
+
+Both outage windows missed the first-attempt capacity gate. The first exposed HTTP 500 responses during an Activity query and ballot transaction. The API now maps database resource failures and transaction disconnects to 503 without promising a safe retry. The difference in recovery times includes readiness detection and PgDog replacement, so it cannot be attributed to the exception mapping.
+
+Paced replay reconciled all 9,600 ballots in each window. No acknowledged timestamp changed. Revoked access remained denied. Within 26 seconds of releasing moderation, all eight jobs succeeded. Replaying reservations returned the completed jobs, authorized media bytes matched and each job produced one asset, round and recipient invitation. The fixture sender accepted 39,240 expected deliveries in total. Summary mismatches and outstanding notification work were both zero.
+
+A separate local recovery exercise used four synthetic accounts, application and Kratos dumps, five approved media objects and an OpenBao Raft snapshot. After destroying the source stack and volumes, retrieval of the encrypted set through two rounds of signed API checks took 44 seconds. Checksums, restored signing configuration, the last ballot marker, approved bytes and outsider denial matched. We rebuilt the push audience and replayed later deletion, session revocation and consent withdrawal before final verification.
+
+These are isolated Compose measurements. They do not qualify a deployed release, prove zero data loss with asynchronous replication or establish a production recovery budget. The encrypted archive and recovery material stayed on the workstation. [Off-host retrieval with independent custody](../runbooks/workstation-security-handover.md#4-prove-independent-recovery) remains open.
+
 ### Matched 8× comparison
 
 With four APIs, two fixture senders and 16 shared PgDog slots, each 180-second run offered 537,600 API requests and 36 photo flows. The candidate reduced explicit overload responses from 6,541 to 6,069. Both missed the first-attempt gate, verified 35 photos in the window and reconciled all 115,200 ballots after paced replay.

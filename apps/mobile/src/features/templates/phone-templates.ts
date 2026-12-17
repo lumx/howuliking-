@@ -1,7 +1,8 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
-import { DiscoveryApi, ResponseError, type PublicTemplate } from '@howuliking/api-client';
-import { createApiConfiguration, type Template } from '@/api';
+import { ResponseError, type PublicTemplate } from '@howuliking/api-client';
+import type { Template } from '@/api';
+import { writeInteraction } from './template-edits';
 
 export type PhoneTemplate = Template & { phone: true; builtIn: false; pendingReceipt?: boolean };
 type Snapshot = { title: string; description?: string; tagIds?: string[]; questions: { prompt: string }[] };
@@ -129,7 +130,7 @@ export function clearPhoneTemplates(owner: string) {
 
 export async function syncReceipt(owner: string, sessionId: string, item: PhoneTemplate, confirmation?: { signal: AbortSignal }) {
   if (!item.sourceShareId || (!item.pendingReceipt && !confirmation)) return;
-  try { await new DiscoveryApi(createApiConfiguration({ sessionId })).recordTemplateSave({ shareId: item.sourceShareId }, confirmation); }
+  try { await writeInteraction(sessionId, item.sourceShareId, { saved: true }, confirmation?.signal); }
   catch (cause) {
     // Revoked links cannot receive a new receipt. The saved snapshot still belongs to this account.
     if (confirmation || !(cause instanceof ResponseError && cause.response.status === 404)) throw cause;

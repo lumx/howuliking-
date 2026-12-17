@@ -29,6 +29,50 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class ActivityAndPushApiTest extends ActivityApiFixture {
     @Test
+    void notificationPagesScanPastHeldRowsAndRecheckAccessAtTheCursor() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "paged_inbox");
+        jdbc.sql("""
+                with created as (
+                    insert into rounds(owner_id,title,closes_at)
+                    select :owner,'Notification '||n,now()+interval '1 day' from generate_series(1,165) n
+                    returning id,owner_id,title
+                ), held as (
+                    insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state)
+                    select owner_id,'ROUND',id,1,1,'REMOVED' from created where split_part(title,' ',2)::int<=110
+                )
+                insert into activity_items(user_id,kind,entity_id,created_at)
+                select owner_id,'FIRST_BALLOT',id,now()-split_part(title,' ',2)::int*interval '1 second' from created
+                """).param("owner", owner).update();
+        String path = "/v1/activity/feed?view=NOTIFICATIONS";
+        var result = http.perform(get(path).with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(50))
+                .andExpect(jsonPath("$.items[0].label").value("Notification 111"))
+                .andExpect(jsonPath("$.items[49].label").value("Notification 160")).andReturn();
+        String cursor = json.readTree(result.getResponse().getContentAsString()).get("nextCursor").asString();
+        jdbc.sql("update rounds set status='DELETED' where owner_id=? and title='Notification 161'").param(owner).update();
+        http.perform(get(path).param("cursor",cursor).with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].label").value(contains("Notification 162", "Notification 163",
+                        "Notification 164", "Notification 165")))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
+    @Test
+    void notificationReadsRequireAnExistingAccountAndPatchesReturnAllPreferences() throws Exception {
+        UUID owner = UUID.randomUUID();
+        for (String path : List.of("/v1/activity/unread-count", "/v1/notification-preferences", "/v1/devices/" + UUID.randomUUID())) {
+            http.perform(get(path).with(as(owner))).andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("PROFILE_REQUIRED"));
+        }
+        profile(owner, "preferences_owner");
+        performJson(patch("/v1/notification-preferences").with(as(owner)), Map.of("category", "roundInvites", "enabled", false))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.friendActivity").value(true))
+                .andExpect(jsonPath("$.roundUpdates").value(true)).andExpect(jsonPath("$.roundInvites").value(false));
+        performJson(patch("/v1/notification-preferences").with(as(owner)), Map.of("category", "friendActivity", "enabled", false))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.friendActivity").value(false))
+                .andExpect(jsonPath("$.roundUpdates").value(true)).andExpect(jsonPath("$.roundInvites").value(false));
+    }
+
+    @Test
     void friendRequestAndAcceptanceQueuePushForTheOtherAccount() throws Exception {
         UUID sender = profile(UUID.randomUUID(), "fixture_sender");
         UUID recipient = profile(UUID.randomUUID(), "fixture_recipient");
@@ -179,8 +223,8 @@ class ActivityAndPushApiTest extends ActivityApiFixture {
         var hostUpdates = jdbc.sql("select kind from activity_items where user_id=:host and entity_id=:round").param("host", host);
         assertThat(hostUpdates.param("round", single).query(String.class).list()).containsExactly("ALL_VOTES_IN");
         assertThat(hostUpdates.param("round", pair).query(String.class).list()).containsExactly("FIRST_BALLOT");
-        performJson(put("/v1/notification-preferences").with(as(host)), """
-                        {"friendActivity":true,"roundInvites":true,"roundUpdates":false}
+        performJson(patch("/v1/notification-preferences").with(as(host)), """
+                        {"category":"roundUpdates","enabled":false}
                         """).andExpect(status().isOk());
         castRoundVote(second, pair, 2);
         castRoundVote(second, pair, 2);
@@ -194,10 +238,10 @@ class ActivityAndPushApiTest extends ActivityApiFixture {
         String feed = "/v1/activity/feed?view=NOTIFICATIONS";
         String count = "/v1/activity/unread-count";
         String open = "/v1/activity/inbox/open";
-        http.perform(get("/v1/activity").with(as(host))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].kind").value(contains("FIRST_BALLOT")));
-        http.perform(get("/v1/activity").with(as(host)).param("includeAllVotesIn", "true")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(3));
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].kind").value(contains("FIRST_BALLOT")));
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(host)).param("includeAllVotesIn", "true")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(3));
         http.perform(get(feed).with(as(host))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[*].kind").value(contains("FIRST_BALLOT")));
         http.perform(get(feed).with(as(host)).param("includeAllVotesIn", "true").param("q", "All votes in"))
@@ -370,17 +414,17 @@ class ActivityAndPushApiTest extends ActivityApiFixture {
         UUID round = round(owner, recipient);
         activity.add(recipient, "ROUND_INVITE", round, false);
 
-        http.perform(get("/v1/activity").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].entityId").value(round.toString()));
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].entityId").value(round.toString()));
         http.perform(put("/v1/blocks/{id}", owner).with(as(recipient))).andExpect(status().isNoContent());
-        http.perform(get("/v1/activity").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.entityId == '" + round + "')]").isEmpty());
 
         http.perform(delete("/v1/blocks/{id}", owner).with(as(recipient))).andExpect(status().isNoContent());
         activity.add(recipient, "ROUND_INVITE", round, false);
         http.perform(put("/v1/blocks/{id}", recipient).with(as(owner))).andExpect(status().isNoContent());
-        http.perform(get("/v1/activity").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.entityId == '" + round + "')]").isEmpty());
     }
 
     @Test
@@ -444,8 +488,8 @@ class ActivityAndPushApiTest extends ActivityApiFixture {
         http.perform(get("/v1/notification-preferences").with(newSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.friendActivity").value(false)).andExpect(jsonPath("$.roundInvites").value(false))
                 .andExpect(jsonPath("$.roundUpdates").value(false));
-        http.perform(get("/v1/activity").with(newSession)).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.entityId == '" + muted + "')]").isNotEmpty());
+        http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.entityId == '" + muted + "')]").isNotEmpty());
         http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(owner.toString())
                 .claim("sid", UUID.randomUUID().toString()).claim("email_code_at", java.util.List.of(Instant.now().toString())))))
                 .andExpect(status().isNoContent());
@@ -474,7 +518,7 @@ class ActivityAndPushApiTest extends ActivityApiFixture {
         var expired = jwt().jwt(token -> token.subject(owner.toString()).claim("sid", owner.toString())
                 .claim("session_end", Instant.now().minusSeconds(1).toString()));
         performJson(put("/v1/devices/{id}", first).with(expired), "{\"fcmToken\":\"late\"}").andExpect(status().isForbidden());
-        context.getBean(SessionRevocations.class).purgeExpired();
+        context.getBean(ApiRetention.class).purgeExpiredSessions();
         assertThat(jdbc.sql("select id from push_devices").query(UUID.class).list()).containsExactly(second);
     }
 

@@ -2,7 +2,25 @@
 
 For the invited beta, open [the moderation console](https://howuliking-moderation.zhaveli.com) and sign in through Cloudflare Access with the designated owner email and the one-time PIN it sends. The console includes reports, model flags, audited photo previews, and text rule evaluation. Its pages and forms use the private Spring review logic. The public mobile API accepts tester reports at `/v1/reports` and returns `404` for `/v1/moderation/*`.
 
+## Public beta reviewers
+
+Use one Cloudflare Access application for the entire reviewer hostname. Require [MFA in Access](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/) or the identity provider for every allowed reviewer. Exclude bypass and service-token policies. An email PIN alone is insufficient. Verify refusal without the second factor. The application validates the signed Access identity. The MFA requirement belongs to the upstream policy.
+
+| Host | Routes and authentication |
+| --- | --- |
+| Reviewer | `/moderation-console`, `/moderation-console/gdpr` and their subpaths, plus `/v1/moderation/**` for staff actions. Use the same Access session for both dashboards and the administrative API. |
+| App API | Ordinary application authentication. Includes `/v1/reports`, `/v1/me/moderation-decisions`, `/v1/me/data-export` and self-service deletion. Administrative routes return 404. |
+| Identity | Kratos sign-in and the existing registration policy. No reviewer challenge. |
+
+1. Keep registration closed during setup. Point the private Helm values and the [tunnel renderer](../../config/workstation/render-moderation-tunnel.py) at the same reviewer host, team and application audience. Use the dedicated TLS certificate and the existing connector restrictions. Keep the public API and identity hosts outside the Access application.
+2. In the private API secret, set `RATING_MODERATOR_IDS` to comma-separated active account UUIDs and `RATING_MODERATION_WEB_REVIEWERS` to comma-separated `email=UUID` pairs. Each mapping must be unique and allowlisted. Each mapped reviewer can use both dashboards. The public profile ignores the invited owner's email setting. Missing, invalid or ambiguous mappings stop startup. Keep these values outside Git and logs.
+3. Use two synthetic reviewers to check audit attribution during rehearsal. For same-origin JSON writes, GET `/moderation-console/csrf` and return the response's `X-XSRF-TOKEN` header with the secure CSRF cookie. Browser forms already include the token. Never copy assertions into a client or log.
+4. Revoke a synthetic reviewer during rehearsal. Remove their Access permission, revoke their Access sessions and remove the private mapping and UUID on the next authorized secret refresh and API rollout. Verify the other reviewer still works. A suspended or deleted account must lose access even with an unexpired assertion.
+5. Run the [anonymous route probes and staffed checks](../../docs/runbooks/releases.md#running-candidate-checks). Keep the browser sign-in, MFA, audit and revocation results in private release evidence.
+
 ## Cloudflare setup
+
+These steps describe the invited single-owner profile. Public reviewers use the policy above.
 
 1. In Cloudflare Zero Trust, create a self-hosted application for the entire moderation hostname before publishing DNS. Allow only the owner's email and set a short application session. The invited beta uses the email one-time PIN provider and a one-hour session. If the site enables Cloudflare independent MFA, configure it for the moderation app. The origin sends `Cache-Control: private, no-store` and any edge cache rule must honor that policy.
 2. Set `production.moderationWeb.enabled`, `team`, and `audience` in the private Helm site values. Use the same team name and Access application AUD tag for the tunnel. Set `RATING_MODERATION_WEB_EMAIL` and `RATING_MODERATOR_IDS` in the private `app-api` bundle. The UUID must belong to the owner's active app account. Include the moderation hostname in the origin TLS certificate and confirm the synchronized secrets. An empty owner configuration denies access.

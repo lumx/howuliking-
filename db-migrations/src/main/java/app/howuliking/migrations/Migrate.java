@@ -4,6 +4,14 @@ import org.flywaydb.core.Flyway;
 
 public final class Migrate {
     public static void main(String[] args) {
+        if (args.length == 1 && args[0].equals("rewrite")) {
+            var source = new org.postgresql.ds.PGSimpleDataSource();
+            source.setURL(required("RATING_REWRITE_JDBC_URL"));
+            source.setUser(required("RATING_REWRITE_USER"));
+            source.setPassword(required("RATING_REWRITE_PASSWORD"));
+            RewriteDatabase.flyway(source).migrate();
+            return;
+        }
         Flyway.configure()
                 .dataSource(required("RATING_MIGRATION_JDBC_URL"), required("RATING_MIGRATION_USER"),
                         required("RATING_MIGRATION_PASSWORD"))

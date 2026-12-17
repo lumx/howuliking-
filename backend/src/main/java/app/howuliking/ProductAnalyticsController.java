@@ -5,7 +5,6 @@ import java.util.Objects;
 import java.util.UUID;
 
 import app.howuliking.accounts.AccountService;
-import app.howuliking.accounts.CurrentUser;
 import app.howuliking.generated.api.ProductAnalyticsApi;
 import app.howuliking.generated.model.ProductChoice;
 import app.howuliking.generated.model.ProductDecision;
@@ -15,8 +14,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -36,10 +33,6 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
         this.available = available;
     }
 
-    private UUID account() {
-        return CurrentUser.accountId(SecurityContextHolder.getContext().getAuthentication(), accounts);
-    }
-
     private ProductChoice choice(UUID owner) {
         return jdbc.sql("select enabled, revision, notice_version, audience_id from product_consent where account_id=:id")
                 .param("id", owner).query((row,index) -> {
@@ -55,13 +48,13 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
 
     @Override
     public ResponseEntity<ProductChoice> getProductAnalytics() {
-        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(choice(account()));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(choice(accounts.ensureCurrentAccount()));
     }
 
     @Override
     @Transactional
     public ResponseEntity<ProductChoice> setProductAnalytics(ProductDecision input) {
-        UUID owner = account();
+        UUID owner = accounts.ensureCurrentAccount();
         lock(owner);
         var current = choice(owner);
         if (input.getEnabled() && (!available || input.getNoticeVersion() != NOTICE)) throw disabled();
@@ -82,7 +75,7 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
     @Override
     @Transactional
     public ResponseEntity<Void> recordProductEvent(ProductEvent event) {
-        UUID owner = account();
+        UUID owner = accounts.ensureCurrentAccount();
         if (!available) throw disabled();
         lock(owner);
         var since = jdbc.sql("""
@@ -156,12 +149,6 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
     private void lock(UUID owner) {
         jdbc.sql("select id from accounts where id=:id and deleted_at is null and suspended_at is null for update")
                 .param("id",owner).query(UUID.class).optional().orElseThrow(ProductAnalyticsController::disabled);
-    }
-
-    @Scheduled(fixedDelay=3_600_000)
-    void expire() {
-        jdbc.sql("delete from product_push_receipts where prepared_at <= now()-interval '89 days 23 hours'").update();
-        jdbc.sql("delete from product_events where occurred_at <= now()-interval '89 days 23 hours'").update();
     }
 
     private static ApiFailure disabled() {

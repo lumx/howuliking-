@@ -6,8 +6,8 @@
 {{- if and (eq .Values.production.alertmanagerRoute "staffed") (not .Values.production.observability) }}{{ fail "A staffed Alertmanager route requires production.observability=true" }}{{ end }}
 {{- if .Values.production.publicAdmission }}
 {{- if not .Values.production.redisTls }}{{ fail "Public admission requires verified Redis TLS and separate ACL users" }}{{ end }}
-{{- if or (not .Values.production.runtimeAdmission) .Values.privateBetaModeration.singleOwner .Values.privateBetaModeration.observeOnly .Values.production.moderationWeb.enabled .Values.production.deferModeration (not .Values.asyncModeration.enabled) (not .Values.asyncModeration.autoRemove) (ne .Values.production.alertmanagerRoute "staffed") }}
-{{- fail "Public admission requires runtime admission, MFA moderation, active automated removal and staffed alerts" }}
+{{- if or (not .Values.production.runtimeAdmission) .Values.privateBetaModeration.singleOwner .Values.privateBetaModeration.observeOnly (not .Values.production.moderationWeb.enabled) .Values.production.deferModeration (not .Values.asyncModeration.enabled) (not .Values.asyncModeration.autoRemove) (ne .Values.production.alertmanagerRoute "staffed") }}
+{{- fail "Public admission requires runtime admission, Cloudflare Access moderation, active automated removal and staffed alerts" }}
 {{- end }}
 {{- end }}
 {{- if not .Values.production.secretsOnly }}
@@ -29,7 +29,7 @@
 {{- if ne (len (uniq (list $origin.apiHost $origin.authHost $origin.adminHost))) 3 }}{{ fail "Set distinct API, identity and private admin DNS names" }}{{ end }}
 {{- $moderation := .Values.production.moderationWeb }}
 {{- if $moderation.enabled }}
-{{- if not .Values.privateBetaModeration.singleOwner }}{{ fail "The moderation web console requires invited single-owner mode" }}{{ end }}
+{{- if not (or .Values.privateBetaModeration.singleOwner .Values.production.publicAdmission) }}{{ fail "The moderation web console requires invited owner or public reviewer mode" }}{{ end }}
 {{- if or (not (regexMatch "^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,63}$" (get $origin "moderationHost"))) (has $origin.moderationHost (list $origin.apiHost $origin.authHost $origin.adminHost)) }}{{ fail "Supply a distinct DNS name for production.origin.moderationHost" }}{{ end }}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $moderation.team) }}{{ fail "Supply the Cloudflare Access team name for production.moderationWeb.team" }}{{ end }}
 {{- if not (regexMatch "^[0-9a-f]{64}$" $moderation.audience) }}{{ fail "Supply the Access application audience tag for production.moderationWeb.audience" }}{{ end }}

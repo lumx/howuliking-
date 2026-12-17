@@ -3,6 +3,14 @@ rule_files: [/etc/prometheus/alerts.yaml, /etc/prometheus/site-alerts.yaml]
 alerting:
   alertmanagers: [{static_configs: [{targets: ["alertmanager:9093"]}]}]
 scrape_configs:
+  {{- if .Values.monitoring.betaInfrastructure }}
+  - job_name: beta-infrastructure
+    static_configs: [{targets: ["127.0.0.1:19091"]}]
+    sample_limit: 3000
+    body_size_limit: 1MB
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: "beta_.+", action: keep}
+  {{- end }}
   {{- range $job, $spec := dict "spring" (list "spring-pods" 8080 "api") "notifications" (list "notifications-pods" 8081 "sender") }}
   {{- if or (eq $job "spring") (gt (int $.Values.production.senderReplicas) 0) }}
   - job_name: {{ $job }}
@@ -65,7 +73,9 @@ scrape_configs:
         labels: {service: openmoderate, module: model}
       {{- end }}
       - targets: ["https://openbao.{{ .Release.Namespace }}.svc:8200/v1/sys/health?standbyok=true"]
-        labels: {service: openbao, module: bao}
+        labels: {service: openbao, module: bao, namespace: {{ .Release.Namespace | quote }}}
+      - targets: ["https://openbao-internal.{{ .Release.Namespace }}.svc:8200/v1/sys/health?standbyok=true"]
+        labels: {service: openbao-member, module: bao}
       {{- if .Values.production.workstationMedia }}
       - targets: ["storage:8333"]
         labels: {service: seaweedfs, module: tcp}

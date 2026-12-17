@@ -27,6 +27,8 @@ The proxy checks the connector address and requires the Access assertion validat
 
 ## Live beta export
 
+On the API dashboard compare **Analytics primary pool wait** and **Analytics primary connection time** with Hikari waiters for the same replica. The timers cover staging and separate full and incremental runs. A missing series can mean no staging attempts. For a synthetic slow-destination trial, compare a batch of up to 256 events with a larger export, restart one replica, then withdraw consent during a run. Verify the destination catches up, the pending revision clears only after commit and primary pool waits return to baseline. Keep the synthetic destination separate from the live collector.
+
 The API records allowlisted actions only after the user grants consent through the current notice. On a consenting beta phone, open **Settings and privacy → Product analytics**, choose **Allow analytics**, then reopen the app or use the Home activity bell. The exporter normally reconciles in one minute. Use **Events** in Umami with a time range that covers the action. Withdrawing on the phone removes linked measurements after the next successful reconciliation. A new grant starts a new observation window. [Current notice and data inventory](../adr/todo/0003-privacy-and-gdpr.md#push-subscriptions-and-optional-product-measurement)
 
 1. Apply `compose.umami-export.yaml` to the existing beta Compose project with its original env file, volume and dashboard overlay. In the export env set `UMAMI_EXPORT_TLS_DIR`, `UMAMI_EXPORT_DB_IP`, and `UMAMI_EXPORT_NETWORK`. The dedicated internal Docker network connects the K3s node and Umami PostgreSQL. Pin their addresses so the database certificate and the allowed source remain stable. Keep the collector’s Docker network and Cloudflare connector’s dashboard network separate.
@@ -36,6 +38,26 @@ The API records allowlisted actions only after the user grants consent through t
 5. To pause new measurement, set `production.productAnalytics.enabled=false` and roll the API and sender. Keep the exporter running to reconcile withdrawals and expiry while retained analytics are available. For store or network maintenance, confirm the exporter has recovered and completed a successful reconciliation before reopening the dashboard. Use the analytics backup and restore procedure for both stores.
 
 ## Fedora workstation logging
+
+### Existing beta k3d node
+
+The k3d node has its own `/var/log`. The user timer on Fedora reads the three named beta Compose services once a minute with Docker’s default context. It checks project and service labels, retains only fixed severity and lifecycle words, and translates the expiry transaction’s COMMIT to `completed`. Every 15 minutes and on changes it records Docker health for web and database and process state for retention. Running alone does not establish that expiry succeeded. Check for a recent completion separately.
+
+The owner installs the script and user units from the checkout. The timer needs the existing user Docker access and a persistent user manager. Keep the script outside the editable checkout at runtime.
+
+```sh
+root="$HOME/.local/share/howuliking-beta"
+install -d -m 755 "$root/kubernetes/volumes/umami-signals"
+install -m 700 scripts/umami-beta-signals "$root/umami/collect-signals"
+install -m 600 config/workstation/howuliking-umami-signals.{service,timer} "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now howuliking-umami-signals.timer
+systemctl --user start howuliking-umami-signals.service
+```
+
+Carry `monitoring.umamiBetaSignals=true` into the beta upgrade with the journal option empty. Alloy mounts only the signal directory read-only through the existing k3d storage bind. Each local file rotates at 1 MiB with one previous copy. The first collection reads two hours, subsequent catch-up is limited to one day. The full Grafana check expects all three statuses within 20 minutes. If missing, check the user timer result and the node’s directory mount. To withdraw, remove the chart input before disabling the timer. Do not mount the Docker socket or the full workstation journal in this cluster.
+
+### Native Fedora node
 
 Prepare the HDD mounts and install the bundled journal drop-in before starting the containers. The journal and Loki write to the HDD. Umami’s PostgreSQL data, indexes and database WAL stay on the database volume. [Workstation disk setup](workstation-observability.md#place-the-workstation-filesystems-before-starting-k3s)
 
@@ -47,7 +69,7 @@ docker compose --env-file "$UMAMI_ENV_FILE" -f compose.umami.yaml -f compose.uma
 
 Set `monitoring.umamiJournalEnvironment` to `synthetic` for rehearsal or `beta` for the invited instance in the private Helm site values. An empty value disables journal collection. With SELinux enforcing, verify that Alloy can read the mounted journal and write cursors under `/var/log/howuliking-alloy-positions` on the HDD. Scope any necessary host permissions to the collector and its cursor directory. Alloy reads the three matching container tags and limits catch-up to the last 24 hours after downtime. The original journal is operator-only, with a shared 8 GiB budget and up to 90 days of history.
 
-In Grafana’s **Service logs**, use the service filter or query `{job=~"umami-(web|db|retention)"}` in Explore. To confirm an hourly expiry run, query `{job="umami-retention"} |= "completed"`. A successful cleanup emits one line. Other messages entering Loki retain only a severity or lifecycle word. For private host troubleshooting, use the exact instance tag, for example `sudo journalctl CONTAINER_TAG=howuliking-umami-synthetic-retention --since today`. Product events, consent and erasure are handled in the application and Umami databases. [Alloy journal source](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.journal/) · [Docker journald tags](https://docs.docker.com/engine/logging/drivers/journald/)
+Check that the web, database and retention containers use the `journald` logging driver with the selected environment tags. The default `json-file` driver cannot feed this journal source. In Grafana’s **Service logs**, set **Contains any** to **All** for routine events and use the service filter or query `{job=~"umami-(web|db|retention)"}` in Explore. To confirm an hourly expiry run, query `{job="umami-retention"} |= "completed"`. A successful cleanup emits one line. Other messages entering Loki retain only a severity or lifecycle word. For private host troubleshooting, use the exact instance tag, for example `sudo journalctl CONTAINER_TAG=howuliking-umami-synthetic-retention --since today`. Product events, consent and erasure are handled in the application and Umami databases. [Alloy journal source](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.journal/) · [Docker journald tags](https://docs.docker.com/engine/logging/drivers/journald/)
 
 ## Synthetic exporter
 
@@ -65,6 +87,10 @@ Set `RATING_PRODUCT_EXPORT_NETWORK` to the synthetic Compose project's default n
 The application and Umami sweep hourly at an age of 89 days and 23 hours, allowing one sweep before the 90-day limit. The packaged cleanup job enforces this policy on the self-hosted database. [Umami retention FAQ](https://docs.umami.is/docs/faq) The exporter uses the same early cutoff. Withdrawal or deletion clears application events immediately on server confirmation. The next successful mirror removes destination events and the pseudonymous session, normally within a minute. If maintenance or export fails, hold dashboard access, repair connectivity, run expiry and verify reconciliation before resuming access. Monitor failures and the age of the oldest retained raw event before live rollout.
 
 ## Backup and restore rehearsal
+
+Run `./scripts/dev fast backend WorkstationRecoveryTest` for a test-managed PostgreSQL check of both archive modes. It restores a synthetic V81 application archive, upgrades the recovered database and checks legacy writes and grants. Its separate Umami fixture uses minimal tables to verify that website configuration survives while measurement rows are excluded. It does not exercise a running dashboard or the full Umami schema.
+
+From a Linux source checkout, run [the synthetic recovery test](../../scripts/analytics/test-recovery) with `scripts/analytics/test-recovery`. It applies the migrations, archives synthetic accounts, restores into an empty database and reconciles choices twice after a withdrawal and a deletion. Both databases use temporary memory-backed storage inside one network-isolated Compose project. This tests the archive filters and retry behavior. The [off-host recovery rehearsal](production-secrets.md#verify-an-off-host-recovery-set) also needs independent storage, credentials, identity and media.
 
 Back up the instance env file (including the two-factor encryption key) in its own secret store. Use a private backup directory and include the environment in the backup inventory. These commands illustrate a synthetic dump.
 

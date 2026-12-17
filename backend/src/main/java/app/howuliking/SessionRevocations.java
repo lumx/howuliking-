@@ -7,7 +7,6 @@ import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,11 +65,5 @@ public class SessionRevocations {
                 on conflict (account_id, session_id) do update
                     set expires_at = greatest(api_session_revocations.expires_at, excluded.expires_at)
                 """).param("account", account).param("session", session).param("expiry", retainUntil).update();
-    }
-
-    @Scheduled(fixedDelay = 3_600_000, initialDelay = 3_600_000)
-    void purgeExpired() {
-        jdbc.sql("delete from push_devices where expires_at <= now()").update();
-        jdbc.sql("delete from api_session_revocations where expires_at <= now()").update();
     }
 }

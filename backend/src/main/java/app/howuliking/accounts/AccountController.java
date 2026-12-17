@@ -1,7 +1,5 @@
 package app.howuliking.accounts;
 
-import java.util.UUID;
-
 import app.howuliking.AccountDeletionService;
 import app.howuliking.SessionRevocations;
 import app.howuliking.PreviousSessionRevocation;
@@ -11,8 +9,6 @@ import app.howuliking.generated.model.Profile;
 import app.howuliking.generated.model.ProfileInput;
 import app.howuliking.generated.model.TermsAcceptance;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.RestController;
 
 /** HTTP adapter for the generated account contract. */
@@ -33,33 +29,28 @@ public class AccountController implements AccountsApi {
         this.previous = previous;
     }
 
-    private UUID user() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        return CurrentUser.accountId(authentication, accounts);
-    }
-
     @Override
     public ResponseEntity<Profile> getMe() {
-        return ResponseEntity.ok(profiles.toProfile(accounts.profile(user())));
+        return ResponseEntity.ok(profiles.toProfile(accounts.currentProfile()));
     }
 
     @Override
     public ResponseEntity<Profile> saveProfile(ProfileInput input) {
         boolean avatarSpecified = input.getAvatarId() != null || (input instanceof ProfilePatch patch && patch.avatarSpecified());
-        AccountProfile value = accounts.update(user(), new UpdateProfileRequest(
+        AccountProfile value = accounts.update(accounts.ensureCurrentAccount(), new UpdateProfileRequest(
             input.getUsername(), input.getDisplayName(), input.getAvatarId(), avatarSpecified));
         return ResponseEntity.ok(profiles.toProfile(value));
     }
 
     @Override
     public ResponseEntity<Void> acceptTerms(TermsAcceptance request) {
-        accounts.acceptTerms(user(), request.getVersion());
+        accounts.acceptTerms(accounts.ensureCurrentAccount(), request.getVersion());
         return ResponseEntity.noContent().build();
     }
 
     @Override
     public ResponseEntity<Void> deleteAccount() {
-        deletion.delete(user());
+        deletion.delete(accounts.ensureCurrentAccount());
         return ResponseEntity.noContent().build();
     }
 

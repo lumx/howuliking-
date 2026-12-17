@@ -20,7 +20,6 @@ import java.util.zip.ZipOutputStream;
 import app.howuliking.media.PrivacyMedia;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
 import tools.jackson.databind.ObjectMapper;
@@ -44,14 +43,15 @@ class DataExportArchive {
         this.media = media;
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, timeout = 30)
+    @Transactional(timeout = 30)
     public Snapshot snapshot(UUID owner, String verifiedEmail) {
-        jdbc.sql("""
-                select set_config('statement_timeout', '2s', true) as statement_budget,
+        PrimarySnapshot.begin(jdbc);
+        var started = jdbc.sql("""
+                select transaction_timestamp(), set_config('statement_timeout', '2s', true) as statement_budget,
                     set_config('lock_timeout', '250ms', true) as lock_budget,
                     set_config('work_mem', '2MB', true) as work_memory,
                     set_config('max_parallel_workers_per_gather', '0', true) as parallel_workers
-                """).query().singleRow();
+                """).query((rs, index) -> rs.getObject(1, OffsetDateTime.class)).single();
         var account = rows(owner, """
                 select username, display_name, created_at, accepted_terms_version, accepted_terms_at
                 from accounts where id=:owner and deleted_at is null and suspended_at is null
@@ -75,8 +75,10 @@ class DataExportArchive {
                 select q.round_id, q.position, q.prompt from round_questions q join rounds r on r.id=q.round_id
                 where r.owner_id=:owner and r.status <> 'DELETED' order by q.round_id, q.position
                 """));
+        // A block is private. Do not export the other account's decision or its timestamp.
         sections.put("Invitations you received", rows(owner, """
-                select r.round_id, r.status, r.invited_at, r.responded_at,
+                select r.round_id, case when r.status='INVITED' then 'INVITED' else 'INACTIVE' end as status,
+                    r.invited_at, case when r.status='DECLINED' then r.responded_at end as responded_at,
                     case when b.id is null then 'No ballot submitted' else 'Ballot submitted' end as ballot
                 from round_recipients r left join ballots b on b.round_id=r.round_id and b.voter_id=r.user_id
                 where r.user_id=:owner order by r.invited_at, r.round_id
@@ -88,7 +90,8 @@ class DataExportArchive {
                 where b.voter_id=:owner order by b.submitted_at, b.id, q.position
                 """));
         sections.put("Friend requests", rows(owner, """
-                select case when sender_id=:owner then 'Sent' else 'Received' end as direction, status, created_at
+                select case when sender_id=:owner then 'Sent' else 'Received' end as direction,
+                    case when sender_id=:owner and status='BLOCKED' then 'DECLINED' else status end as status, created_at
                 from friend_requests where sender_id=:owner or recipient_id=:owner order by created_at, id
                 """));
         sections.put("Groups you created", rows(owner, """
@@ -103,16 +106,8 @@ class DataExportArchive {
                 where t.owner_id=:owner order by t.created_at, t.id, q.position
                 """));
         sections.put("Template interactions", rows(owner, """
-                with interactions as (
-                    select template_id from template_saves where account_id=:owner
-                    union select template_id from template_favourites where account_id=:owner
-                )
-                select i.template_id, s.template_id is not null as saved, r.stars, f.template_id is not null as favourite
-                from interactions i
-                left join template_saves s on s.account_id=:owner and s.template_id=i.template_id
-                left join template_ratings r on r.account_id=:owner and r.template_id=i.template_id
-                left join template_favourites f on f.account_id=:owner and f.template_id=i.template_id
-                order by i.template_id
+                select template_id, saved, stars, favourite from template_interactions
+                where account_id=:owner order by template_id
                 """));
         sections.put("Activity", rows(owner, """
                 select kind, created_at from activity_items where user_id=:owner order by created_at, id
@@ -144,19 +139,21 @@ class DataExportArchive {
             photo.put("file", path);
         }
         sections.put("Your photos", photoRows);
-        return new Snapshot(jdbc.sql("select transaction_timestamp()").query(OffsetDateTime.class).single(), sections, photos);
+        return new Snapshot(started, sections, photos);
     }
 
     private List<Map<String, Object>> rows(UUID owner, String query) {
-        var records = jdbc.sql(query + " limit " + (MAX_ROWS + 1)).param("owner", owner).query().listOfRows();
-        if (records.size() > MAX_ROWS) throw new NeedsSupport();
-        var rows = new ArrayList<Map<String, Object>>(records.size());
-        for (var record : records) {
-            var row = new LinkedHashMap<String, Object>();
-            record.forEach((key, value) -> row.put(key, value instanceof Timestamp timestamp
-                    ? timestamp.toInstant().toString() : value));
-            rows.add(row);
-        }
+        var rows = jdbc.sql(query + " limit " + (MAX_ROWS + 1)).param("owner", owner).query((rs, index) -> {
+            var fields = rs.getMetaData();
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (int i = 1; i <= fields.getColumnCount(); i++) {
+                Object value = rs.getObject(i);
+                row.put(fields.getColumnLabel(i), value instanceof Timestamp timestamp
+                        ? timestamp.toInstant().toString() : value);
+            }
+            return row;
+        }).list();
+        if (rows.size() > MAX_ROWS) throw new NeedsSupport();
         return rows;
     }
 

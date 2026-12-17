@@ -276,22 +276,7 @@ class DataExportJobs {
             RANDOM.nextBytes(secret);
             String token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
             // An SMTP timeout can follow acceptance. Keep every previously issued hash until the same ZIP expires.
-            int issued = jdbc.sql("""
-                    with claimed as (
-                        select e.id, e.download_token_hash from data_exports e join accounts a on a.id=e.account_id
-                        where e.id=:id and e.email_after=:claim and e.email_after>now()
-                            and e.state='READY' and e.expires_at>now()
-                            and a.deleted_at is null and a.suspended_at is null
-                        for update of e
-                    ), issued as (
-                        update data_exports e set download_token_hash=:hash
-                        from claimed c where e.id=c.id returning e.id
-                    )
-                    insert into data_export_download_tokens(export_id, token_hash)
-                    select c.id, hashes.token_hash from claimed c join issued i on i.id=c.id
-                    cross join lateral (values (c.download_token_hash), (cast(:hash as char(64)))) hashes(token_hash)
-                    where hashes.token_hash is not null on conflict do nothing
-                    """).param("id", ready.id()).param("claim", ready.claim()).param("hash", PrivacyRequests.tokenHash(token)).update();
+            int issued = requests.issueDownloadToken(ready.id(), ready.claim(), token);
             if (issued == 0) return;
             String link = downloadPage + "?request=" + ready.id() + "#" + token;
             PrivacyEmailTemplate.DOWNLOAD_READY.send(mail, recipient.get(), link, EMAIL_DEADLINE.format(ready.expiresAt()));
@@ -368,7 +353,7 @@ class DataExportJobs {
                     order by expires_at, id limit 50 for update skip locked
                 ), expired as (
                     update data_exports e set state=case when e.state='READY' then 'EXPIRED' else 'CONTACT_SUPPORT' end,
-                        recipient_email=null, email_after=null, download_token_hash=null, delivery_issue=null
+                        recipient_email=null, email_after=null, delivery_issue=null
                     from due where e.id=due.id returning e.id
                 )
                 delete from data_export_download_tokens t using expired x where t.export_id=x.id

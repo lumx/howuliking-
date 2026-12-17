@@ -78,6 +78,15 @@ def assert_restricted(documents, profile):
             entries += 1
             container_name = container["name"]
             key = (name, container_name)
+            budget = container["resources"]
+            assert {"cpu", "memory"} <= budget["requests"].keys(), (profile, key)
+            assert "memory" in budget["limits"], (profile, key)
+            if container_name == "postgres":
+                assert profile == "workstation"
+                settings = set(container["args"])
+                assert {"shared_buffers=1GB", "effective_cache_size=3GB", "autovacuum_work_mem=32MB",
+                        "track_io_timing=on", "track_wal_io_timing=on", "wal_compression=lz4",
+                        "pg_stat_statements.track_utility=off"} <= settings, key
             security = container.get("securityContext", {})
             if key in ROOT_ENTRYPOINT_EXCEPTION:
                 exceptions.append(f"{name}/{container_name}: {ROOT_ENTRYPOINT_EXCEPTION[key]}")

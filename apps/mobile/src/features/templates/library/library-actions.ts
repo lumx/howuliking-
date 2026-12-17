@@ -1,5 +1,6 @@
 import { Keyboard, Share } from 'react-native';
 import { randomUUID } from 'expo-crypto';
+import { changeVisibility } from '../template-edits';
 import { templateRow as mapTemplate } from '@/use-directory';
 import { ResponseError } from '@howuliking/api-client';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
@@ -80,8 +81,12 @@ export function libraryActions(library: TemplateLibrary) {
         }
         const templateInput = { name: title, questions, description: draft.description.trim(), tagIds: new Set(draft.tags), sourceId, visibility: draft.destination };
         const updating = original && !original.phone && !fork;
-        saved = updating ? mapTemplate(await client.saveTemplate({ id: original.id, templateInput, expectedRevision: original.editRevision }))
-          : await createOrRetryTemplate(client, templateInput, attemptRef);
+        if (updating && !changedQuestions && !changedMetadata) {
+          saved = mapTemplate(await changeVisibility(sessionId, original, draft.destination));
+        } else {
+          saved = updating ? mapTemplate(await client.saveTemplate({ id: original.id, templateInput, expectedRevision: original.editRevision }))
+            : await createOrRetryTemplate(client, templateInput, attemptRef);
+        }
         if (!current()) return;
       }
       showSavedPreview(saved);
@@ -204,14 +209,27 @@ export function libraryActions(library: TemplateLibrary) {
         setNotice({ message: 'Template deleted.', tone: 'success' });
       } else if (action === 'unpublish') {
         if (demoMode) await setDemoTemplates(current => current.map(value => value.id === item.id ? { ...value, isPublic: false, shareId: null } : value));
-        else await client.unpublishTemplate({ id: item.id });
+        else await changeVisibility(sessionId, item, 'PRIVATE');
         if (!current()) return;
         setNotice({ message: 'Template unpublished.', tone: 'success' });
       }
       if (!demoMode && action !== 'delete') void page.refresh();
     } catch (cause) {
       const failure = await describeApiError(cause, `Couldn’t ${action} the template. Try again.`);
-      if (current()) setError(failure.message);
+      if (!current()) return;
+      if (action === 'unpublish' && failure.code === 'TEMPLATE_CHANGED') {
+        try {
+          const latest = await templateClient(sessionId).getTemplate({ id: item.id });
+          if (!current()) return;
+          page.replace(latest);
+          if (latest.shareId) setError('This template changed on another device. Review the latest version before trying Unpublish again.');
+          else setNotice({ message: 'Template is already private.', tone: 'info' });
+        } catch (refreshError) {
+          if (!current()) return;
+          if (accessDenialStatus(refreshError)) page.remove(item.id);
+          setError('Couldn’t reload this template. Refresh your library before trying again.');
+        }
+      } else setError(failure.message);
     } finally {
       busy.current = false;
       setSaving(false);

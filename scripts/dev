@@ -88,6 +88,7 @@ prepare_local() {
 }
 
 case "${1:-}" in
+    fast|quiet) exec python3 -B scripts/agent_check.py "$@" ;;
     api:call) exec .agents/skills/api-curl/scripts/api-curl "${@:2}" ;;
     backend:debug) exec .agents/skills/backend-debug/scripts/evidence "${@:2}" ;;
     android:evidence) exec scripts/android-upgrade-evidence "${@:2}" ;;
@@ -139,10 +140,16 @@ case "${1:-}" in
         load_local_env
         exec bash scripts/observability "${1#observability:}" "${@:2}"
         ;;
-    logs)
+    logs|errors)
         load_local_env
-        compose logs --tail=30 -f api moderation-worker privacy-worker privacy-archive-worker notification-service migrate postgres pgdog s3mock 2>&1 |
-            awk 'tolower($0) ~ /(^|[^[:alpha:]])(error|fatal|panic)([^[:alpha:]]|$)/ { print; fflush() }'
+        options=(--no-color --tail=100)
+        if [[ $1 == logs ]]; then options+=(-f); fi
+        compose logs "${options[@]}" api moderation-worker privacy-worker privacy-archive-worker notification-service migrate postgres pgdog s3mock 2>&1 |
+            python3 scripts/agent_check.py "$1" || {
+                status=$?
+                echo "Could not read Compose errors (exit $status)." >&2
+                exit "$status"
+            }
         ;;
     api:generate)
         api_generate "${2:-}"
@@ -200,7 +207,8 @@ case "${1:-}" in
         ;;
     *)
         cat >&2 <<EOF
-Usage: $0 {up|deps:up|migrate|down|status|logs|backend:verify|moderation:verify|mobile:verify|check|release:check}
+Usage: $0 {up|deps:up|migrate|down|status|logs|errors|backend:verify|moderation:verify|mobile:verify|check|release:check}
+       $0 {fast|quiet} --help
        $0 api:call [options] /v1/route
        $0 backend:debug {probe|logs|db} [args...]
        $0 android:evidence {before|after} [args...]

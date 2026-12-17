@@ -6,6 +6,7 @@ import {
   DataExportsApi,
   DiagnosticsApi,
   GroupsApi,
+  GroupEditsApi,
   MediaApi,
   ModerationApi,
   PeopleApi,
@@ -24,6 +25,7 @@ import { createApiTransport, type ApiAuth } from './api-transport';
 
 const baseUrl: string = Constants.expoConfig?.extra?.apiBaseUrl;
 if (!baseUrl) throw new Error('Expo did not resolve an API URL for this build.');
+
 
 let auth: ApiAuth | undefined;
 const fetchApi = createApiTransport(baseUrl, async (url, init) => {
@@ -179,6 +181,10 @@ export const api = {
 
   createGroup: (name: string, memberIds: string[], sessionId: string, idempotencyKey: string) =>
     clients(sessionId).groups.createGroup({ groupInput: { name, memberIds }, idempotencyKey }),
+  editGroup: (id: string, name: string, add: string[], remove: string[], sessionId: string) => {
+    const delta = { name, add, remove };
+    return new GroupEditsApi(createApiConfiguration({ sessionId })).editGroup({ id, groupEdit: { delta } });
+  },
   deleteGroup: (id: string, sessionId: string) => clients(sessionId).groups.deleteGroup({ id }),
   publishedRound: (idempotencyKey: string, sessionId: string) =>
     clients(sessionId).rounds.getPublishedRound({ idempotencyKey }),
@@ -187,8 +193,6 @@ export const api = {
   mediaUpload: (id: string, sessionId: string) => clients(sessionId).media.getMediaUpload({ id }),
   cancelMediaUpload: (id: string, sessionId: string) => clients(sessionId).media.cancelMediaUpload({ id }),
 
-  publishTemplate: (id: string, sessionId: string) => clients(sessionId).templates.publishTemplate({ id }),
-  copyPublicTemplate: (shareId: string, sessionId: string) => clients(sessionId).templates.copyPublicTemplate({ shareId }),
   notificationPreferences: (sessionId: string, signal?: AbortSignal) => clients(sessionId).activity.getNotificationPreferences({ signal }),
   updateNotificationPreference: (category: 'friendActivity' | 'roundInvites' | 'roundUpdates', enabled: boolean, sessionId: string) =>
     clients(sessionId).activity.updateNotificationPreference({ notificationPreferenceChange: { category, enabled } }),

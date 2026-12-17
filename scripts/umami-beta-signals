@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Feed fixed Docker service signals to the existing beta k3d node."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+
+ROOT = Path.home() / ".local/share/howuliking-beta/kubernetes/volumes/umami-signals"
+PROJECT = "howuliking-umami-beta"
+SIGNAL = re.compile(r"\b(warn(?:ing)?|err(?:or)?|fatal|panic|failed|ready|starting|started|shutdown)\b", re.I)
+
+
+def signal(component, line):
+    if component == "db" and "checkpoint starting:" in line:
+        return None
+    if component == "retention" and line.strip() in ("COMMIT", "completed"):
+        return "completed"
+    match = SIGNAL.search(line)
+    return match[1].lower() if match else None
+
+
+def docker(*args):
+    return subprocess.check_output(["docker", "--context", "default", *args],
+                                   stderr=subprocess.STDOUT, timeout=12).decode(errors="replace")
+
+
+def collect(component, service, end):
+    name = f"{PROJECT}-{service}-1"
+    labels = '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}'
+    state = '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}'
+    identity, status = docker("inspect", "--format", labels + " " + state, name).strip().rsplit(" ", 1)
+    if identity != f"{PROJECT} {service}" or status not in {"running","healthy","unhealthy","starting","exited","dead","paused","restarting","created"}:
+        raise ValueError("Unexpected Compose service")
+    cursor = ROOT / (component + ".json")
+    previous = json.loads(cursor.read_text()) if cursor.exists() else {}
+    start = max(previous.get("end", end - 7200), end - 86400)
+    if start >= end:
+        return
+    records = []
+    for row in docker("logs", "--timestamps", "--since", str(start), "--until", str(end), name).splitlines():
+        stamp, _, line = row.partition(" ")
+        event = signal(component, line)
+        if event and re.fullmatch(r"[0-9T:.-]+Z", stamp):
+            records.append(f"{stamp} {event}\n")
+    checked = previous.get("checked", 0)
+    if status != previous.get("status") or end - checked >= 900:
+        checked = end
+        stamp = datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        records.append(f"{stamp} {status}\n")
+    output = ROOT / (component + ".log")
+    if records:
+        if output.exists() and output.stat().st_size >= 2**20:
+            output.replace(output.with_suffix(".old"))
+        with output.open("a") as stream:
+            stream.writelines(records)
+        output.chmod(0o644)
+    temp = cursor.with_suffix(".tmp")
+    temp.write_text(json.dumps(dict(end=end, checked=checked, status=status)))
+    temp.replace(cursor)
+
+
+if __name__ == "__main__":
+    failed = []
+    end = int(time.time()) - 2
+    for component, service in (("web", "umami"), ("db", "db"), ("retention", "retention")):
+        try:
+            collect(component, service, end)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            failed.append(component)
+    if failed:
+        raise SystemExit("Unable to collect " + ", ".join(failed))

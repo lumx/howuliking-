@@ -145,8 +145,8 @@ class AsyncModerationTest {
 
     @Test void templateReviewsOnlyAffectTheExactSharedRevision() {
         var template=jdbc.sql("""
-                insert into templates(owner_id,name,visibility,public_token,edit_revision)
-                values(:owner,'Fixture phrase','PUBLIC',gen_random_uuid()::text,2) returning id
+                insert into templates(prompts,owner_id,name,visibility,public_token,edit_revision)
+                values(array['Sound'],:owner,'Fixture phrase','PUBLIC',gen_random_uuid()::text,2) returning id
                 """).param("owner",owner).query(UUID.class).single();
         tx.executeWithoutResult(status -> events.enqueue("TEMPLATE",template,1,owner));
         assertThat(worker.processNext()).isTrue();

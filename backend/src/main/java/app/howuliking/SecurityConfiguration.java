@@ -72,7 +72,7 @@ class SecurityConfiguration {
                                 "/data-download", "/data-download-link.js").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.DELETE, "/v1/me/session").authenticated()
-                        .requestMatchers("/v1/**").access((authentication, context) -> {
+                        .requestMatchers("/v1/**", "/v2/**").access((authentication, context) -> {
                             if (!(authentication.get() instanceof JwtAuthenticationToken token)) {
                                 return new AuthorizationDecision(false);
                             }
@@ -95,11 +95,11 @@ class SecurityConfiguration {
                                         && (context.getRequest().getContextPath() + "/v1/me")
                                                 .equals(context.getRequest().getRequestURI());
                                 boolean denied = jdbc.sql("""
-                                        select coalesce((select store_review_group is distinct from cast(:reviewGroup as text)
-                                            from accounts where id = :account), :requiresAccount)
-                                        or (not :deletion and exists (select 1 from accounts
-                                            where id = :account and (deleted_at is not null or suspended_at is not null))
-                                        ) or exists (select 1 from api_session_revocations
+                                        select coalesce((
+                                            select store_review_group is distinct from cast(:reviewGroup as text)
+                                                or (not :deletion and (deleted_at is not null or suspended_at is not null))
+                                            from accounts where id = :account
+                                        ), :requiresAccount) or exists (select 1 from api_session_revocations
                                             where account_id = :account and session_id = :session and expires_at > now())
                                         """).param("reviewGroup", group).param("requiresAccount", group != null && !initialize)
                                         .param("account", account).param("session", session).param("deletion", deletion)

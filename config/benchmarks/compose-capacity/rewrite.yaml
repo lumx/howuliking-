@@ -1,0 +1,16 @@
+# Only layered onto the disposable capacity project by scripts/workstation-capacity.
+services:
+  migrate:
+    command: ["rewrite"]
+    environment:
+      RATING_REWRITE_JDBC_URL: jdbc:postgresql://postgres:5432/howuliking
+      RATING_REWRITE_USER: howuliking
+      RATING_REWRITE_PASSWORD: local-development
+  api:
+    environment:
+      SPRING_PROFILES_ACTIVE: local,compose,rewrite
+      RATING_REWRITE_JDBC_URL: jdbc:postgresql://pgdog:6432/howuliking
+      RATING_DB_SCHEMA: howuliking_v2
+  notification-service:
+    environment:
+      RATING_DB_SCHEMA: howuliking_v2

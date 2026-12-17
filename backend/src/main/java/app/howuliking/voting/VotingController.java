@@ -26,7 +26,7 @@ class VotingController implements VotingApi {
 
     @Override
     public ResponseEntity<BallotReceipt> submitBallot(UUID id, BallotInput input) {
-        return ResponseEntity.ok(ballots.submit(accounts.requireTerms(CurrentAccount.id()), id, input));
+        return ResponseEntity.ok(ballots.submit(accounts.requireCurrentTerms(), id, SubmitBallot.from(input)));
     }
 
     @Override

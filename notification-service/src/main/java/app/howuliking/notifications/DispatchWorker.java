@@ -284,9 +284,7 @@ class DispatchWorker {
         }
         queue.completeBatch(claim, completed);
         queue.retryBatch(claim, retries);
-        for (var job : invalid) {
-            if (queue.removeInvalidDevice(claim, job)) requestRescan();
-        }
+        if (!invalid.isEmpty() && queue.removeInvalidDevices(claim, invalid)) requestRescan();
         if (rejected + exhausted + invalid.size() + retries.size() > 0) {
             log.atWarn().addKeyValue("rejected", rejected).addKeyValue("unregistered", invalid.size())
                     .addKeyValue("retry", retries.size()).addKeyValue("exhausted", exhausted).log("Push provider outcomes");

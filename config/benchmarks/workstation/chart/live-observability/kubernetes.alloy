@@ -67,7 +67,7 @@ loki.process "infrastructure" {
   stage.match {
     selector = "{job=\"nginx\"}"
     stage.match {
-      selector = "{job=\"nginx\"} !~ \"^status=[0-9]{3} duration=[0-9.]+ upstream=[0-9, :.-]+( service=grafana connect=[0-9, :.-]+ header=[0-9, :.-]+)?[[:space:]]*$\""
+      selector = "{job=\"nginx\"} !~ \"^status=[0-9]{3} duration=[0-9.]+ upstream=[0-9, :.-]+( service=grafana connect=[0-9, :.-]+ header=[0-9, :.-]+| connect=[0-9, :.-]+ response=[0-9, :.-]+ active=[0-9]+ sent=[0-9]+ received=[0-9]+ limiter=(-|PASSED|DELAYED|REJECTED|DELAYED_DRY_RUN|REJECTED_DRY_RUN))?[[:space:]]*$\""
       action = "drop"
     }
   }
@@ -97,7 +97,7 @@ loki.process "infrastructure" {
       }
       stage.regex {
         source = "message"
-        expression = "^(?P<signal>Privacy queue snapshot unavailable|Data export generation deferred|Data export email deferred|Data export storage cleanup deferred|Data export temporary cleanup deferred|Account deletion cleanup failed|Account deletion completion email deferred)"
+        expression = "^(?P<signal>Privacy queue snapshot unavailable|Data export generation deferred|Data export request receipt deferred|Data export email deferred|Data export storage cleanup deferred|Data export temporary cleanup deferred|Account database erasure deferred|Account deletion cleanup failed|Account deletion completion email deferred|Photo staging cleanup will retry)"
       }
     }
     stage.output {
@@ -130,4 +130,39 @@ loki.source.journal "umami_{{ $component }}_{{ $environment }}" {
   forward_to    = [loki.process.infrastructure.receiver]
 }
 {{- end }}
+{{- end }}
+
+{{- if .Values.monitoring.umamiBetaSignals }}
+// k3d has a separate /var/log. Only fixed signals cross the node boundary.
+loki.source.file "umami_beta" {
+  targets = [
+    {{- range $component := list "web" "db" "retention" }}
+    { "__path__" = "/umami-signals/{{ $component }}.log", "job" = "umami-{{ $component }}" },
+    {{- end }}
+  ]
+  forward_to = [loki.process.umami_beta.receiver]
+}
+loki.process "umami_beta" {
+  stage.regex {
+    expression = `^(?P<stamp>[0-9T:.-]+Z) (?P<signal>warn(?:ing)?|err(?:or)?|fatal|panic|failed|ready|starting|started|shutdown|completed|running|healthy|unhealthy|exited|dead|paused|restarting|created)$`
+  }
+  stage.labels {
+    values = { signal = "signal" }
+  }
+  stage.match {
+    selector = `{job=~"umami-.+",signal=""}`
+    action = "drop"
+  }
+  stage.timestamp {
+    source = "stamp"
+    format = "RFC3339Nano"
+  }
+  stage.output {
+    source = "signal"
+  }
+  stage.label_keep {
+    values = ["job"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
 {{- end }}

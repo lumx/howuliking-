@@ -2,6 +2,51 @@
 
 The Linux workstation hosts disposable development services and the persistent invited site. They have separate data and credentials. [Client setup](README.md#run-locally) · [Operator guide](docs/runbooks/README.md) · [Diagram sources](docs/diagrams/README.md) · [Earlier reviews](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/archive/architecture-reviews.md)
 
+## Isolated backend rewrite
+
+The [primary V91 backend](docs/runbooks/workstation-postgres.md#template-interaction-reads) runs on the existing PostgreSQL database. The 60 application tables store ordered prompts on each template, one interaction per account and edition, and one revocable set of export link hashes. PostgreSQL owns authorization, leases, delivery intents and replay receipts. Redis wakeups remain optional. The API, moderation, notification and privacy processes retain their existing trust boundaries. [Request and storage diagram](docs/diagrams/README.md#local-rewrite)
+
+Both Spring profiles register the same 96 OpenAPI operations. Mobile uses V2 for group edits, template visibility and template interactions. Other operations retain their V1 paths. Clients using the [retired operations](docs/runbooks/application-chart.md#v2-api-cutover) require an update. The [isolated profile](docs/runbooks/workstation-benchmarks.md#isolated-rewrite) keeps its own migration history for synthetic tests.
+
+Keep the separate preference table so delivery workers can read preferences without accessing profile fields. Retain distinct text rule revisions, starter rules, image and template observation records and appeal evidence. The checks before store publication and the asynchronous review after public publication have different timing and retention requirements. Keep both. The [measured comparison](docs/runbooks/workstation-benchmarks.md#rewrite-measurements) also supports keeping queued summaries, striped counters and materialized rankings.
+
+## Public beta assessment · 16 December 2026
+
+**Keep registration invite-only until the candidate passes the [public admission checks](docs/runbooks/releases.md#public-admission).** The service boundaries fit a staged beta. The remaining risks are recovery from host loss, the switch in moderation policy and capacity on the exact release. This assessment covers the repository at `303e5f3` and local backend changes. It does not certify the running site.
+
+| Decision | Evidence and remaining work |
+| --- | --- |
+| Keep one Spring API with separate workers | Each ballot commits with its summary work. Invitations commit with Activity and notification intent. Splitting those writes across services complicates retries and revocation. Keep provider calls outside transactions and monitor the age of pending work in each worker. |
+| Keep authorization and consistent reads on the primary | [PrimarySnapshot](privacy-jobs/src/main/java/app/howuliking/PrimarySnapshot.java) sets repeatable read for one transaction on rounds, results, moderation pages and exports. A pooled connection can then serve ordinary writers. Include a paused standby in the [recovery test](docs/adr/in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate). |
+| Qualify recovery independently | Both connectors and API replicas share power, disk and internet. The persistent primary has no standby or WAL archive. [Restore an independent copy](docs/runbooks/production-secrets.md#verify-an-off-host-recovery-set) with delivery disabled, measure downtime and lost writes, then reconcile withdrawals, revocations and erasures. If those losses exceed the agreed budget, add off-host recovery capacity before expanding. |
+| Rehearse the public moderation policy | Store checks finish before publication. The [public profile](config/benchmarks/workstation/chart/templates/production.yaml) requires asynchronous review and automatic removal. Content can be visible before review. Verify that behavior is acceptable, exercise outages, holds and appeals, and confirm a staffed reviewer receives the alert and needs MFA. |
+| Size the candidate as deployed | The [November trial](docs/adr/in-progress/0001-workstation-beta-and-performance-testing.md#thirty-minutes-with-eight-stalled-uploads) met the target. Its synthetic database and the [December mixed test](docs/runbooks/workstation-resource-budget.md) differ from the persistent installation. Repeat the 30-minute test with the candidate pool limits, two API replicas, stalled uploads and the public worker settings. Include cold starts and queue drain. |
+
+A local synthetic V81 restore on 16 December retained a session revocation and excluded raw analytics and consent from the archive. Replaying current choices retained an active grant and a withdrawal and excluded the deleted account’s grant. This same-host database test leaves independent recovery of the site unverified. The [release preflight](docs/runbooks/releases.md#rehearsal-evidence) now checks measured recovery against approved budgets, moderation results and the candidate’s sustained fault report.
+
+### Public beta reviewer boundary
+
+The [reviewer hostname](apps/moderation/README.md#public-beta-reviewers) carries the moderation and GDPR consoles and their administrative APIs. The connector checks the Access application. Spring validates its signed assertion, maps the reviewer to an allowlisted account and checks account status on the primary. Administrative mutations require CSRF protection. Public admission requires the Access application and evidence of MFA, denial and revocation. The invited single-owner profile stays separate.
+
+The app and identity hosts remain outside this Access policy. Public routing preserves application authentication, including user reports, personal appeals and GDPR self-service. [Origin diagram](docs/diagrams/README.md#cloudflare-origins) · [Running candidate checks](docs/runbooks/releases.md#running-candidate-checks)
+
+### API and query review
+
+The five obsolete GET operations for friends, friend requests, blocks, groups and templates have been removed. The [mobile directory](apps/mobile/src/use-directory.tsx) already uses the corresponding `/page` routes. Read `items` and follow `nextCursor` with the original filters. Fetch `GET /v1/groups/{id}` for ordered member IDs. Older clients need an update before this API rolls out. Keep the ballot summary projection, private media checks before and after storage reads, and durable notification claims. Each protects a specific consistency or access guarantee.
+
+Include a slow analytics destination in the load rehearsal. [ProductAnalyticsExport](backend/src/main/java/app/howuliking/ProductAnalyticsExport.java) releases the primary connection before sending the final batch to Umami. Runs of up to 256 rows return the connection before any batch write. Larger exports stream earlier batches under one snapshot and can still wait on the destination. The destination lock prevents concurrent runs, but each API replica schedules its own hourly full reconciliation. Measure primary pool waits and export duration across a replica restart. If full scans repeat under load, coordinate the last successful reconciliation across replicas. Preserve the revision check after the destination commits so that withdrawals during a run stay queued.
+
+The [audience query](backend/src/main/java/app/howuliking/rounds/RoundService.java) now starts from selected friends and members of groups owned by the sender. It checks friendship, profile, account group, blocks and prior invitations, and counts the eligible set once. Publication checks eligibility again under relationship locks.
+
+| Preview selection | Previous SQL | Revised SQL |
+| --- | ---: | ---: |
+| One friend | 299.19 ms | 1.05 ms |
+| 50 friends | 282.63 ms | 2.98 ms |
+| 20-member group plus two overlapping friends | 278.93 ms | 1.81 ms |
+| 500-member group over capacity | 337.52 ms | 15.33 ms |
+
+Medians from six warm `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` executions per case after two warm-ups. The isolated PostgreSQL 17.12 fixture used V81, one CPU, 768 MiB, JIT off, one owner and 10,000 synthetic friends. The previous over-capacity path includes its second count query. The single-friend plan fell from 77,639 to 98 shared buffer hits. These measurements exclude planning, network, authorization middleware and serialization. They cover this fixture only.
+
 ## Development
 
 ![Mobile clients and the Linux Compose backend](docs/diagrams/local.png)
@@ -17,6 +62,12 @@ Android runs on any supported test host and the iOS Simulator runs on Mac. Both 
 The invited beta runs in k3d on Fedora. The public API and identity hostnames reach Nginx through Cloudflare Tunnel. The moderator console and dashboards require private access. Check the [installed release](docs/runbooks/README.md#existing-persistent-k3d-beta) for replica counts, admission and sender mode.
 
 Two connectors on Fedora serve the same named tunnel. Both use verified HTTPS to reach the Kubernetes ingress and the standalone Umami dashboard proxy. The workstation and its network connection are shared dependencies. [Connector operation](docs/runbooks/README.md#workstation-tunnel-replica) · [Umami dashboard](docs/runbooks/umami.md#owner-dashboard-through-cloudflare)
+
+Both connectors also route a dedicated owner SSH hostname to Fedora’s SSH service through the k3d bridge gateway. Cloudflare Access checks the owner’s identity and the connector validates the application token before forwarding. Fedora handles SSH login separately. [Workstation SSH](docs/runbooks/README.md#workstation-ssh-through-cloudflare)
+
+The [beta signal timer](docs/runbooks/umami.md#existing-beta-k3d-node) reduces standalone Umami logs and container health to fixed service signals on Fedora. Alloy reads the dedicated directory through the k3d storage mount and sends the signals to Loki. Umami retains product analytics separately.
+
+The [infrastructure collector](docs/runbooks/workstation-observability.md#infrastructure-on-the-existing-beta) records host, Docker, Kubernetes and Helm measurements on Fedora. A loopback-only sidecar serves the read-only snapshot to Prometheus. The cluster gains no access to the Docker socket.
 
 ### Follow a photo
 
@@ -49,6 +100,8 @@ The API authorizes and records requests. The archive worker builds ZIPs under a 
 ![Helm values, secret synchronization, direct migration and rollout](docs/diagrams/beta-deployment.svg)
 
 The application chart manages workloads. With production observability enabled, the moderation worker sends sampled review spans to Alloy over OTLP/HTTP on port 4318. Alloy filters attributes and samples traces before forwarding them to Tempo. Grafana Live uses the authenticated Nginx route at `/api/live/ws`. The data namespace, connector, mounts and host GPU service have independent lifecycles. [Chart inputs](docs/runbooks/application-chart.md) · [Secrets and rollback](docs/runbooks/production-secrets.md)
+
+The single OpenBao member stores encrypted Raft data on a retained claim. ESO reads its normal Service and updates Kubernetes Secrets every five minutes. Running workloads can continue with cached credentials across a seal. The [health checks](docs/runbooks/workstation-observability.md#openbao-and-credential-health) distinguish the client path, member response and downstream readiness. [Restart recovery](docs/runbooks/production-secrets.md#restart-recovery) retains manual key custody.
 
 Redis TLS can use a separate credential bundle managed by External Secrets Operator. The chart can synchronize it before switching the listener and clients. The legacy Redis Secret remains available for rollback. [Workstation Redis](docs/configuration.md#workstation-redis)
 

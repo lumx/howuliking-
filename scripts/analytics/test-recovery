@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Linux workstation only. Two synthetic databases in one disposable, networkless container.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+project=howuliking-restore-$(cat /proc/sys/kernel/random/uuid)
+compose=(docker --context default compose --env-file /dev/null -p "$project" -f "$work/compose.yaml")
+cleanup() {
+    "${compose[@]}" down --volumes
+    rm -- "$work/compose.yaml"
+    rmdir "$work"
+}
+image=$(awk 'NR==1 {print $2}' config/images/postgres/Dockerfile)
+[[ $image =~ ^docker.io/library/postgres:17-[a-z0-9.]+@sha256:[a-f0-9]{64}$ ]]
+cat > "$work/compose.yaml" <<YAML
+services:
+  db:
+    image: postgres@${image##*@}
+    network_mode: none
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      PGUSER: postgres
+    tmpfs: [/var/lib/postgresql/data, /tmp]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 45
+YAML
+trap cleanup EXIT
+"${compose[@]}" up -d --wait --wait-timeout 60
+db() { "${compose[@]}" exec -T db "$@"; }
+sql() { db psql -Xq -v ON_ERROR_STOP=1 -d "$1"; }
+{
+    echo 'create database recovered; create schema howuliking; set search_path=howuliking,public;'
+    printf '%s\n' db-migrations/src/main/resources/db/migration/V*.sql | sort -V |
+        while read -r migration; do cat "$migration"; echo; done
+    cat <<'SQL'
+insert into accounts(id,auth_subject) select md5(i::text)::uuid,i::text from generate_series(1,3) i;
+insert into product_consent(account_id,enabled,notice_version,changed_at)
+    select id,true,3,now()-interval '1 minute' from accounts;
+insert into product_events(account_id,event_id,name,platform,build,occurred_at)
+    select id,gen_random_uuid(),'BELL_OPEN','IOS','1.0.0',now() from accounts;
+insert into api_session_revocations select id,gen_random_uuid(),now()+interval '1 day' from accounts where auth_subject='1';
+SQL
+} | sql postgres >/dev/null
+db sh -s application < scripts/analytics/backup | db pg_restore -d recovered --exit-on-error
+sql recovered <<'SQL'
+set search_path=howuliking,public;
+do $$ begin
+    if (select count(*) from api_session_revocations where account_id=md5('1')::uuid and expires_at>now())<>1
+        or exists(select from product_consent) or exists(select from product_events)
+        or exists(select from product_export_pending) then
+        raise exception 'Unexpected archive contents';
+    end if;
+end $$;
+SQL
+sql postgres <<'SQL'
+set search_path=howuliking,public;
+update product_consent set enabled=false where account_id=md5('2')::uuid;
+update accounts set deleted_at=now() where id=md5('3')::uuid;
+SQL
+db sh -c 'printf "[source]\ndbname=postgres\n[restored]\ndbname=recovered\n" >/tmp/services'
+for attempt in 1 2; do
+    db env PGSERVICEFILE=/tmp/services SOURCE_PGSERVICE=source RESTORED_PGSERVICE=restored \
+        sh -s < scripts/analytics/restore-choices
+    sql recovered <<'SQL'
+set search_path=howuliking,public;
+do $$ begin
+    if (select count(*) from product_export)<>1 or (select count(*) from product_events)<>1
+        or not exists(select from product_events where account_id=md5('1')::uuid)
+        or not exists(select from product_consent where account_id=md5('2')::uuid and not enabled)
+        or exists(select from product_consent where account_id=md5('3')::uuid) then
+        raise exception 'Restored choices disagree with the authoritative source';
+    end if;
+end $$;
+SQL
+done
+echo 'PASS synthetic archive exclusions, session revocation and repeated consent reconciliation'

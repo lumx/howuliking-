@@ -195,14 +195,20 @@ async function sustainedWorkload() {
   const completed = wait(runner || 'scripts/workstation-bench', runner ? flags : ['measure', ...flags], {
     signal: controller.signal, timeout: 35 * 60000, maxBuffer: 256 * 1024,
   }).then(({ stdout }) => ({ stdout, ok: true }), error => ({ stdout: error.stdout, ok: false }));
-  let samples = 0;
+  let samples = 0, streamingSamples = 0;
   let minActive = 8, maxActive = 0;
   let result;
   try {
     do {
       if (signal) throw new Error('Interrupted by ' + signal);
-      const unpublished = await sql('postgres', `select count(*) from media_uploads where owner_id='${id('host')}'
-        and status='PROCESSING' and round_id is null and asset_id is null`);
+      const [unpublished, streaming] = await Promise.all([
+        sql('postgres', `select count(*) from media_uploads where owner_id='${id('host')}'
+          and status='PROCESSING' and round_id is null and asset_id is null`),
+        sql('standby', `select pg_is_in_recovery() and not pg_is_wal_replay_paused()
+          and exists (select from pg_stat_wal_receiver where status='streaming')`),
+      ]);
+      assert.equal(streaming, 't', 'Standby must be streaming with WAL replay enabled');
+      streamingSamples++;
       assert.equal(unpublished, '8', 'All eight uploads must stay unpublished throughout the capacity sample');
       const active = Number(await fixture('cat', '/tmp/bench-moderation-active'));
       assert.ok(Number.isInteger(active) && active >= 0 && active <= 8, 'Fixture active moderation count');
@@ -223,12 +229,13 @@ async function sustainedWorkload() {
   }
   const expected = { vote: 144000, activity: 288000, closed: 240000 };
   const elapsedMs = Math.round(performance.now() - started);
-  const passed = result.ok && elapsedMs >= 1800000 && load.seconds === 1800
+  const passed = result.ok && samples >= 60 && streamingSamples === samples && maxActive > 0
+    && elapsedMs >= 1800000 && load.seconds === 1800
     && load.votesPerSecond === 80 && load.activityReadsPerSecond === 160 && load.viewers === 2000
     && load.verifiedBallots === expected.vote && load.uploadsPerMinute === 0 && load.streams?.length === 3
     && Object.entries(expected).every(([name, offered]) =>
       load.streams.some(s => s.operation === name && s.offered === offered && s.passed && s.dropped === 0));
-  evidence.sustained = { passed, elapsedMs, unpublishedPerSample: 8, samples, minActive, maxActive, load };
+  evidence.sustained = { passed, elapsedMs, unpublishedPerSample: 8, samples, streamingSamples, minActive, maxActive, load };
   console.error(passed ? 'Passed sustained traffic with eight stalled uploads.' : 'Sustained capacity gate missed.');
 }
 
@@ -330,6 +337,12 @@ try {
   assert.equal(await kube('get', 'configmap', 'native-placement', '--ignore-not-found', '-o', 'name'), '',
     'The destructive pod fault drill requires the all-K3s placement.');
   for (const service of ['api-a', 'api-b']) {
+    await kube('rollout', 'status', resource(service), '--timeout=30s');
+    const apiImage = await kube('get', resource(service), '-o',
+      'jsonpath={.spec.template.spec.containers[?(@.name=="api")].image}');
+    assert.ok(apiImage, 'Missing API image');
+    evidence.apiImage ??= apiImage;
+    assert.equal(apiImage, evidence.apiImage, 'Both API deployments must use the same image');
     assert.equal(await kube('get', resource(service), '-o', 'jsonpath={.spec.replicas}'), '1',
       'The cross-pod fault drill requires api.a=1,api.b=1,moderation=fault');
   }

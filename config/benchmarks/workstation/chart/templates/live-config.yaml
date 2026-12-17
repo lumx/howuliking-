@@ -4,6 +4,30 @@ apiVersion: v1
 kind: ConfigMap
 metadata: {name: live-metrics}
 data:
+  {{- if .Values.monitoring.betaInfrastructure }}
+  {{- if ne .Release.Namespace "howuliking-beta" }}{{ fail "Host snapshot collection requires the private k3d beta namespace" }}{{ end }}
+  snapshot.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events { worker_connections 64; }
+    http {
+      access_log off;
+      client_body_temp_path /tmp/body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      scgi_temp_path /tmp/scgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      server {
+        listen 127.0.0.1:19091;
+        location = /metrics {
+          default_type "text/plain; version=0.0.4";
+          alias /snapshot/metrics;
+        }
+        location / { return 404; }
+      }
+    }
+  {{- end }}
   workstation-filesystems.json: {{ ternary (list .Values.monitoring.logMountpoint .Values.monitoring.ssdMountpoint) (list) (not (empty .Values.monitoring.hostTargets)) | toJson | quote }}
   prometheus.yaml: |
 {{ $prometheus | indent 4 }}
@@ -11,6 +35,13 @@ data:
 {{ .Files.Get "live-observability/site-alerts.yaml" | indent 4 }}
       - name: optional-services
         rules:
+          {{- if .Values.monitoring.betaInfrastructure }}
+          - alert: BetaInfrastructureCollectionFailed
+            expr: absent_over_time(beta_snapshot_seconds[2m]) or (time() - beta_snapshot_seconds > 120) or (beta_source_up == 0)
+            for: 2m
+            labels: {severity: warning}
+            annotations: {summary: "Beta infrastructure snapshot is stale or a collector has failed"}
+          {{- end }}
           - alert: WorkstationApiReplicasMissing
             expr: (count(up{job="spring"} == 1) or vector(0)) < {{ int .Values.production.apiReplicas }}
             for: 3m
@@ -68,7 +99,7 @@ data:
 {{ .Files.Get "metrics/config.alloy" | indent 4 }}
 {{ tpl (.Files.Get "live-observability/kubernetes.alloy") . | indent 4 }}
   blackbox.yaml: |
-{{ .Files.Get "live-observability/blackbox.yaml" | indent 4 }}
+{{ tpl (.Files.Get "live-observability/blackbox.yaml") . | indent 4 }}
   sources.yaml: |
     apiVersion: 1
     datasources:

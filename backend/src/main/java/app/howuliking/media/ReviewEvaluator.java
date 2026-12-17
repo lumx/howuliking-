@@ -53,7 +53,7 @@ class ReviewEvaluator {
                 select title, '' as description, array(select prompt from round_questions where round_id=r.id order by position)
                 from rounds r where id=:id and status <> 'DELETED'
                 """ : """
-                select name, coalesce(description,''), array(select prompt from template_questions where template_id=t.id order by position)
+                select name, coalesce(description,''), t.prompts
                 from templates t where id=:id and visibility='PUBLIC' and not moderation_removed and edit_revision=:revision
                 """;
         var query = jdbc.sql(sql).param("id", job.target());

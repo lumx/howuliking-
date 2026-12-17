@@ -44,6 +44,29 @@ class PeopleDirectoryApiTest extends ActivityApiFixture {
     }
 
     @Test
+    void searchAndLookupKeepGroupBoundariesBeyondTheRankedSample() throws Exception {
+        UUID viewer = profile(UUID.randomUUID(), "ordinary_viewer");
+        UUID peer = profile(UUID.randomUUID(), "scope_zzz");
+        jdbc.sql("""
+                insert into accounts(id, auth_subject, username, display_name, store_review_group)
+                select gen_random_uuid(), 'scope-fixture-' || n,
+                    case when n=65 then 'scope_zzz' else 'scope_' || n end, 'A' || n, 'aaaaaaaaaaaa'
+                from generate_series(1,65) n
+                """).update();
+        http.perform(get("/v1/people/search").param("q", "scope").with(as(viewer)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(peer.toString()));
+        http.perform(get("/v1/people/lookup").param("username", "scope_zzz").with(as(viewer)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(peer.toString()));
+
+        jdbc.sql("update accounts set suspended_at=now() where id=?").param(peer).update();
+        http.perform(get("/v1/people/lookup").param("username", "scope_zzz").with(as(viewer)))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/people/search").param("q", "scope").with(as(viewer)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
     void peopleSearchFillsThePageBeyondBlockedMatches() throws Exception {
         UUID viewer = profile(UUID.randomUUID(), "bulk_viewer");
         jdbc.sql("""

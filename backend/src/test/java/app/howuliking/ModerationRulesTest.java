@@ -490,12 +490,11 @@ class ModerationRulesTest {
     }
 
     private SharedTemplate template(String title, String description) throws Exception {
-        UUID id = UUID.fromString(body(http.perform(post("/v1/templates").with(as(AUTHOR, "aal1"))
+        var shared = http.perform(post("/v1/templates").with(as(AUTHOR, "aal1"))
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("name", title,
-                                "description", description, "questions", List.of("Which one?"), "visibility", "PRIVATE"))))
-                .andExpect(status().isOk()).andReturn()).path("id").asText());
-        var shared = http.perform(post("/v1/templates/{id}/publish", id).with(as(AUTHOR, "aal1"))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.shareId").isString()).andReturn();
+                                "description", description, "questions", List.of("Which one?"), "visibility", "LINK"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.shareId").isString()).andReturn();
+        UUID id = UUID.fromString(body(shared).path("id").asText());
         return new SharedTemplate(id, UUID.fromString(body(shared).path("shareId").asText()));
     }
 

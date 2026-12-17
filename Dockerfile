@@ -23,6 +23,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade libc6 libc-bin libc-gconv-modules-extra locales \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.43-2ubuntu2.8 \
     && rm -rf /var/lib/apt/lists/*
+# The Java services run directly as UID 10001 and need no supervisor or account tools.
+RUN apt-get purge -y adduser login passwd login.defs \
+    && rm -f /usr/bin/pebble \
+    && apt-get check
 WORKDIR /app
 COPY scripts/container-readiness /usr/local/bin/readiness
 USER 10001

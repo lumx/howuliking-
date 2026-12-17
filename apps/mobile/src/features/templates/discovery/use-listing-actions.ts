@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Share } from 'react-native';
-import { DiscoveryApi, TemplatesApi, type Listing, type PublicTemplate } from '@howuliking/api-client';
+import { TemplatesApi, type Listing, type PublicTemplate } from '@howuliking/api-client';
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy, savePhoneSnapshot, syncReceipt, type PhoneTemplate } from '@/features/templates/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/features/templates/save-template';
-import { writeTemplateFavourite } from '@/features/templates/template-favourite';
+import { writeInteraction } from '../template-edits';
 import { publicTemplateUnavailable, type CardProps } from './constants';
 
 export type ListingOptions = Pick<CardProps, 'sessionId' | 'owner' | 'onUse'> & {
@@ -34,7 +34,6 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
   const row = { ...(detail?.listing ?? summary), ...confirmedInteraction };
   const { shareId } = row;
   const templates = () => new TemplatesApi(createApiConfiguration({ sessionId }));
-  const directory = () => new DiscoveryApi(createApiConfiguration({ sessionId }));
 
   async function read(afterRating = false) {
     try {
@@ -124,8 +123,7 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
   }
   function changeRating(value?: number) {
     void act(async () => {
-      if (value) await directory().rateTemplate({ shareId, templateStars: { stars: value } });
-      else await directory().removeTemplateRating({ shareId });
+      await writeInteraction(sessionId, shareId, { stars: value ?? null }, signal);
       if (!current()) return;
       confirmInteraction({ myRating: value });
       setNotice(value ? 'Rating submitted.' : 'Rating removed.');
@@ -141,7 +139,7 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
   function toggleFavourite() {
     return act(async () => {
       const favourited = !row.favourited;
-      await writeTemplateFavourite(directory(), shareId, favourited, signal);
+      await writeInteraction(sessionId, shareId, { favourite: favourited }, signal);
       if (!current()) return;
       confirmInteraction({ favourited });
       await read();

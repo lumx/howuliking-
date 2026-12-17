@@ -27,7 +27,7 @@ class PushMigrationTest extends PushQueueFixture {
     private static JdbcClient subscriptionsRoleJdbc;
 
     @BeforeAll
-    static void upgrade() {
+    static void upgrade() throws Exception {
         var migration = migrations();
         migration.target("21").load().migrate();
         connect();
@@ -38,14 +38,21 @@ class PushMigrationTest extends PushQueueFixture {
         // Recreate both roles as they existed before V52, then upgrade the same schema.
         migration.target("51").load().migrate();
         grantPreV52FirebaseSender("howuliking_sender_regression");
-        grantSubscriptionsOnlyWorker("howuliking_subscriptions_regression");
+        grantSubscriptionsOnlyWorker("howuliking_subscriptions");
+        jdbc.sql("comment on role howuliking_subscriptions is 'howuliking subscription cache worker'").update();
         var current = migration.target("latest").load();
         assertThat(current.info().current().getVersion().getVersion()).isEqualTo("51");
         assertThat(current.migrate().migrationsExecuted).isPositive();
         assertThat(current.info().applied()).anyMatch(entry -> entry.getVersion() != null && "28".equals(entry.getVersion().getVersion()));
         assertThat(current.migrate().migrationsExecuted).isZero();
         firebaseRoleJdbc = roleJdbc("howuliking_sender_regression");
-        subscriptionsRoleJdbc = roleJdbc("howuliking_subscriptions_regression");
+        postgres.copyFileToContainer(MountableFile.forHostPath(
+                Path.of("../config/workstation/notification-subscriptions.sql").toAbsolutePath()), "/tmp/subscriptions.sql");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            runPostgres("psql", "-X", "-U", postgres.getUsername(), "-d", postgres.getDatabaseName(),
+                    "-f", "/tmp/subscriptions.sql");
+        }
+        subscriptionsRoleJdbc = roleJdbc("howuliking_subscriptions");
     }
 
     @Test
@@ -57,8 +64,14 @@ class PushMigrationTest extends PushQueueFixture {
                 .hasMessageContaining("push_firebase_cooldowns");
 
         assertThat(subscriptionsRoleJdbc.sql("select current_user || ':' || coalesce(current_schema(), 'NULL') || ':' || coalesce(to_regclass('push_devices')::text, 'NULL')")
-                .query(String.class).single()).isEqualTo("howuliking_subscriptions_regression:howuliking:push_devices");
+                .query(String.class).single()).isEqualTo("howuliking_subscriptions:howuliking:push_devices");
         assertThat(management.pushPrimary(subscriptionsRoleJdbc, false).health().getStatus()).isEqualTo(Status.UP);
+        assertThat(subscriptionsRoleJdbc.sql("""
+                select table_name || '.' || column_name from information_schema.column_privileges
+                where table_schema='howuliking' and grantee=current_user and privilege_type='SELECT'
+                """).query(String.class).list()).containsExactlyInAnyOrder(
+                "push_devices.expires_at", "notification_intents.origin_trace_id", "notification_intents.origin_span_id",
+                "push_deliveries.origin_trace_id", "push_deliveries.origin_span_id");
         assertThat(subscriptionsRoleJdbc.sql("select has_table_privilege(current_user, 'howuliking.push_firebase_cooldowns', 'SELECT')").query(Boolean.class).single()).isFalse();
         assertThat(subscriptionsRoleJdbc.sql("select has_table_privilege(current_user, 'howuliking.push_firebase_cooldowns', 'INSERT')").query(Boolean.class).single()).isFalse();
         assertThat(subscriptionsRoleJdbc.sql("select has_table_privilege(current_user, 'howuliking.push_firebase_cooldowns', 'UPDATE')").query(Boolean.class).single()).isFalse();
@@ -173,6 +186,20 @@ class PushMigrationTest extends PushQueueFixture {
                 insert into notification_intents(activity_id,batch_id,registrations)
                 values (:id,gen_random_uuid(),'9000000001:9000000002:9000000001')
                 """).param("id", roundSent).update();
+        jdbc.sql("update push_devices set supports_moderation=true where id=:device")
+                .param("device", kept).update();
+        var suppressed = jdbc.sql("""
+                insert into activity_items(user_id,kind,entity_id,created_at) values
+                    (:owner,'ROUND_APPROVED',gen_random_uuid(),now()),
+                    (:owner,'ROUND_SENT',gen_random_uuid(),now()-interval '31 minutes'),
+                    (:owner,'ROUND_INVITE',gen_random_uuid(),now()-interval '8 days'),
+                    (:owner,'FRIEND_ACCEPTED',gen_random_uuid(),now()-interval '25 hours')
+                returning id
+                """).param("owner", owner).query(UUID.class).list();
+        jdbc.sql("""
+                insert into notification_intents(activity_id,batch_id,registrations)
+                select id,gen_random_uuid(),'9000000001:9000000002:9000000001' from activity_items where id in (:ids)
+                """).param("ids", suppressed).update();
         String database = "restored_push";
         String user = postgres.getUsername();
         try {
@@ -195,6 +222,8 @@ class PushMigrationTest extends PushQueueFixture {
                     .isEqualTo("c".repeat(32) + "d".repeat(16));
             assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
                     .param("id", roundSent).query(UUID.class).list()).containsExactly(kept);
+            assertThat(restored.sql("select count(*) from push_deliveries where activity_id in (:ids)")
+                    .param("ids", suppressed).query(Long.class).single()).isZero();
             UUID next = restored.sql("""
                     insert into activity_items(user_id,kind,entity_id) values (:user,'FIRST_BALLOT',gen_random_uuid()) returning id
                     """).param("user", owner).query(UUID.class).single();
@@ -207,6 +236,7 @@ class PushMigrationTest extends PushQueueFixture {
             assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
                     .param("id", next).query(UUID.class).list()).containsExactlyInAnyOrder(kept, late, queued);
         } finally {
+            jdbc.sql("delete from activity_items where id in (:ids)").param("ids", suppressed).update();
             jdbc.sql("delete from activity_items where id in (:ids)").param("ids", List.of(activity, roundSent)).update();
         }
     }

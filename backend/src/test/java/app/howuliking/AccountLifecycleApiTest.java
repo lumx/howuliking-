@@ -76,7 +76,7 @@ class AccountLifecycleApiTest extends AppFlowFixture {
         http.perform(get("/v1/me").with(as(owner))).andExpect(jsonPath("$.avatarId").value(legacy.toString()));
         http.perform(get("/v1/media/{id}", legacy).with(as(owner))).andExpect(content().bytes(image));
         http.perform(get("/v1/media/{id}", legacy).with(as(friend))).andExpect(status().isNotFound());
-        http.perform(get("/v1/friends").with(as(friend))).andExpect(jsonPath("$[0].avatarId").doesNotExist());
+        http.perform(get("/v1/friends/page").with(as(friend))).andExpect(jsonPath("$.items[0].avatarId").doesNotExist());
 
         String avatar = transferAndAwait(owner, UUID.randomUUID(), "AVATAR", image, null).getAssetId().toString();
         http.perform(get("/v1/media/{id}", avatar).with(as(owner))).andExpect(status().isNotFound());
@@ -92,7 +92,7 @@ class AccountLifecycleApiTest extends AppFlowFixture {
         http.perform(patch("/v1/me").with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(nameOnlyPatch))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.avatarId").value(avatar))
                 .andExpect(jsonPath("$.displayName").value("Updated Name"));
-        http.perform(get("/v1/friends").with(as(friend))).andExpect(jsonPath("$[0].avatarId").value(avatar));
+        http.perform(get("/v1/friends/page").with(as(friend))).andExpect(jsonPath("$.items[0].avatarId").value(avatar));
         http.perform(get("/v1/media/{id}", avatar).with(as(owner))).andExpect(content().bytes(image));
         http.perform(get("/v1/media/{id}", avatar).with(as(friend))).andExpect(content().bytes(image));
         http.perform(get("/v1/media/{id}", avatar).with(as(outsider))).andExpect(status().isNotFound());

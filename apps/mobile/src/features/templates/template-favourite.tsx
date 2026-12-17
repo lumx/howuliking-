@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { DiscoveryApi, TemplatesApi } from '@howuliking/api-client';
+import { TemplatesApi } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { IconButton, Notice } from '@/design-system/ui';
-
-export function writeTemplateFavourite(client: DiscoveryApi, shareId: string, favourite: boolean, signal?: AbortSignal) {
-  return favourite ? client.favouriteTemplate({ shareId }, { signal }) : client.unfavouriteTemplate({ shareId }, { signal });
-}
+import { writeInteraction } from './template-edits';
 
 export function TemplateFavouriteButton({ name, favourited, onPress, disabled, color }: {
   name: string; favourited?: boolean; onPress: () => void; disabled?: boolean; color?: string;
@@ -50,7 +47,7 @@ export function OwnedTemplateFavourite({ name, sessionId, shareId, disabled }: {
     setUpdating(true);
     setError(undefined);
     try {
-      await writeTemplateFavourite(new DiscoveryApi(createApiConfiguration({ sessionId })), shareId, requested, request.signal);
+      await writeInteraction(sessionId, shareId, { favourite: requested }, request.signal);
       if (current()) setFavourited(requested);
     } catch (cause) {
       if (!current()) return;

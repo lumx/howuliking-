@@ -1,0 +1,18 @@
+# Opt-in overlay after the invited and private site values. Clear any old
+# registration marker first. The reviewer team and audience come from the site.
+production:
+  publicAdmission: true
+  runtimeAdmission: true
+  redisTls: true
+  observability: true
+  alertmanagerRoute: staffed
+  deferModeration: false
+  moderationWeb:
+    enabled: true
+privateBetaModeration:
+  singleOwner: false
+  observeOnly: false
+  prePublish: false
+asyncModeration:
+  enabled: true
+  autoRemove: true

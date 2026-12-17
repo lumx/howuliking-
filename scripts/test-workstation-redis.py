@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from workstation_test_fixture import ROOT, render_workstation, resource, resources
+from workstation_test_fixture import REVIEWER_ACCESS, ROOT, render_workstation, resource, resources
 
 
 def render(*overrides):
@@ -132,7 +132,7 @@ def main():
     enabled = "production.redisTls=true"
     secured = resources(render(enabled))
     assert "REDIS_CLIENT_PASSWORD" not in env(pod(secured, "notification-service")["containers"][0])
-    docs = resources(render(enabled, public, "production.senderMode=firebase"))
+    docs = resources(render(enabled, public, REVIEWER_ACCESS, "production.senderMode=firebase"))
     verify = runpy.run_path(str(Path(__file__).with_name("workstation-check")))["verify_redis_tls"]
     verify_staged_credentials(verify, "production.senderMode=firebase,asyncModeration.enabled=true")
     for name in ("redis", "redis-exporter", "api", "moderation-worker", "notification-service"):

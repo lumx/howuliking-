@@ -74,3 +74,60 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "Loki found corruption in its log write-ahead log"}
+  - interval: 30s
+    name: OpenBao outage groups the cascade and exposes persistent sync errors after recovery
+    input_series:
+      - series: 'up{job="probes",service="openbao",namespace="beta"}'
+        values: '1x14'
+      - series: 'up{job="probes",service="openbao-member"}'
+        values: '1x14'
+      - series: 'up{job="probes",service="cloudflare-api"}'
+        values: '1x14'
+      - series: 'up{job="probes",service="cloudflare-auth"}'
+        values: '1x14'
+      - series: 'probe_success{job="probes",service="openbao",namespace="beta"}'
+        values: '0x5 1x8'
+      - series: 'probe_success{job="probes",service="openbao-member"}'
+        values: '0x5 1x8'
+      - series: 'externalsecret_status_condition{job="external-secrets",namespace="beta",name="app-api",condition="Ready",status="False"}'
+        values: '1x11 0x2'
+      - series: 'externalsecret_status_condition{job="external-secrets",namespace="beta",name="app-sender",condition="Ready",status="False"}'
+        values: '1x11 0x2'
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: WorkstationOpenBaoUnavailable, exp_alerts: []}
+      - eval_time: 2m
+        alertname: WorkstationOpenBaoUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: OpenBao service or member health check failed
+              description: Check member HTTP status in Service overview and confirm seal state before troubleshooting credential sync.
+      - {eval_time: 2m30s, alertname: WorkstationProbeFailed, exp_alerts: []}
+      - {eval_time: 2m30s, alertname: WorkstationSecretSyncFailed, exp_alerts: []}
+      - {eval_time: 3m, alertname: WorkstationOpenBaoUnavailable, exp_alerts: []}
+      - eval_time: 5m
+        alertname: WorkstationSecretSyncFailed
+        exp_alerts:
+          - exp_labels: {namespace: beta, severity: critical}
+            exp_annotations: {summary: Application credential synchronization failed. Check affected resources in Service overview.}
+      - {eval_time: 6m, alertname: WorkstationSecretSyncFailed, exp_alerts: []}
+  - interval: 30s
+    name: A missing member probe cannot silence independent sync failures
+    input_series:
+      - series: 'probe_success{job="probes",service="openbao",namespace="beta"}'
+        values: '1x6'
+      - series: 'externalsecret_status_condition{job="external-secrets",namespace="beta",name="app-api",condition="Ready",status="False"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WorkstationOpenBaoUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: OpenBao service or member health check failed
+              description: Check member HTTP status in Service overview and confirm seal state before troubleshooting credential sync.
+      - eval_time: 2m
+        alertname: WorkstationSecretSyncFailed
+        exp_alerts:
+          - exp_labels: {namespace: beta, severity: critical}
+            exp_annotations: {summary: Application credential synchronization failed. Check affected resources in Service overview.}

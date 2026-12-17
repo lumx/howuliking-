@@ -62,6 +62,14 @@ class ApiDiagnosticsTest extends AppFlowFixture {
         http.perform(batch).andExpect(status().isNoContent());
         assertThat(jdbc.sql("select count(*) from mobile_diagnostics_batches where account_id = :account")
                 .param("account", owner).query(Integer.class).single()).isEqualTo(1);
+        for (int i = 0; i < 5; i++) {
+            performJson(post(diagnostics).with(as(owner)), """
+                    {"id":"%s","events":[{"operation":"PHOTO_PUT","outcome":"HTTP_ERROR","durationMs":83,"status":503}]}
+                    """.formatted(UUID.randomUUID())).andExpect(status().is(i < 4 ? 204 : 429));
+        }
+        http.perform(batch).andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select count(*) from mobile_diagnostics_batches where account_id = :account")
+                .param("account", owner).query(Integer.class).single()).isEqualTo(5);
         performJson(put(consent).with(as(owner)), """
                         {"enabled":false,"noticeVersion":1}
                         """).andExpect(status().isNoContent());

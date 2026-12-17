@@ -178,18 +178,20 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   const more = () => {
     if (current?.nextCursor && !current.error && !current.loading) void read(current.nextCursor);
   };
-  const remove = (id: string) => {
+  const updateRow = (id: string, replacement?: Row) => {
     if (latest.current?.key !== key) return;
     pending.current?.request.abort();
     pending.current = undefined;
-    const next = { ...latest.current, loading: false, items: latest.current.items.filter(row => row.id !== id) };
+    const next = { ...latest.current, loading: false, items: replacement
+      ? latest.current.items.map(row => row.id === id ? replacement : row)
+      : latest.current.items.filter(row => row.id !== id) };
     latest.current = next;
     setWindow(next);
   };
   return { items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
     error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
     retry: () => { if (current?.errorKind === 'more' && current.nextCursor) void read(current.nextCursor); else void refresh(); },
-    refresh, remove };
+    refresh, remove: (id: string) => updateRow(id), replace: (row: Row) => updateRow(row.id, row) };
 }
 
 type Paging = { loading: boolean; error?: string; errorKind?: DirectoryErrorKind; hasMore: boolean; more: () => void; retry: () => void };

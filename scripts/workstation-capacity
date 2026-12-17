@@ -41,6 +41,14 @@ CAPACITY_RUNNER_CPUSET=${CAPACITY_RUNNER_CPUSET:-}
 CAPACITY_PHASES=()
 # Profiles are local, trusted Bash configuration.
 source "$profile"
+schema=howuliking
+case ${CAPACITY_REWRITE:-false} in
+  true)
+    [[ ${CAPACITY_MODERATION:-false} == false ]] || die "Rewrite capacity profile requires the fixture-only worker set"
+    schema=howuliking_v2 ;;
+  false) ;;
+  *) die "CAPACITY_REWRITE must be true or false" ;;
+esac
 export CAPACITY_API_HEAP_PERCENT=${CAPACITY_API_HEAP_PERCENT:-55}
 [[ $CAPACITY_API_HEAP_PERCENT =~ ^(4[0-9]|5[0-9]|60)$ ]] || die "API heap percentage must be between 40 and 60"
 CAPACITY_ACTIVITY_HISTORY=${CAPACITY_ACTIVITY_HISTORY:-0}
@@ -114,6 +122,9 @@ project=${project,,}
 printf '%s\n' "$project" > "$state/project"
 printf 'Reports: %s\n' "$state"
 compose_files=(-f compose.yaml -f "$config/compose.yaml")
+if [[ $schema == howuliking_v2 ]]; then
+  compose_files+=(-f "$config/rewrite.yaml")
+fi
 services=(api notification-service gateway)
 if [[ ${CAPACITY_MODERATION:-false} == true ]]; then
   compose_files+=(--profile moderation -f "$config/moderation.yaml")
@@ -161,6 +172,7 @@ export BENCH_ISSUER=http://capacity.local/
 export BENCH_UPLOAD_ORIGIN="http://127.0.0.1:$CAPACITY_UPLOAD_PORT"
 {
   git rev-parse HEAD
+  printf 'schema=%s\n' "$schema"
   node --version
   docker compose version
   printf 'api_heap_percent=%s\n' "$CAPACITY_API_HEAP_PERCENT"
@@ -178,7 +190,7 @@ export BENCH_UPLOAD_ORIGIN="http://127.0.0.1:$CAPACITY_UPLOAD_PORT"
   printf '%s\n' "${CAPACITY_PHASES[@]}"
 } > "$state/environment"
 
-postgres() { compose exec -T postgres env PGOPTIONS='-c search_path=howuliking,public' psql -X -U howuliking -d howuliking -v ON_ERROR_STOP=1 "$@"; }
+postgres() { compose exec -T postgres env PGOPTIONS="-c search_path=$schema,public" psql -X -U howuliking -d howuliking -v ON_ERROR_STOP=1 "$@"; }
 write_pool() {
   sed "s/^default_pool_size = .*/default_pool_size = $pool/" config/pgdog/local.toml > "$state/pgdog.toml"
   chmod 644 "$state/pgdog.toml"
@@ -213,7 +225,7 @@ if ! curl --noproxy '*' -fsS --max-time 4 --retry 12 --retry-connrefused --retry
   die "Gateway readiness failed before the load test"
 fi
 postgres -qc 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
-summary_queue=$(postgres -Atqc "select to_regclass('howuliking.round_summary_work') is not null")
+summary_queue=$(postgres -Atqc "select to_regclass('$schema.round_summary_work') is not null")
 current_pool=$pool
 current_scale="$apis/$senders"
 
@@ -239,6 +251,10 @@ sample() {
     java_metrics "$endpoint" | awk -v p="$endpoint" '/^(hikaricp_connections_(active|pending|max|timeout_total|acquire_seconds_(sum|count))|rating_api_admission_(inflight|queued|wait_seconds_(count|sum|max)|rejected_total)|process_cpu_usage|jvm_memory_(used|max|committed)_bytes|jvm_gc_pause_seconds_(sum|count))([ {])/ { print p,$0 }'
   done
   docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.BlockIO}}' "${containers[@]}"
+}
+table_activity() {
+  postgres --csv -c "select relname, seq_scan, seq_tup_read, idx_scan, n_tup_ins, n_tup_upd, n_tup_hot_upd, n_tup_del
+    from pg_stat_user_tables where schemaname='$schema' order by relname"
 }
 counters() {
   postgres -Atc "select 'wal',wal_records,wal_fpi,wal_bytes,wal_write,wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal;
@@ -313,6 +329,7 @@ for phase in "${CAPACITY_PHASES[@]}"; do
   postgres -qAtc 'ANALYZE accounts, push_devices, friendships, rounds, round_questions, round_recipients,
     activity_items, ballots, ballot_scores, round_summaries'
   postgres -qAtc 'SELECT pg_stat_statements_reset()' >/dev/null
+  table_activity > "$folder/tables.before"
   counters > "$folder/counters.before"
   window_start=$(date -Iseconds)
   (while true; do sample || true; sleep "$CAPACITY_SAMPLE_SECONDS"; done) > "$folder/resources.log" 2>&1 & sampler=$!
@@ -322,7 +339,8 @@ for phase in "${CAPACITY_PHASES[@]}"; do
   if [[ ${CAPACITY_MODERATION:-false} == true && "$uploads" != 0 ]]; then at_end=$(completed_photos); fi
   stop_sampling
   counters > "$folder/counters.after"
-  postgres -P pager=off -c "select calls,round(total_exec_time::numeric,1) total_ms,round(mean_exec_time::numeric,3) mean_ms,round(max_exec_time::numeric,3) max_ms,shared_blks_read,round(shared_blk_read_time::numeric,1) read_ms,left(regexp_replace(query,'[[:space:]]+',' ','g'),175) query from pg_stat_statements where query not like '%pg_stat_%' order by total_exec_time desc limit 15" > "$folder/sql.txt"
+  table_activity > "$folder/tables.after"
+  postgres -P pager=off < "$config/statement-costs.sql" > "$folder/sql.txt"
   compose logs --since "$window_start" --no-color --tail 160 gateway > "$folder/gateway.log"
   compose logs --since "$window_start" --no-color gateway |
     awk '$3 ~ /^(499|5[0-9][0-9])$/ {count["http_" $3]++}
@@ -369,7 +387,7 @@ for phase in "${CAPACITY_PHASES[@]}"; do
     postgres -P pager=off -c "
       select relname,n_live_tup,n_dead_tup,n_tup_ins,n_tup_upd,n_tup_hot_upd,n_tup_del,
           pg_size_pretty(pg_total_relation_size(relid)) total_size
-      from pg_stat_user_tables where schemaname='howuliking'
+      from pg_stat_user_tables where schemaname='$schema'
         and relname in ('ballots','ballot_scores','round_summary_work','round_summaries')
       order by relname" >> "$folder/summaries.txt"
     if [[ "$mismatched" != 0 ]]; then

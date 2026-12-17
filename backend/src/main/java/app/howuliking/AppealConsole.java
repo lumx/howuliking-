@@ -20,11 +20,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping(ModerationWebAccess.PATH + "/appeals")
 class AppealConsole {
     private final JdbcClient jdbc;
-    private final ModerationController moderation;
+    private final ModerationAccess moderation;
     private final AppealReviews reviews;
     private final ObjectMapper json;
 
-    AppealConsole(ObjectMapper json, JdbcClient jdbc, ModerationController moderation, AppealReviews reviews) {
+    AppealConsole(ObjectMapper json, JdbcClient jdbc, ModerationAccess moderation, AppealReviews reviews) {
         this.json=json;
         this.jdbc=jdbc;
         this.moderation=moderation;

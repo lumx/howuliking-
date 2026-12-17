@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.annotation.Transactional;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -21,6 +22,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
+    @Test
+    void discoveryAppliesGroupAndModerationBeforeLimitingThePage() throws Exception {
+        UUID viewer = profile(UUID.randomUUID(), "listing_viewer");
+        UUID author = profile(UUID.randomUUID(), "listing_author");
+        UUID outsider = profile(UUID.randomUUID(), "listing_outsider");
+        jdbc.sql("update accounts set store_review_group='aaaaaaaaaaaa' where id=?").param(outsider).update();
+        jdbc.sql("""
+                insert into templates(prompts,owner_id,name,visibility,public_token,listed,first_listed_at)
+                select array['Sound'],case when n<=30 then :outsider else :author end, 'Visible fixture '||n,
+                    'PUBLIC', gen_random_uuid()::text, true, now()-n*interval '1 second'
+                from generate_series(1,32) n
+                """).param("author", author).param("outsider", outsider).update();
+        jdbc.sql("""
+                insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state)
+                select owner_id,'TEMPLATE',id,edit_revision,1,'REMOVED' from templates
+                where owner_id=? and name='Visible fixture 31'
+                """).param(author).update();
+        String path = "/v1/template-directory";
+        http.perform(get(path).with(as(viewer)).param("sort", "newest")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].name").value(contains("Visible fixture 32")));
+        http.perform(get(path).with(as(viewer)).param("q", "@listing_outsider")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.authorTemplateCount").value(0));
+        jdbc.sql("update accounts set suspended_at=now() where id=?").param(author).update();
+        http.perform(get(path).with(as(viewer))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
     @Test
     void directoryKeepsSearchRatingsAndAnEditionSpecificSourceConsistent() throws Exception {
         UUID author = profile(UUID.randomUUID(), "edition_author");
@@ -35,13 +62,14 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         String stats = directory + "/authors/EDITION_AUTHOR/stats";
         http.perform(get(directory)).andExpect(status().isUnauthorized());
         http.perform(get(stats)).andExpect(status().isUnauthorized());
-        var link = performJson(put("/v1/templates/{id}/visibility", id).with(as(author)), "{\"visibility\":\"LINK\"}").andExpect(status().isOk()).andReturn();
+        var link = performJson(put("/v2/templates/{id}/visibility", id).with(as(author)), Map.of("visibility", "LINK", "expectedRevision", 1)).andExpect(status().isOk()).andReturn();
         String share = json.readTree(link.getResponse().getContentAsString()).get("shareId").asString();
         String detail = "/v1/public/templates/" + share;
+        String interaction = "/v2/public/templates/" + share + "/interaction";
         http.perform(get(directory).with(as(reader)).param("q","kara")).andExpect(jsonPath("$.items").isEmpty());
-        performJson(put(detail + "/rating").with(as(reader)), "{\"stars\":5}")
+        performJson(patch(interaction).with(as(reader)), "{\"stars\":5}")
                 .andExpect(status().isNotFound());
-        performJson(put("/v1/templates/{id}/visibility", id).with(as(author)), "{\"visibility\":\"LISTED\"}").andExpect(status().isOk());
+        performJson(put("/v2/templates/{id}/visibility", id).with(as(author)), Map.of("visibility", "LISTED", "expectedRevision", 2)).andExpect(status().isOk());
         http.perform(get(directory + "/tags").with(as(reader))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.id == 'night')].groupName").value(contains("Time of day")))
                 .andExpect(jsonPath("$[?(@.id == 'music')].groupName").value(contains("Games & entertainment")));
@@ -51,11 +79,11 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         http.perform(get(directory).with(as(reader)).param("q","karaoke ni").param("minRating","1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get(directory).with(as(reader)).param("q","Song choice")).andExpect(jsonPath("$.items").isEmpty());
-        var rating = put(detail + "/rating").with(as(reader)).contentType(MediaType.APPLICATION_JSON);
+        var rating = patch(interaction).with(as(reader)).contentType(MediaType.APPLICATION_JSON);
         http.perform(rating.content("{\"stars\":5}")).andExpect(status().isForbidden());
-        http.perform(put(detail + "/save").with(as(reader))).andExpect(status().isNoContent());
+        performJson(patch(interaction).with(as(reader)), "{\"saved\":true}").andExpect(status().isNoContent());
         for (int stars : new int[]{5,5,4}) http.perform(rating.content("{\"stars\":" + stars + "}")).andExpect(status().isNoContent());
-        for (int i=0; i<2; i++) http.perform(put(detail + "/favourite").with(as(reader))).andExpect(status().isNoContent());
+        for (int i=0; i<2; i++) performJson(patch(interaction).with(as(reader)), "{\"favourite\":true}").andExpect(status().isNoContent());
         http.perform(get(stats).with(as(reader))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.authorTemplateCount").value(1)).andExpect(jsonPath("$.authorRatingCount").value(1))
                 .andExpect(jsonPath("$.authorStarSum").value(4));
@@ -75,7 +103,7 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         String derived = body.replace("Sound","Timing").replace("{","{\"sourceId\":\"" + id + "\",");
         String fork=json.readTree(http.perform(post("/v1/templates").with(as(reader)).contentType(MediaType.APPLICATION_JSON)
                 .content(derived)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asString();
-        var forkLink=performJson(put("/v1/templates/{id}/visibility",fork).with(as(reader)), "{\"visibility\":\"LISTED\"}").andExpect(status().isOk()).andReturn();
+        var forkLink=performJson(put("/v2/templates/{id}/visibility",fork).with(as(reader)), Map.of("visibility", "LISTED", "expectedRevision", 1)).andExpect(status().isOk()).andReturn();
         String forkToken=json.readTree(forkLink.getResponse().getContentAsString()).get("shareId").asString();
         http.perform(get("/v1/public/templates/{id}",forkToken).with(as(reader))).andExpect(jsonPath("$.sourceShareId").value(share));
         http.perform(put("/v1/blocks/{id}",author).with(as(reader))).andExpect(status().isNoContent());
@@ -140,8 +168,8 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                 .contentType(MediaType.APPLICATION_JSON).content(edits)).andExpect(status().isBadRequest());
         http.perform(get("/v1/templates/{id}", id).with(as(owner))).andExpect(jsonPath("$.name").value("Catalog edition"));
         jdbc.sql("""
-                insert into templates(owner_id,name,description,visibility,public_token,listed,first_listed_at)
-                select :owner,'Catalog edition ' || n,'Shared','PUBLIC',gen_random_uuid()::text,true,now()
+                insert into templates(prompts,owner_id,name,description,visibility,public_token,listed,first_listed_at)
+                select array['Sound'],:owner,'Catalog edition ' || n,'Shared','PUBLIC',gen_random_uuid()::text,true,now()
                 from generate_series(1,20) n
                 """).param("owner", owner).update();
         String path = "/v1/template-directory";
@@ -194,22 +222,18 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         UUID author = profile(UUID.randomUUID(), "rank_author");
         UUID viewer = profile(UUID.randomUUID(), "rank_viewer");
         jdbc.sql("""
-                insert into templates(owner_id,name,description,visibility,public_token,listed,first_listed_at)
-                select :author,'Rating fixture ' || n,'Shared','PUBLIC',gen_random_uuid()::text,true,now()
+                insert into templates(prompts,owner_id,name,description,visibility,public_token,listed,first_listed_at)
+                select array['Sound'],:author,'Rating fixture ' || n,'Shared','PUBLIC',gen_random_uuid()::text,true,now()
                 from generate_series(1,21) n
                 """).param("author", author).update();
         jdbc.sql("""
-                insert into template_saves(account_id,template_id)
-                select :viewer,id from templates where owner_id=:author
-                """).param("viewer", viewer).param("author", author).update();
-        jdbc.sql("""
-                insert into template_ratings(account_id,template_id,stars)
-                select :viewer,id,4 from templates where owner_id=:author and name<>'Rating fixture 21'
+                insert into template_interactions(account_id,template_id,saved,stars)
+                select :viewer,id,true,case when name<>'Rating fixture 21' then 4 end from templates where owner_id=:author
                 """).param("viewer", viewer).param("author", author).update();
         jdbc.sql("refresh materialized view template_rankings").update();
         String token = jdbc.sql("select public_token from templates where owner_id=:author and name='Rating fixture 21'")
                 .param("author", author).query(String.class).single();
-        performJson(put("/v1/public/templates/{id}/rating", token).with(as(viewer)), "{\"stars\":5}")
+        performJson(patch("/v2/public/templates/{id}/interaction", token).with(as(viewer)), "{\"stars\":5}")
                 .andExpect(status().isNoContent());
         String path = "/v1/template-directory";
         var first = http.perform(get(path).with(as(viewer)).param("q","rating fixture").param("sort","rated").param("minRating","4"))
@@ -232,8 +256,8 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                         {"name":"Draft","questions":["Sound"],"tagIds":["friends",null]}
                         """).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TAG"));
         jdbc.sql("""
-                insert into templates(owner_id,name,visibility,public_token,listed,first_listed_at)
-                select :owner,title,'PUBLIC',gen_random_uuid()::text,true,now() from (
+                insert into templates(prompts,owner_id,name,visibility,public_token,listed,first_listed_at)
+                select array['Sound'],:owner,title,'PUBLIC',gen_random_uuid()::text,true,now() from (
                     select 'Brunch '||n as title from generate_series(1,24) n
                     union all values ('Brunch'),('Brunch 2.0'),('AC/DC karaoke'),('Café/朋友')
                 ) titles
@@ -256,8 +280,8 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                 assertThat(ids.add(item.get("id").asString())).isTrue();
         // Also page through a full tier of exact titles before returning prefix matches.
         jdbc.sql("""
-                insert into templates(owner_id,name,visibility,public_token,listed,first_listed_at)
-                select :owner,case when n<=21 then 'Quiz' else 'Quiz night' end,'PUBLIC',gen_random_uuid()::text,true,now()
+                insert into templates(prompts,owner_id,name,visibility,public_token,listed,first_listed_at)
+                select array['Sound'],:owner,case when n<=21 then 'Quiz' else 'Quiz night' end,'PUBLIC',gen_random_uuid()::text,true,now()
                 from generate_series(1,23) n
                 """).param("owner", author).update();
         var exact = http.perform(get(path).with(as(viewer)).param("q","quiz")).andExpect(status().isOk())
@@ -316,10 +340,11 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                         """).andExpect(status().isOk()).andReturn();
         var edition = json.readTree(created.getResponse().getContentAsString());
         String path = "/v1/public/templates/" + edition.get("shareId").asString();
+        String interaction = "/v2/public/templates/" + edition.get("shareId").asString() + "/interaction";
         raceCommit(() -> http.perform(put("/v1/blocks/{id}", viewer).with(as(author))).andExpect(status().isNoContent()),
                 () -> http.perform(post(path + "/copy").with(as(viewer))).andExpect(status().isNotFound()));
         raceCommit(() -> http.perform(delete("/v1/moderation/accounts/{id}", departing).with(moderator())).andExpect(status().isNoContent()),
-                () -> http.perform(put(path + "/favourite").with(as(departing))).andExpect(status().isForbidden()));
+                () -> performJson(patch(interaction).with(as(departing)), "{\"favourite\":true}").andExpect(status().isForbidden()));
         http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.favouriteCount").value(0));
         assertThat(jdbc.sql("select count(*) from templates where owner_id=:viewer").param("viewer", viewer)
                 .query(Long.class).single()).isZero();
@@ -334,9 +359,9 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         UUID second = UUID.fromString("ffffffff-ffff-4000-8000-000000000002");
         // Store the larger ID first so table order disagrees with the cleanup order.
         jdbc.sql("""
-                insert into templates(id,owner_id,name,visibility,public_token)
-                values(:second,:author,'Second','PUBLIC',gen_random_uuid()::text),
-                      (:first,:author,'First','PUBLIC',gen_random_uuid()::text)
+                insert into templates(prompts,id,owner_id,name,visibility,public_token)
+                values(array['Sound'],:second,:author,'Second','PUBLIC',gen_random_uuid()::text),
+                      (array['Sound'],:first,:author,'First','PUBLIC',gen_random_uuid()::text)
                 """).param("second", second).param("first", first).param("author", author).update();
         raceCommit(() -> jdbc.sql("select id from templates where id=:id for update").param("id", first).query(UUID.class).single(),
                 () -> { reportAndRemove(reporter, "ACCOUNT", author.toString()); return null; },
@@ -375,17 +400,18 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                         """).andExpect(status().isOk()).andReturn();
         var edition = json.readTree(created.getResponse().getContentAsString());
         String path = "/v1/public/templates/" + edition.get("shareId").asString();
+        String interaction = "/v2/public/templates/" + edition.get("shareId").asString() + "/interaction";
         var viewers = new java.util.ArrayList<UUID>();
         for (int i = 0; i < 12; i++) viewers.add(profile(UUID.randomUUID(), "listener_" + i));
         var start = new java.util.concurrent.CountDownLatch(1);
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var calls = viewers.stream().map(viewer -> workers.submit(() -> {
                 start.await();
-                http.perform(put(path + "/save").with(as(viewer))).andExpect(status().isNoContent());
+                performJson(patch(interaction).with(as(viewer)), "{\"saved\":true}").andExpect(status().isNoContent());
                 for (int value : new int[]{2, 5, 5})
-                    performJson(put(path + "/rating").with(as(viewer)), "{\"stars\":" + value + "}").andExpect(status().isNoContent());
-                http.perform(put(path + "/favourite").with(as(viewer))).andExpect(status().isNoContent());
-                http.perform(delete(path + "/favourite").with(as(viewer))).andExpect(status().isNoContent());
+                    performJson(patch(interaction).with(as(viewer)), "{\"stars\":" + value + "}").andExpect(status().isNoContent());
+                performJson(patch(interaction).with(as(viewer)), "{\"favourite\":true}").andExpect(status().isNoContent());
+                performJson(patch(interaction).with(as(viewer)), "{\"favourite\":false}").andExpect(status().isNoContent());
                 return true;
             })).toList();
             start.countDown();
@@ -403,8 +429,8 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         UUID owner = profile(UUID.randomUUID(), "sort_author");
         UUID host = profile(UUID.randomUUID(), "sort_host");
         jdbc.sql("""
-                insert into templates(id,owner_id,name,description,visibility,public_token,listed,first_listed_at)
-                select lpad(to_hex(n),32,'0')::uuid,:owner,'Show '||n,'Set','PUBLIC',gen_random_uuid()::text,true,now()
+                insert into templates(prompts,id,owner_id,name,description,visibility,public_token,listed,first_listed_at)
+                select array['Sound'],lpad(to_hex(n),32,'0')::uuid,:owner,'Show '||n,'Set','PUBLIC',gen_random_uuid()::text,true,now()
                 from generate_series(1,21) n
                 """).param("owner", owner).update();
         UUID audience = jdbc.sql("""
@@ -421,7 +447,7 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         String path = "/v1/template-directory";
         String share = jdbc.sql("select public_token from templates where id=:id")
                 .param("id", new UUID(0, 21)).query(String.class).single();
-        jdbc.sql("insert into template_favourites(account_id,template_id) values(:host,:id)")
+        jdbc.sql("insert into template_interactions(account_id,template_id,favourite) values(:host,:id,true)")
                 .param("host",host).param("id",new UUID(0,1)).update();
         http.perform(get(path).with(as(host)).param("sort","used").param("author","sort_author").param("favourites","true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
@@ -455,16 +481,17 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                         """).andExpect(status().isOk()).andReturn();
         var edition = json.readTree(created.getResponse().getContentAsString());
         String path = "/v1/public/templates/" + edition.get("shareId").asString();
+        String interaction = "/v2/public/templates/" + edition.get("shareId").asString() + "/interaction";
         for (UUID viewer : List.of(first, second))
-            http.perform(put(path + "/save").with(as(viewer))).andExpect(status().isNoContent());
+            performJson(patch(interaction).with(as(viewer)), "{\"saved\":true}").andExpect(status().isNoContent());
 
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var transaction = transactions.getTransaction(null);
             try {
-                performJson(put(path + "/rating").with(as(first)), "{\"stars\":2}").andExpect(status().isNoContent());
+                performJson(patch(interaction).with(as(first)), "{\"stars\":2}").andExpect(status().isNoContent());
                 var independent = workers.submit(() -> {
-                    performJson(put(path + "/rating").with(as(second)), "{\"stars\":5}").andExpect(status().isNoContent());
-                    http.perform(put(path + "/favourite").with(as(second))).andExpect(status().isNoContent());
+                    performJson(patch(interaction).with(as(second)), "{\"stars\":5}").andExpect(status().isNoContent());
+                    performJson(patch(interaction).with(as(second)), "{\"favourite\":true}").andExpect(status().isNoContent());
                     assertThat(jdbc.sql("select compact_template_stats()").query(Integer.class).single()).isZero();
                     http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.ratingCount").value(1))
                             .andExpect(jsonPath("$.listing.starSum").value(5));
@@ -484,7 +511,7 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         var newest = get("/v1/template-directory").with(as(author)).param("sort","newest").param("q","@bucket_author").param("minRating","5");
         http.perform(rated).andExpect(jsonPath("$.items.length()").value(1));
         jdbc.sql("refresh materialized view template_rankings").update();
-        http.perform(delete(path + "/rating").with(as(second))).andExpect(status().isNoContent());
+        performJson(patch(interaction).with(as(second)), "{\"stars\":null}").andExpect(status().isNoContent());
         http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.ratingCount").value(0))
                 .andExpect(jsonPath("$.listing.starSum").value(0));
         http.perform(rated).andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.authorRatingCount").value(0));
@@ -498,11 +525,10 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         UUID source = UUID.randomUUID();
         UUID photo = UUID.randomUUID();
         jdbc.sql("""
-                insert into templates(id, owner_id, name, description, visibility, public_token, listed, first_listed_at)
-                values (:id,:author,'Music','Rate the music','PUBLIC',gen_random_uuid()::text,true,now())
+                insert into templates(prompts,id, owner_id, name, description, visibility, public_token, listed, first_listed_at)
+                values (array['Sound'],:id,:author,'Music','Rate the music','PUBLIC',gen_random_uuid()::text,true,now())
                 """).param("id",source).param("author",author).update();
-        jdbc.sql("insert into template_questions(template_id,position,prompt) values(:id,0,'Sound')").param("id",source).update();
-        jdbc.sql("insert into template_saves(account_id,template_id) values(:host,:id)").param("host",host).param("id",source).update();
+        jdbc.sql("insert into template_interactions(account_id,template_id,saved) values(:host,:id,true)").param("host",host).param("id",source).update();
         jdbc.sql("insert into friendships(user_id,friend_id) values(:host,:author)").param("host",host).param("author",author).update();
         jdbc.sql("insert into media_assets(id,owner_id) values(:photo,:host)").param("photo",photo).param("host",host).update();
         String consentPath="/v1/me/product-analytics";

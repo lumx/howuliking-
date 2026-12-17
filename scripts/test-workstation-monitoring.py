@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual monitoring release, including optional jobs and rollout boundaries."""
 import re
+import runpy
 
 import yaml
 
@@ -29,11 +30,48 @@ def alloy_sources(docs):
             for rule in policy["spec"]["ingress"]}
 
 
+def check_api_logs(docs):
+    config = resource(docs, "ConfigMap", "live-metrics")["data"]["config.alloy"]
+    pipeline = config.split('loki.process "redacted" {')[1].split('local.file_match "notifications"')[0]
+    parts = pipeline.split('expression = string.join([')[1].split('], "")')[0]
+    pattern = re.compile("".join(re.findall(r"`([^`]+)`", parts)), re.ASCII)
+    assert 'selector = `{job="spring", approved=""}`' in pipeline
+    assert 'values = ["approved"]' in pipeline
+    for message in (
+        "API request completed (method=GET, route=/v1/friend-links/{token}/accept, status=404, durationMs=32)",
+        "API request completed (method=PATCH, route=/v2/public/templates/{shareId}/interaction, status=400, durationMs=32)",
+        "API retention failed (table=gdpr_support_cases, exception=DataAccessResourceFailureException)",
+        "API request failed (status=503, code=SERVER_ERROR)",
+        "API request failed (status=500, exception=IOException, location=app.howuliking.Test.run(Test.java:16))",
+        "Analytics reconciliation failed type=SQLException",
+        "Photo workspace cleanup will retry (exception=IOException)",
+        "Data export download count unavailable (IOException)",
+        "Moderation observation recorded",
+    ):
+        assert pattern.fullmatch(message)
+        assert not pattern.fullmatch(message + " private-suffix")
+    assert not pattern.fullmatch("API request completed (method=GET, route=/v1/me?q=private, status=200, durationMs=1)")
+    assert not pattern.fullmatch("API retention failed (table=private, exception=SQLException)")
+    assert not pattern.fullmatch("unrecognized failure")
+
+    sender = config.split('loki.process "notifications" {')[1].split('loki.write "local"')[0]
+    events = re.search(r'event!~"([^"]+)"', sender)[1]
+    assert re.fullmatch(events, "Firebase project cooldown extended")
+    assert re.fullmatch(events, "Push batch complete")
+    assert not re.fullmatch(events, "Push provider failure private-suffix")
+    assert 'blockedUntil = "blockedUntil"' in sender
+
+
 def check_origin_logs(docs):
     config = resource(docs, "ConfigMap", "live-metrics")["data"]["config.alloy"]
     pattern = re.search(r"\^status=.*?\$", config)[0].replace("[[:space:]]", r"\s")
     ordinary = "status=200 duration=0.010 upstream=200"
     grafana = ordinary + " service=grafana connect=0.002 header=0.009"
+    extended = ordinary + " connect=0.002 response=0.010 active=3 sent=157 received=41 limiter=PASSED"
+    assert re.fullmatch(pattern, extended)
+    assert re.fullmatch(pattern, extended.replace("PASSED", "-"))
+    assert not re.fullmatch(pattern, extended + " path=/private")
+    assert not re.fullmatch(pattern, extended.replace("PASSED", "private"))
     assert re.fullmatch(pattern, ordinary)
     assert re.fullmatch(pattern, grafana)
     assert re.fullmatch(pattern, "status=504 duration=60.001 upstream=504 service=grafana connect=0.001 header=-")
@@ -41,9 +79,57 @@ def check_origin_logs(docs):
     assert not re.fullmatch(pattern, grafana.replace("0.009", "private"))
 
 
+def check_beta_signals():
+    signal = runpy.run_path(str(ROOT / "scripts/umami-beta-signals"))["signal"]
+    assert signal("db", "checkpoint starting: time") is None
+    assert signal("web", "ERROR private text") == "error"
+    assert signal("retention", "COMMIT") == "completed"
+    assert signal("db", "COMMIT") is None
+    assert signal("retention", "DELETE 100") is None
+    args = (*ORIGIN, "--set", "monitoring.umamiBetaSignals=true")
+    assert render_workstation(*args).returncode
+    assert render_workstation(*args, "--set-string", "monitoring.umamiJournalEnvironment=beta",
+                              namespace="howuliking-beta").returncode
+    docs = resources(render_workstation(*args, namespace="howuliking-beta"))
+    spec = pod(docs, "alloy")["spec"]
+    mount, = [v for v in spec["containers"][0]["volumeMounts"] if v["name"] == "umami-signals"]
+    assert mount["readOnly"] and mount["mountPath"] == "/umami-signals"
+    config = resource(docs, "ConfigMap", "live-metrics")["data"]["config.alloy"]
+    assert "loki.source.journal" not in config
+    for component in ("web", "db", "retention"):
+        assert f"/umami-signals/{component}.log" in config
+
+
+def check_infrastructure():
+    quantity = runpy.run_path(str(ROOT / "scripts/beta-infrastructure"))["quantity"]
+    assert quantity("250m") == .25 and quantity("32Mi") == 32 * 2**20
+    args = (*ORIGIN, "--set", "monitoring.betaInfrastructure=true")
+    assert render_workstation(*args).returncode
+    docs = resources(render_workstation(*args, namespace="howuliking-beta"))
+    metrics = resource(docs, "ConfigMap", "live-metrics")["data"]
+    assert "listen 127.0.0.1:19091;" in metrics["snapshot.conf"]
+    assert "beta-infrastructure" in jobs(docs)
+    spec = pod(docs, "prometheus")["spec"]
+    snapshot, = [c for c in spec["containers"] if c["name"] == "snapshot"]
+    assert snapshot["securityContext"]["readOnlyRootFilesystem"]
+    assert all(v.get("readOnly") for v in snapshot["volumeMounts"] if v["name"] != "snapshot-tmp")
+    assert {v["name"] for v in snapshot["volumeMounts"]} == {"snapshot", "snapshot-config", "snapshot-tmp"}
+
+
 def main():
+    check_infrastructure()
+    check_beta_signals()
     base = render()
     check_origin_logs(base)
+    data = resource(base, "ConfigMap", "live-metrics")["data"]
+    bao = yaml.safe_load(data["blackbox.yaml"])["modules"]["bao"]["http"]
+    assert bao["tls_config"] == {"ca_file": "/run/bao/ca.crt", "server_name": "openbao.howuliking-live.svc"}
+    assert bao["fail_if_not_ssl"] and not bao["follow_redirects"]
+    targets = {v["labels"]["service"]: v for v in jobs(base)["probes"]["static_configs"]}
+    assert targets["openbao"]["labels"]["namespace"] == "howuliking-live"
+    assert targets["openbao-member"]["targets"] == [
+        "https://openbao-internal.howuliking-live.svc:8200/v1/sys/health?standbyok=true"]
+    check_api_logs(base)
     monitoring = ("prometheus", "grafana", "alertmanager", "alloy", "loki", "tempo",
                   "redis-exporter", "postgres-exporter", "blackbox")
     for option in ("production.apiReplicas=2", "monitoring.postgresDatabases={howuliking,kratos}"):

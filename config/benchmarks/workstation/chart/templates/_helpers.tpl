@@ -112,7 +112,11 @@ http {
 {{- $base = $base | replace "# CRASH_INGEST" (.Files.Get "files/crash-ingest.conf" | replace "GLITCHTIP_SERVICE" $upstream | replace "GLITCHTIP_PROJECTS" (join "|" $projects)) -}}
 {{- end -}}
 {{- if .Values.production.moderationWeb.enabled -}}
-{{- $base = $base | replace "# MODERATION_WEB" (.Files.Get "files/moderation-web.conf") -}}
+{{- $console := .Files.Get "files/moderation-web.conf" -}}
+{{- if .Values.production.publicAdmission -}}
+{{- $console = $console | replace "# REVIEWER_API" "location ^~ /v1/moderation/ { proxy_pass http://beta_api; }" -}}
+{{- end -}}
+{{- $base = $base | replace "# MODERATION_WEB" $console -}}
 {{- end -}}
 {{- $access := .Values.production.observabilityAccess -}}
 {{- if .Values.production.observability -}}

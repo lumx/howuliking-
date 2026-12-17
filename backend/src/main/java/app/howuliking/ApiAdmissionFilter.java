@@ -28,6 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 final class ApiAdmissionFilter extends OncePerRequestFilter {
     static final String REJECTED = ApiAdmissionFilter.class.getName() + ".rejected";
     private static final PathPatternRequestMatcher API = PathPatternRequestMatcher.withDefaults().matcher("/v1/**");
+    private static final PathPatternRequestMatcher REWRITE = PathPatternRequestMatcher.withDefaults().matcher("/v2/**");
     private static final PathPatternRequestMatcher BALLOT = PathPatternRequestMatcher.withDefaults()
             .matcher(HttpMethod.PUT, "/v1/rounds/{id}/ballot");
 
@@ -92,7 +93,7 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !API.matches(request)
+        return (!API.matches(request) && !REWRITE.matches(request))
                 || !(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken);
     }
 

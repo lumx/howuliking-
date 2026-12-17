@@ -179,7 +179,7 @@ class ProductAnalyticsApiTest extends ActivityApiFixture {
                 select :host, gen_random_uuid(), 'BELL_OPEN', 'IOS', '1.0.0', now() - age
                 from (values (interval '90 days'), (interval '89 days')) sample(age)
                 """).param("host", host).update();
-        context.getBean(ProductAnalyticsController.class).expire();
+        context.getBean(ApiRetention.class).expireAnalytics();
         assertThat(jdbc.sql("select count(*) from product_events").query(Long.class).single()).isOne();
         jdbc.sql("delete from product_consent where account_id=:host").param("host", host).update();
         assertThat(jdbc.sql("select name from product_export").query(String.class).list())

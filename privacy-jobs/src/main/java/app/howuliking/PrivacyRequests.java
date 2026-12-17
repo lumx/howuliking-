@@ -16,6 +16,8 @@ class PrivacyRequests {
     record ExportRequest(UUID account, String verifiedEmail) {}
     record ErasureRequest(UUID account, UUID requestedBy) {}
 
+    static final String VALID_DOWNLOAD_TOKEN =
+            "exists (select 1 from data_export_download_tokens t where t.export_id=e.id and t.token_hash=:tokenHash)";
     private final JdbcClient jdbc;
 
     PrivacyRequests(JdbcClient jdbc) {
@@ -45,6 +47,19 @@ class PrivacyRequests {
         return name;
     }
 
+    int issueDownloadToken(UUID id, OffsetDateTime claim, String token) {
+        String sql = """
+                insert into data_export_download_tokens(export_id,token_hash)
+                select e.id,:hash from data_exports e join accounts a on a.id=e.account_id
+                where e.id=:id and e.email_after=:claim and e.email_after>now()
+                    and e.state='READY' and e.expires_at>now()
+                    and a.deleted_at is null and a.suspended_at is null
+                for update of e
+                on conflict do nothing
+                """;
+        return jdbc.sql(sql).param("id", id).param("claim", claim).param("hash", tokenHash(token)).update();
+    }
+
     void revoke(UUID owner) {
         jdbc.sql("select id from data_exports where account_id=:owner for update")
                 .param("owner", owner).query(UUID.class).list();
@@ -56,18 +71,11 @@ class PrivacyRequests {
         jdbc.sql("""
                 with revoked as (
                     update data_exports set state='REVOKED', recipient_email=null, receipt_after=null,
-                        email_after=null, download_token_hash=null
+                        email_after=null
                     where account_id=:owner returning id
                 )
                 delete from data_export_download_tokens t using revoked r where t.export_id=r.id
                 """).param("owner", owner).update();
-    }
-
-    boolean hasPendingObjects(UUID owner) {
-        return jdbc.sql("""
-                select exists (select 1 from data_exports e join data_export_objects o on o.export_id=e.id
-                    where e.account_id=:owner)
-                """).param("owner", owner).query(Boolean.class).single();
     }
 
     void setPurgeTime(UUID object, OffsetDateTime expires) {

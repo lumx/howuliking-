@@ -9,7 +9,7 @@ production:
     databaseNamespace: ""  # Set to howuliking-beta-data on the persistent workstation.
     uploadStorageClass: ""  # Use a retained volume for debug symbols.
   moderationWeb:
-    enabled: false  # Enable after creating the owner-only Cloudflare Access application.
+    enabled: false  # Enable after configuring reviewer Access. Required for public admission.
     team: ""  # Team name before .cloudflareaccess.com
     audience: ""  # Access application AUD tag
   observabilityAccess:

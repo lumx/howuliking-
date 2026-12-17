@@ -2,6 +2,8 @@
 
 Share a photo with friends and ask them to rate an experience from 0 to 5. [Product](PRODUCT_BRIEF.md) · [Architecture](ARCHITECTURE_REVIEW.md) · [Documentation](docs/README.md)
 
+For the running beta, start with [Grafana and service health](docs/runbooks/workstation-observability.md#cloudflare-access) or [OpenBao restart recovery](docs/runbooks/production-secrets.md#restart-recovery). The [operator index](docs/runbooks/README.md#existing-persistent-k3d-beta) has the live verification command.
+
 ## Run locally
 
 The Linux workstation hosts the development backend and monitoring. Work directly in its checkout. From other machines, use existing connections. The owner handles pushes, deployments and maintenance. Agents need an explicit request for SSH or tunnels.
@@ -18,7 +20,7 @@ export OBS_SECRETS_DIR="$PWD/.data/$COMPOSE_PROJECT_NAME/observability"
 ./scripts/dev status
 ```
 
-Reuse the same shell or ignored root `.env`. Use `./scripts/dev logs` for errors and `./scripts/dev down` to stop this stack. [API debugging](docs/development.md#debug-the-api-on-the-workstation) · [Graphs, logs and traces](docs/development.md#local-observability)
+Reuse the same shell or ignored root `.env`. Use `./scripts/dev errors` for a bounded snapshot, `./scripts/dev logs` to follow errors and `./scripts/dev down` to stop this stack. It retains volumes. See [test environments and cleanup](docs/development.md#test-environments-and-cleanup) before starting a temporary stack. [API debugging](docs/development.md#debug-the-api-on-the-workstation) · [Graphs, logs and traces](docs/development.md#local-observability)
 
 ### Connect a local client
 
@@ -42,7 +44,7 @@ Sign in with a synthetic account and retrieve the code from [Mailpit](http://127
 
 ## Verify
 
-Run source checks in the checkout containing the change. Use the Linux workstation for container tests.
+Preview affected tests with `./scripts/dev fast changed --plan`. List [focused checks](docs/development.md#fast-feedback) with `./scripts/dev fast --help`. For compact output on a full gate, insert `quiet`, as in `./scripts/dev quiet check`. Run source checks in the checkout containing the change. Use the Linux workstation for container tests.
 
 | Change | Command |
 | --- | --- |

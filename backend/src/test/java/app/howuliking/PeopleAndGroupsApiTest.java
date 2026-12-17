@@ -17,6 +17,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class PeopleAndGroupsApiTest extends AppFlowFixture {
     @Test
+    void onlyTheRecipientCanAcceptAndStaleDecisionsCannotChangeANewerRequest() throws Exception {
+        UUID sender = profile("decision_sender");
+        UUID recipient = profile("decision_recipient");
+        UUID stranger = profile("decision_stranger");
+        String path = "/v1/friend-requests/{id}/decision";
+        String original = field(performJson(post("/v1/friend-requests").with(as(sender)), Map.of("recipientId", recipient))
+                .andExpect(status().isOk()).andReturn(), "id");
+        performJson(post(path, original).with(as(sender)), Map.of("decision", "ACCEPT")).andExpect(status().isForbidden());
+        performJson(post(path, original).with(as(stranger)), Map.of("decision", "ACCEPT")).andExpect(status().isNotFound());
+        performJson(post(path, original).with(as(recipient)), Map.of("decision", "CANCEL")).andExpect(status().isForbidden());
+        performJson(post(path, original).with(as(sender)), Map.of("decision", "CANCEL")).andExpect(status().isOk());
+        String current = field(performJson(post("/v1/friend-requests").with(as(sender)), Map.of("recipientId", recipient))
+                .andExpect(status().isOk()).andReturn(), "id");
+        for (String decision : List.of("ACCEPT", "DECLINE_AND_BLOCK")) {
+            performJson(post(path, original).with(as(recipient)), Map.of("decision", decision))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("REQUEST_UNAVAILABLE"));
+        }
+        performJson(post(path, current).with(as(recipient)), Map.of("decision", "ACCEPT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("ACCEPTED"));
+    }
+
+    @Test
     void directorySearchFindsUnloadedRowsAndGroupEditsPreserveUnloadedMembers() throws Exception {
         UUID owner = profile("directoryowner");
         UUID other = profile("directoryother");
@@ -44,7 +66,7 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
         jdbc.sql("insert into friend_group_members(group_id,user_id) values(:group,:member)")
                 .param("group", group).param("member", member).update();
         UUID addition = friends.stream().filter(id -> !id.equals(member)).findFirst().orElseThrow();
-        performJson(patch("/v1/groups/{id}/members", group).with(as(owner)), Map.of("name", "Work", "add", List.of(addition), "remove", List.of()))
+        performJson(patch("/v2/groups/{id}", group).with(as(owner)), Map.of("delta", Map.of("name", "Work", "add", List.of(addition), "remove", List.of())))
                 .andExpect(status().isNoContent());
         http.perform(get("/v1/groups/page").with(as(owner)).param("q", "wor"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].memberCount").value(2));
@@ -58,7 +80,7 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
         http.perform(get("/v1/friends/page").with(as(other)).param("groupId", group.toString()).param("membersOnly", "true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         var moreMembers = friends.stream().filter(id -> !id.equals(member) && !id.equals(addition)).limit(20).toList();
-        performJson(patch("/v1/groups/{id}/members", group).with(as(owner)), Map.of("name", "Work", "add", moreMembers, "remove", List.of()))
+        performJson(patch("/v2/groups/{id}", group).with(as(owner)), Map.of("delta", Map.of("name", "Work", "add", moreMembers, "remove", List.of())))
                 .andExpect(status().isNoContent());
         var firstMembers = http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString())
                 .param("membersOnly", "true")).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
@@ -70,8 +92,7 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
             http.perform(get(path).with(as(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
 
         jdbc.sql("""
-                with created as (insert into templates(owner_id,name) values(:owner,'Fixture') returning id)
-                insert into template_questions(template_id, position, prompt) select id,0,'Favourite instrument?' from created
+                insert into templates(owner_id,name,prompts) values(:owner,'Fixture',array['Favourite instrument?'])
                 """).param("owner", owner).update();
         http.perform(get("/v1/templates/page").with(as(owner)).param("q", "INSTRUMENT"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].name").value("Fixture"));
@@ -170,16 +191,17 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.memberIds", contains(second.toString(), first.toString()))).andReturn();
         String group = field(created, "id");
-        http.perform(get("/v1/groups").with(as(owner))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].memberIds", contains(second.toString(), first.toString())));
+        http.perform(get("/v1/groups/{id}", group).with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberIds", contains(second.toString(), first.toString())));
         http.perform(get("/v1/groups/{id}", group).with(as(outsider))).andExpect(status().isForbidden());
 
-        performJson(put("/v1/groups/{id}", group).with(as(owner)), Map.of("name", "Friends", "memberIds", List.of(first, second)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.memberIds", contains(first.toString(), second.toString())));
-        performJson(put("/v1/groups/{id}", group).with(as(owner)), """
-                        {"name":"Friends","memberIds":[]}
+        performJson(patch("/v2/groups/{id}", group).with(as(owner)), Map.of("replacement", Map.of("name", "Friends", "memberIds", List.of(first, second))))
+                .andExpect(status().isNoContent());
+        http.perform(get("/v1/groups/{id}", group).with(as(owner))).andExpect(jsonPath("$.memberIds", contains(first.toString(), second.toString())));
+        performJson(patch("/v2/groups/{id}", group).with(as(owner)), """
+                        {"replacement":{"name":"Friends","memberIds":[]}}
                         """)
-                .andExpect(status().isOk()).andExpect(jsonPath("$.memberIds").isEmpty());
+                .andExpect(status().isNoContent());
         http.perform(get("/v1/groups/{id}", group).with(as(owner))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.memberIds").isEmpty());
     }
@@ -226,7 +248,7 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
             http.perform(delete("/v1/friends/{id}", removed).with(as(remover))).andExpect(status().isNoContent());
             http.perform(get("/v1/friend-links/{token}", token).with(as(friend))).andExpect(status().isNotFound());
             http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend))).andExpect(status().isNotFound());
-            http.perform(get("/v1/friends").with(as(friend))).andExpect(jsonPath("$").isEmpty());
+            http.perform(get("/v1/friends/page").with(as(friend))).andExpect(jsonPath("$.items").isEmpty());
         }
     }
 
@@ -242,16 +264,18 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
         performJson(post("/v1/friend-requests/{id}/decision", declined).with(as(recipient))
                 , "{\"decision\":\"DECLINE\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("DECLINED"));
-        http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/friends/page").with(as(sender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
 
         String blocked = field(performJson(post("/v1/friend-requests").with(as(sender)), Map.of("recipientId", recipient))
                 .andExpect(status().isOk()).andReturn(), "id");
         performJson(post("/v1/friend-requests/{id}/decision", blocked).with(as(recipient))
                 , "{\"decision\":\"DECLINE_AND_BLOCK\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("DECLINED"));
-        http.perform(get("/v1/blocks").with(as(recipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(sender.toString()));
+        assertThat(jdbc.sql("select entity_id from activity_items where kind='FRIEND_REQUEST' and user_id=?")
+                .param(recipient).query(UUID.class).list()).containsExactly(UUID.fromString(blocked));
+        http.perform(get("/v1/blocks/page").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(sender.toString()));
         http.perform(get("/v1/people/lookup").param("username", "friendactionsender").with(as(recipient)))
                 .andExpect(status().isNotFound());
         performJson(post("/v1/friend-requests").with(as(sender)), Map.of("recipientId", recipient))
@@ -263,8 +287,8 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
         performJson(post("/v1/friend-requests/{id}/decision", cancelled).with(as(sender))
                 , "{\"decision\":\"CANCEL\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("CANCELLED"));
-        http.perform(get("/v1/friend-requests").with(as(cancelRecipient))).andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/friend-requests/page").with(as(cancelRecipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
 
         http.perform(get("/v1/people/lookup").param("username", "friendactionreport").with(as(sender)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.relationship").value("NONE"))
@@ -283,12 +307,12 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
         http.perform(get("/v1/people/lookup").param("username", "friendactionreport").with(as(sender)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.relationship").value("FRIENDS"))
                 .andExpect(jsonPath("$.pendingRequestId").doesNotExist());
-        http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(reportTarget.toString()));
+        http.perform(get("/v1/friends/page").with(as(sender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(reportTarget.toString()));
         http.perform(delete("/v1/friends/{id}", reportTarget).with(as(sender)))
                 .andExpect(status().isNoContent());
-        http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/friends/page").with(as(sender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
 
         UUID reportKey = UUID.randomUUID();
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -301,5 +325,10 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
         assertThat(jdbc.sql("select count(*) from reports where reporter_id = :reporter and target_id = :target")
                 .param("reporter", sender).param("target", reportTarget).query(Long.class).single()).isEqualTo(1L);
+
+        var activity = jdbc.sql("select kind from activity_items where entity_id=?").param(UUID.fromString(accepted));
+        assertThat(activity.query(String.class).list()).containsExactlyInAnyOrder("FRIEND_REQUEST", "FRIEND_ACCEPTED");
+        http.perform(put("/v1/blocks/{id}", reportTarget).with(as(sender))).andExpect(status().isNoContent());
+        assertThat(activity.query(String.class).list()).isEmpty();
     }
 }

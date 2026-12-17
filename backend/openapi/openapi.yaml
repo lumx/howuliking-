@@ -490,20 +490,6 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/GroupPage'}
         default: {$ref: '#/components/responses/Problem'}
-  "/v1/groups/{id}/members":
-    patch:
-      tags: [Groups]
-      operationId: editGroupMembers
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/GroupChanges'}
-      responses:
-        '204': {description: Saved}
-        default: {$ref: '#/components/responses/Problem'}
   "/v1/templates/page":
     get:
       tags: [Templates]
@@ -702,23 +688,6 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ReportPage'}
         default: {$ref: '#/components/responses/Problem'}
-  "/v1/friends":
-    get:
-      tags:
-        - "People"
-      operationId: "listFriends"
-      deprecated: true
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                type: "array"
-                items:
-                  "$ref": "#/components/schemas/Person"
-        default:
-          "$ref": "#/components/responses/Problem"
   "/v1/friends/{id}":
     delete:
       tags:
@@ -738,22 +707,6 @@ paths:
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/friend-requests":
-    get:
-      tags:
-        - "People"
-      operationId: "listFriendRequests"
-      deprecated: true
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                type: "array"
-                items:
-                  "$ref": "#/components/schemas/FriendRequest"
-        default:
-          "$ref": "#/components/responses/Problem"
     post:
       tags:
         - "People"
@@ -801,23 +754,6 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/FriendRequest"
-        default:
-          "$ref": "#/components/responses/Problem"
-  "/v1/blocks":
-    get:
-      tags:
-        - "People"
-      operationId: "listBlocks"
-      deprecated: true
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                type: "array"
-                items:
-                  "$ref": "#/components/schemas/Person"
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/blocks/{id}":
@@ -914,22 +850,6 @@ paths:
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/groups":
-    get:
-      tags:
-        - "Groups"
-      operationId: "listGroups"
-      deprecated: true
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                type: "array"
-                items:
-                  "$ref": "#/components/schemas/Group"
-        default:
-          "$ref": "#/components/responses/Problem"
     post:
       tags:
         - "Groups"
@@ -958,6 +878,19 @@ paths:
                 "$ref": "#/components/schemas/Group"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v2/groups/{id}":
+    patch:
+      tags: [GroupEdits]
+      operationId: editGroup
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/GroupEdit'}}
+      responses:
+        '204': {description: Group updated}
+        default: {$ref: '#/components/responses/Problem'}
   "/v1/groups/{id}":
     get:
       tags:
@@ -971,33 +904,6 @@ paths:
           schema:
             type: "string"
             format: "uuid"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/components/schemas/Group"
-        default:
-          "$ref": "#/components/responses/Problem"
-    put:
-      tags:
-        - "Groups"
-      operationId: "saveGroup"
-      parameters:
-        -
-          name: "id"
-          in: "path"
-          required: true
-          schema:
-            type: "string"
-            format: "uuid"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              "$ref": "#/components/schemas/GroupInput"
       responses:
         "200":
           description: "Success"
@@ -1025,22 +931,6 @@ paths:
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/templates":
-    get:
-      tags:
-        - "Templates"
-      operationId: "listTemplates"
-      deprecated: true
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                type: "array"
-                items:
-                  "$ref": "#/components/schemas/Template"
-        default:
-          "$ref": "#/components/responses/Problem"
     post:
       tags:
         - "Templates"
@@ -1186,112 +1076,35 @@ paths:
           content:
             application/json: {schema: {type: array, items: {$ref: '#/components/schemas/TemplateTag'}}}
         default: {$ref: '#/components/responses/Problem'}
-  "/v1/templates/{id}/visibility":
+  "/v2/templates/{id}/visibility":
     put:
-      tags: [Discovery]
-      operationId: setTemplateVisibility
+      tags: [TemplateEdits]
+      operationId: changeTemplateVisibility
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
         required: true
         content:
-          application/json: {schema: {$ref: '#/components/schemas/VisibilityInput'}}
+          application/json: {schema: {$ref: '#/components/schemas/VisibilityChange'}}
       responses:
         '200':
-          description: Success
+          description: Current template, including the resulting edit revision
           content:
             application/json: {schema: {$ref: '#/components/schemas/Template'}}
         default: {$ref: '#/components/responses/Problem'}
-  "/v1/public/templates/{shareId}/save":
-    put:
-      tags: [Discovery]
-      operationId: recordTemplateSave
-      parameters:
-        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
-      responses:
-        '204': {description: Success}
-        default: {$ref: '#/components/responses/Problem'}
-  "/v1/public/templates/{shareId}/favourite":
-    put:
-      tags: [Discovery]
-      operationId: favouriteTemplate
-      parameters:
-        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
-      responses:
-        '204': {description: Success}
-        default: {$ref: '#/components/responses/Problem'}
-    delete:
-      tags: [Discovery]
-      operationId: unfavouriteTemplate
-      parameters:
-        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
-      responses:
-        '204': {description: Success}
-        default: {$ref: '#/components/responses/Problem'}
-  "/v1/public/templates/{shareId}/rating":
-    put:
-      tags: [Discovery]
-      operationId: rateTemplate
+  "/v2/public/templates/{shareId}/interaction":
+    patch:
+      tags: [TemplateEdits]
+      operationId: updateTemplateInteraction
       parameters:
         - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
         required: true
         content:
-          application/json: {schema: {$ref: '#/components/schemas/TemplateStars'}}
+          application/json: {schema: {$ref: '#/components/schemas/TemplateInteraction'}}
       responses:
-        '204': {description: Success}
+        '204': {description: All supplied changes applied atomically}
         default: {$ref: '#/components/responses/Problem'}
-    delete:
-      tags: [Discovery]
-      operationId: removeTemplateRating
-      parameters:
-        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
-      responses:
-        '204': {description: Success}
-        default: {$ref: '#/components/responses/Problem'}
-  "/v1/templates/{id}/publish":
-    post:
-      tags:
-        - "Templates"
-      operationId: "publishTemplate"
-      parameters:
-        -
-          name: "id"
-          in: "path"
-          required: true
-          schema:
-            type: "string"
-            format: "uuid"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/components/schemas/Template"
-        default:
-          "$ref": "#/components/responses/Problem"
-    delete:
-      tags:
-        - "Templates"
-      operationId: "unpublishTemplate"
-      parameters:
-        -
-          name: "id"
-          in: "path"
-          required: true
-          schema:
-            type: "string"
-            format: "uuid"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/components/schemas/Template"
-        default:
-          "$ref": "#/components/responses/Problem"
   "/v1/public/templates/{shareId}":
     get:
       tags:
@@ -1845,25 +1658,6 @@ paths:
                 format: "binary"
         default:
           "$ref": "#/components/responses/Problem"
-  "/v1/activity":
-    get:
-      tags:
-        - "Activity"
-      operationId: "listActivity"
-      parameters:
-        - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
-        - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                type: "array"
-                items:
-                  "$ref": "#/components/schemas/ActivityItem"
-        default:
-          "$ref": "#/components/responses/Problem"
   "/v1/activity/feed":
     get:
       tags:
@@ -1968,25 +1762,6 @@ paths:
       tags:
         - "Activity"
       operationId: "getNotificationPreferences"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/components/schemas/NotificationPreferences"
-        default:
-          "$ref": "#/components/responses/Problem"
-    put:
-      tags:
-        - "Activity"
-      operationId: "saveNotificationPreferences"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              "$ref": "#/components/schemas/NotificationPreferences"
       responses:
         "200":
           description: "Success"
@@ -2516,16 +2291,35 @@ components:
         id: {type: string}
         label: {type: string}
         groupName: {type: string}
-    VisibilityInput:
+    GroupEdit:
       type: object
-      required: [visibility]
+      x-class-extra-annotation: "@tools.jackson.databind.annotation.JsonDeserialize(using = app.howuliking.people.GroupEditReader.class)"
+      description: Supply exactly one of replacement (all members) or delta (membership changes).
+      minProperties: 1
+      maxProperties: 1
+      additionalProperties: false
       properties:
-        visibility: {type: string, enum: [PRIVATE, LINK, LISTED]}
-    TemplateStars:
+        replacement: {$ref: '#/components/schemas/GroupInput'}
+        delta: {$ref: '#/components/schemas/GroupChanges'}
+    TemplateSharing:
+      type: string
+      enum: [PRIVATE, LINK, LISTED]
+    VisibilityChange:
       type: object
-      required: [stars]
+      required: [visibility, expectedRevision]
       properties:
-        stars: {type: integer, minimum: 1, maximum: 5}
+        visibility: {$ref: '#/components/schemas/TemplateSharing'}
+        expectedRevision: {type: integer, format: int64, minimum: 1}
+    TemplateInteraction:
+      type: object
+      description: Omitted fields stay unchanged. A save is permanent. A null rating removes it.
+      x-class-extra-annotation: "@tools.jackson.databind.annotation.JsonDeserialize(as = app.howuliking.templates.InteractionPatch.class)"
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        saved: {type: boolean, description: Only true is accepted.}
+        favourite: {type: boolean}
+        stars: {type: integer, minimum: 1, maximum: 5, nullable: true}
     Listing:
       type: object
       required: [id, shareId, name, author, questionCount, ratingCount, starSum, favouriteCount, useCount, favourited, saved, owned, listed, tagIds]

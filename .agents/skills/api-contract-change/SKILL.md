@@ -3,16 +3,13 @@ name: api-contract-change
 description: Change or verify OpenAPI compatibility across Spring and the generated TypeScript mobile client.
 ---
 
-Edit [OpenAPI](../../../backend/openapi/openapi.yaml) first. Trace the operation ID through Spring and the [mobile adapter](../../../apps/mobile/src/api.ts). Regenerate with `./scripts/dev api:generate` or `./scripts/dev api:generate client` in a separate mobile checkout. Keep generated output ignored.
+Edit [OpenAPI](../../../backend/openapi/openapi.yaml) first. Trace the operation ID through Spring and the [mobile adapter](../../../apps/mobile/src/api.ts). Regenerate with `./scripts/dev quiet api:generate` or append `client` in a separate mobile checkout. Keep generated output ignored.
 
-- Test shipped and unsupported enum/query values. Reuse returned cursors with the original sort and filters.
-- For shared round payloads, update [wire examples](../../../scripts/fixtures/round-api.json) and exercise both sides.
+Use [focused checks](../../../docs/development.md#fast-feedback) for the affected behavior. For shared round payloads update [wire examples](../../../scripts/fixtures/round-api.json) and run both checks.
 
 ```sh
-# Mobile checkout
-pnpm --filter @howuliking/mobile test:ui --runTestsByPath test/round-api.ui.test.ts
-# Workstation with the same changes
-./scripts/dev backend:verify -pl backend -am -Dtest=RoundBallotApiTest
+./scripts/dev fast contract
+./scripts/dev fast backend RoundBallotApiTest
 ```
 
-Run `./scripts/dev check` on the workstation for shared changes. [Contract conventions](../../../docs/development.md#api-contract-and-code-generation)
+Check shipped and unsupported values. Reuse cursors with identical sort and filters. Finish with `./scripts/dev quiet check` on the matching workstation revision. [Generation rules](../../../docs/development.md#api-contract-and-code-generation) · [Cleanup](../../../docs/development.md#test-environments-and-cleanup)

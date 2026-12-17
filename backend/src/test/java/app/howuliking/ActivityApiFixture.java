@@ -57,9 +57,9 @@ abstract class ActivityApiFixture extends ApiMvcFixture {
     void reportAndRemove(UUID reporter, String type, String target) throws Exception {
         performJson(post("/v1/reports").with(as(reporter)), Map.of("targetType", type, "targetId", target,
                         "reason", "synthetic local report")).andExpect(status().isNoContent());
-        var queue = http.perform(get("/v1/moderation/reports").with(moderator()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].targetType").value(type)).andReturn();
-        String report = json.readTree(queue.getResponse().getContentAsString()).get(0).get("id").asText();
+        var queue = http.perform(get("/v1/moderation/reports/page").with(moderator()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].targetType").value(type)).andReturn();
+        String report = json.readTree(queue.getResponse().getContentAsString()).get("items").get(0).get("id").asText();
         http.perform(patch("/v1/moderation/reports/{id}", report).with(moderator())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"REMOVE\"}"))
                 .andExpect(status().isNoContent());

@@ -7,7 +7,7 @@
 {{- $folders := dict }}
 {{- if $live }}
 {{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml }}
-{{- if or (ne $uid "site-privacy") $.Values.production.privacyWorkerImage }}
+{{- if or (ne $uid "site-infrastructure") $.Values.monitoring.betaInfrastructure }}
 {{- $_ := set $folders $board.folder (append (default (list) (get $folders $board.folder)) $uid) }}
 {{- end }}
 {{- end }}
@@ -31,7 +31,7 @@ spec:
     metadata:
       labels: {app: prometheus}
       annotations:
-        checksum/config: {{ pick $metrics "prometheus.yaml" "alerts.yaml" "site-alerts.yaml" "alertmanager.json" "postgres.json" "redis.json" "alloy.json" "host.json" | toJson | sha256sum }}
+        checksum/config: {{ pick $metrics "prometheus.yaml" "snapshot.conf" "alerts.yaml" "site-alerts.yaml" "alertmanager.json" "postgres.json" "redis.json" "alloy.json" "host.json" | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -60,7 +60,28 @@ spec:
             - {name: config, mountPath: /etc/prometheus, readOnly: true}
             - {name: token, mountPath: /run/bench, readOnly: true}
             - {name: data, mountPath: /prometheus}
+        {{- if and $live .Values.monitoring.betaInfrastructure }}
+        - name: snapshot
+          image: {{ .Values.images.nginx }}
+          command: ["/usr/sbin/nginx", "-c", "/etc/snapshot/snapshot.conf", "-g", "daemon off;"]
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {cpu: 100m, memory: 32Mi}}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: snapshot, mountPath: /snapshot, readOnly: true}
+            - {name: snapshot-config, mountPath: /etc/snapshot, readOnly: true}
+            - {name: snapshot-tmp, mountPath: /tmp}
+        {{- end }}
       volumes:
+        {{- if and $live .Values.monitoring.betaInfrastructure }}
+        - {name: snapshot, hostPath: {path: /var/lib/rancher/k3s/storage/beta-infrastructure, type: Directory}}
+        - {name: snapshot-config, configMap: {name: live-metrics, items: [{key: snapshot.conf, path: snapshot.conf}]}}
+        - {name: snapshot-tmp, emptyDir: {sizeLimit: 4Mi}}
+        {{- end }}
         - {name: config, configMap: {name: {{ $config }}}}
         {{- if $live }}
         - name: token
@@ -174,6 +195,10 @@ spec:
           readinessProbe: {tcpSocket: {port: 4318}}
           volumeMounts:
             - {name: config, mountPath: /etc/bench, readOnly: true}
+            {{- if and $live .Values.monitoring.umamiBetaSignals }}
+            {{- if or (ne .Release.Namespace "howuliking-beta") .Values.monitoring.umamiJournalEnvironment (not $observabilityClass) }}{{ fail "Umami beta signals require the persistent beta, retained positions and no journal input" }}{{ end }}
+            - {name: umami-signals, mountPath: /umami-signals, readOnly: true}
+            {{- end }}
             {{- if and $live .Values.monitoring.umamiJournalEnvironment }}
             - {name: journal, mountPath: /host-journal, readOnly: true}
             {{- end }}
@@ -187,6 +212,9 @@ spec:
       volumes:
         {{- if and $live .Values.monitoring.umamiJournalEnvironment }}
         - {name: journal, hostPath: {path: /var/log/journal, type: Directory}}
+        {{- end }}
+        {{- if and $live .Values.monitoring.umamiBetaSignals }}
+        - {name: umami-signals, hostPath: {path: /var/lib/rancher/k3s/storage/umami-signals, type: Directory}}
         {{- end }}
         {{- if $observabilityClass }}
         - {name: positions, persistentVolumeClaim: {claimName: alloy}}

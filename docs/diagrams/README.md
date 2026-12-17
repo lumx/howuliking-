@@ -11,19 +11,92 @@ Start with the view that answers your question. The [architecture review](../../
 
 In the Helm deployment view, the Secret synchronization step can stage the Redis TLS credential independently while the legacy Redis Secret remains available. [Workstation Redis](../configuration.md#workstation-redis)
 
+## Local rewrite
+
+```mermaid
+flowchart LR
+    Mobile[Current mobile] -->|V2 edits and retained V1 operations| Primary[Spring API]
+    Primary -->|Shared services| DB[(Primary PostgreSQL · V91)]
+    DB --> Workers[Privacy, notification and moderation workers]
+    Client[Local test client] -->|App authentication| API[Local Spring API]
+    API -->|Primary authorization and domain writes| PG[(Separate PostgreSQL database · howuliking_v2)]
+    PG -->|Delivery intents| Sender[Fixture sender]
+    PG -->|Review queue| Review[Moderation worker]
+    PG -->|Export and erasure claims| Privacy[Privacy executors]
+    API -.->|Optional wakeups| Redis[Isolated Redis]
+    Redis -.-> Sender
+    Redis -.-> Review
+```
+
+Both profiles expose the same 96 contract operations, including staff-only operations. Staff authorization remains separate. No traffic or database replication connects this [local experiment](../runbooks/workstation-benchmarks.md#isolated-rewrite) to the invited site.
+
 ## Cloudflare origins
 
 ```mermaid
 flowchart LR
-    Cloudflare[Cloudflare Tunnel] --> Primary[Primary Fedora connector]
+    App[Mobile app] -->|Normal app authentication| Cloudflare[Cloudflare Tunnel]
+    Reviewer[Moderation and GDPR] -->|Dedicated hostname| Access[Cloudflare Access with MFA]
+    Access --> Cloudflare
+    Cloudflare --> Primary[Primary Fedora connector]
     Cloudflare --> Replica[Replica Fedora connector]
     Primary -->|Verified HTTPS| Kubernetes[Kubernetes ingress]
     Replica -->|Verified HTTPS| Kubernetes
+    Kubernetes -->|App API and sign-in| AppRoutes[Spring and Kratos]
+    Kubernetes -->|Reviewer host only| Admin[Spring assertion and reviewer checks]
     Primary -->|Verified HTTPS| Umami[Umami dashboard proxy]
     Replica -->|Verified HTTPS| Umami
+    Primary -->|Owner SSH via bridge gateway| Fedora[Fedora SSH service]
+    Replica -->|Owner SSH via bridge gateway| Fedora
 ```
 
-The tunnel validates Cloudflare Access assertions for the owner routes before forwarding. [Workstation tunnel replica](../runbooks/README.md#workstation-tunnel-replica)
+The tunnel validates Access assertions for the reviewer hostname before forwarding. Spring independently checks the signed identity and reviewer account. The public API returns 404 for the dashboards and administrative routes. [Reviewer setup](../../apps/moderation/README.md#public-beta-reviewers) · [Workstation tunnel replica](../runbooks/README.md#workstation-tunnel-replica) · [Workstation SSH](../runbooks/README.md#workstation-ssh-through-cloudflare)
+
+## Private credential health
+
+```mermaid
+flowchart LR
+    ESO[External Secrets Operator] -->|TLS| Service[Ready Service]
+    Service --> Member[OpenBao member]
+    Member --> Raft[Retained encrypted storage]
+    ESO -->|Refresh every five minutes| Secrets[Kubernetes Secrets]
+    Secrets --> Apps[Application workloads]
+    Probe[Private health probes] --> Service
+    Probe -->|TLS via headless Service| Member
+    Prometheus --> Probe
+    Prometheus -->|Readiness metrics| ESO
+    Grafana --> Prometheus
+```
+
+The headless Service includes unready pods. Only the normal Service is used for credential reads. [Health signals](../runbooks/workstation-observability.md#openbao-and-credential-health) · [Restart recovery](../runbooks/production-secrets.md#restart-recovery)
+
+## Beta service logs
+
+```mermaid
+flowchart LR
+    Compose[Umami Compose] -->|Logs and health| Timer[Fedora user timer]
+    Timer -->|Fixed signals| Files[Private k3d storage directory]
+    Files -->|Read only| Alloy
+    Pods[Selected pod logs] --> Alloy
+    Alloy --> Loki --> Grafana
+    Alloy -->|Sampled spans| Tempo --> Grafana
+    Host[Docker, hardware, pod and Helm state] --> Collector[Fedora resource timer]
+    Collector -->|Atomic snapshot| Snapshot[Read-only file on k3d]
+    Snapshot -->|Pod loopback| Prometheus --> Grafana
+```
+
+[Beta signal feed](../runbooks/umami.md#existing-beta-k3d-node) · [Request correlation](../runbooks/workstation-observability.md#find-an-event-in-loki)
+
+## Consistent reads
+
+```mermaid
+flowchart LR
+    API[Round, result and moderation reads] --> Pool[PgDog transaction pool]
+    Archive[Privacy archive snapshot] --> Pool
+    Pool -->|Read/write transaction with repeatable read| Primary[(Application primary)]
+    Primary -->|Snapshot ends at commit or rollback| Pool
+```
+
+[Primary routing and beta assessment](../../ARCHITECTURE_REVIEW.md#public-beta-assessment--16-december-2026) · [Connection budget](../runbooks/workstation-postgres.md#connection-budget)
 
 ## Store beta photo publication
 

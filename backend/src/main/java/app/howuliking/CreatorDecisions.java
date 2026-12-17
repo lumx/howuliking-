@@ -42,12 +42,7 @@ class CreatorDecisions implements CreatorModerationApi {
 
     @Override
     public ResponseEntity<List<CreatorDecision>> listMyModerationDecisions(String cursor) {
-        PageAnchor after;
-        try {
-            after = cursor == null ? null : PageAnchor.parse(cursor);
-        } catch (IllegalArgumentException | java.time.DateTimeException invalid) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Invalid decision cursor.");
-        }
+        var after = PageAnchor.optional(cursor, "Invalid decision cursor.");
         var query = jdbc.sql(OWNED + (after == null ? "" : """
                 and (v.decided_at < :time or (v.decided_at = :time and v.id > :id))
                 """) + " order by v.decided_at desc,v.id limit 101").param("owner",CurrentAccount.id());

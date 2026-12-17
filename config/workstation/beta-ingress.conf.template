@@ -7,7 +7,7 @@ ssl_protocols TLSv1.2 TLSv1.3;
 ssl_session_cache shared:beta_tls:1m;
 ssl_session_timeout 10m;
 
-log_format beta_status 'status=$status duration=$request_time upstream=$upstream_status';
+log_format beta_status 'status=$status duration=$request_time upstream=$upstream_status connect=$upstream_connect_time response=$upstream_response_time active=$connections_active sent=$bytes_sent received=$request_length limiter=$limit_req_status';
 error_log /dev/stderr emerg;
 upstream beta_api {
     zone beta_api 64k;
@@ -60,6 +60,12 @@ server {
     location ^~ /v1/moderation/ {
         add_header Cache-Control "private, no-store" always;
         return 404;
+    }
+    # Only the three application edits belong on the V2 public API origin.
+    location ~ "^/v2/(groups/[a-fA-F0-9-]{36}|templates/[a-fA-F0-9-]{36}/visibility|public/templates/[a-fA-F0-9-]{36}/interaction)$" {
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-store" always;
+        proxy_pass http://beta_api;
     }
     location ~ ^/(v1/|[rft]/) {
         proxy_hide_header Cache-Control;

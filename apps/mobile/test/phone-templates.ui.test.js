@@ -9,8 +9,8 @@ jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto"
 jest.doMock("../src/api", () => ({ createApiConfiguration: () => ({}) }));
 jest.doMock("@howuliking/api-client", () => {
   class ResponseError extends Error {}
-  class DiscoveryApi { recordTemplateSave(input) { return globalThis.recordReceipt(input); } }
-  return { ResponseError, DiscoveryApi };
+  class TemplateEditsApi { updateTemplateInteraction(input) { return globalThis.recordReceipt(input); } }
+  return { ResponseError, TemplateEditsApi };
 });
 jest.doMock("expo-file-system", () => {
   const fs = require("node:fs");
@@ -48,7 +48,7 @@ test('two offline saves retain one ordered account-scoped snapshot and recover a
   const template = phoneTemplate('A', id);
   assert.equal(template.pendingReceipt, true);
   assert.deepEqual(template.questions.map(q => q.prompt), source.questions);
-  globalThis.recordReceipt = async input => assert.deepEqual(input, { shareId: 'token' });
+  globalThis.recordReceipt = async input => assert.deepEqual(input, { shareId: 'token', templateInteraction: { saved: true } });
   await syncReceipt('A', 'session-A', template);
   assert.equal(phoneTemplate('A', id).pendingReceipt, false);
   const updated = { ...source, questions: ['Food', 'Music'] };
