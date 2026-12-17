@@ -2,6 +2,20 @@
 
 [Full record at 3d6a930](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-release-evidence.md) includes the detailed checks and supporting evidence. Use the [operator guides](../../runbooks/README.md) for current procedures.
 
+## V2 template publication fixes on 17 December 2026
+
+Helm revision 80 deployed the API from [122639e](https://github.com/lumx/howuliking-/commit/122639e1f15ee7f03ee43d08c22ae1e8358eef9a) on the revision 79 chart. The rendered change was limited to the API digest `sha256:d0a55018890aace1a51a7f4528221ff897b24b28b0e224c39f300b370fead649`. Only TemplateService changed in the unpacked application, including nested project libraries. The image scan reported no high or critical findings, 111 medium and three low. Both replicas were ready without restarts. V91 remained current. The subscriptions login retained five readable columns for readiness. Firebase remained active.
+
+The workstation passed 354 backend and 65 notification tests, mobile verification, moderation, wire examples and release checks. Benchmarks were excluded. All 58 live checks passed, including verification of the private dashboards, with some idle or missing push samples. Both API replicas reported fresh admission metrics. Reviewer isolation, closed registration, the Android signing association and all eight anonymous denial probes passed.
+
+The signed workstation APK **0.1.33 (36)** from the same source passed signer, Firebase, HTTPS origin, mobile source and native architecture checks against archived build 35 and installed build 34. Its SHA-256 is `382585d4ab2ffcdaea55cc8023e31c82295cca684b8ac25f6b888bed87dceebf`. The emulator upgraded in place from build 34, preserved its first installation time and opened the updated Terms of Use dialog. No terms were accepted. Physical push delivery and use beyond that dialog remain unverified.
+
+## V2 observability on 17 December 2026
+
+Helm revision 79 updated the API image and Alloy log filter on the invited workstation. Only the tested `RequestDiagnostics` and `ApiRetention` classes changed inside the revision 76 application archive. The first replacement pod could not read the archive as UID 10001. Both original replicas remained ready. Revision 78 rolled back the failed attempt. After correcting file permissions and checking the Spring Boot archive as the runtime user, both replacement replicas ran digest `sha256:a14b4f4a269138e9454458fd8d9fa0359a2a3348c6bcac55600c1d371b917ef0` with zero restarts. Trivy’s 17 December database reported no high or critical findings, 111 medium and three low.
+
+Grafana executed 152 queries across six dashboards. Some filters had no samples, including slow requests and push delivery timings. All 58 live checks passed after the retired scrape targets expired. OpenBao and 14 credentials were healthy. Loki showed fresh Umami statuses and all 40 anonymous v1 and v2 probe completions with matching request and trace IDs. Four sampled traces were retrieved through Grafana. No alerts were firing. The installed Alloy filter passed positive and negative retention fixtures. Admission overload and database failures were tested locally to avoid disrupting beta.
+
 ## V2 API cutover on 17 December 2026
 
 Helm revision 76 updated only the API image on the workstation beta. Both replicas matched the scanned digest `sha256:031b1baff9bab816a62b39a76eca7e049c80ffe97109761ac76143cd28307791` and became ready without restarts. Flyway remained at V91. The scanner reported no high or critical findings, 111 medium and three low. The [client migration and rollback guide](../../runbooks/application-chart.md#v2-api-cutover) covers the 12 retired operations and the separate unpaged reviewer list.
