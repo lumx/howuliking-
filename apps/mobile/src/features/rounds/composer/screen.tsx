@@ -95,10 +95,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
     action={busy ? undefined : { label: 'Retry saving draft', onPress: retrySave }} /> : null;
   const { dialog, keepQuestions, replaceQuestions, retryTemplate, templateFailed } = selection;
   const templateDialog = dialog && (
-    <Dialog title="Replace questions?" onClose={keepQuestions}>
+    <Dialog title="Replace questions?" closeLabel="Keep draft questions" onClose={keepQuestions}>
       <Text style={styles.note}>Use the questions from {dialog.title} in this draft?</Text>
       <Button label="Replace questions" onPress={replaceQuestions} />
-      <Button label="Keep draft questions" variant="secondary" onPress={keepQuestions} />
     </Dialog>
   );
   const templateStatus = templateUnresolved && !draft.publishPending ? templateFailed ? <>

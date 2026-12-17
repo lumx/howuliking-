@@ -13,7 +13,7 @@ import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 
 export default function SharedTemplate() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, picker } = useLocalSearchParams<{ id: string; picker?: string }>();
   const { sessionId, loading, user, demoMode, sessionError, reloadProfile } = useSession();
   const router = useRouter();
   if (!loading && !sessionError && sessionId && user && !user.username) {
@@ -28,13 +28,13 @@ export default function SharedTemplate() {
     {loading ? <ActivityIndicator accessibilityLabel="Loading account" /> : sessionError ?
       <ErrorState message="Couldn’t load your account." action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} /> : demoMode ?
       <ErrorState message="Shared links aren’t available in the demo."
-        action={{ label: 'Browse templates', onPress: () => router.replace('/templates') }} /> : user && sessionId ?
-      <Detail key={JSON.stringify([sessionId, user.id, id])} sessionId={sessionId} owner={user.id} shareId={id} /> :
+        action={{ label: 'Browse templates', onPress: () => router.replace({ pathname: '/templates', params: { picker } }) }} /> : user && sessionId ?
+      <Detail key={JSON.stringify([sessionId, user.id, id])} sessionId={sessionId} owner={user.id} shareId={id} picker={picker} /> :
       <Button label="Continue with email" onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/t/' + id } })} />}
   </ScrollScreen>;
 }
 
-function Detail({ shareId, sessionId, owner }: { shareId: string; sessionId: string; owner: string }) {
+function Detail({ shareId, sessionId, owner, picker }: { shareId: string; picker?: string; sessionId: string; owner: string }) {
   const router = useRouter();
   const [detail, setDetail] = useState<{ template: PublicTemplate; signal: AbortSignal }>();
   const [error, setError] = useState('');
@@ -58,11 +58,11 @@ function Detail({ shareId, sessionId, owner }: { shareId: string; sessionId: str
     return () => { request.abort(); setDetail(undefined); };
   }, [shareId, sessionId]));
   if (unavailable) return <ErrorState message="This template is no longer available to this account."
-    action={{ label: 'Go to Templates', onPress: () => router.replace('/templates') }} />;
+    action={{ label: 'Go to Templates', onPress: () => router.replace({ pathname: '/templates', params: { picker } }) }} />;
   if (error) return <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />;
   if (!detail?.template.listing) return <ActivityIndicator accessibilityLabel="Loading template" />;
-  return <ListingCard summary={detail.template.listing} initial={detail.template} signal={detail.signal} sessionId={sessionId} owner={owner}
+  return <ListingCard picker={picker} summary={detail.template.listing} initial={detail.template} signal={detail.signal} sessionId={sessionId} owner={owner}
     onUse={templateId => router.dismissTo({ pathname: '/new-round', params: { templateId, selection: randomUUID() } })}
-    onAuthor={author => router.push({ pathname: '/templates', params: { author } })}
+    onAuthor={author => router.push({ pathname: '/templates', params: { author, picker } })}
     onUnavailable={() => { setDetail(undefined); setUnavailable(true); }} />;
 }

@@ -2,7 +2,7 @@ import { TemplateQuestions } from '../template-questions';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Text, View } from 'react-native';
 import { TemplateCover } from '@/features/templates/template-art';
-import { ActionFooter, Button, ErrorState, FormSection, Notice, ScreenModal, ScrollScreen } from '@/design-system/ui';
+import { ActionFooter, Button, ErrorState, FormSection, ScreenModal, ScrollScreen } from '@/design-system/ui';
 import { GalleryBack } from '@/design-system/art';
 import { OwnedTemplateFavourite } from '@/features/templates/template-favourite';
 import { TemplateTags } from '@/features/templates/template-tags';
@@ -47,10 +47,8 @@ export function TemplatePreview({ item, sessionId, latest, saved, error, onRetry
   const styles = useStyles();
   const colors = useColors();
   const title = useRef<ComponentRef<typeof Text>>(null);
-  const [shown, setShown] = useState(false);
   return <ScreenModal onRequestClose={onClose} onShow={() => {
     if (title.current) AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
-    setShown(true);
   }}>
     <ScrollScreen accent="templates" accessibilityViewIsModal footer={item && <ActionFooter pinned>
       <Button label={latest ? 'Apply my edits to this version' : 'Use template'} onPress={onUse} />
@@ -58,16 +56,15 @@ export function TemplatePreview({ item, sessionId, latest, saved, error, onRetry
       <View style={styles.previewContent}>
         <View style={styles.previewTop}>
           <GalleryBack label={latest ? 'Back to editing' : 'Back to Templates'} onPress={onClose} />
-          <Text ref={title} accessible accessibilityRole="header" style={[styles.cardTitle, styles.previewHeading]}>{latest ? 'Latest version' : 'Template preview'}</Text>
+          <Text ref={title} accessible accessibilityRole="header" style={[styles.cardTitle, styles.previewHeading]}>{latest ? 'Latest version' : saved ? 'Template saved' : 'Template preview'}</Text>
           {!latest && sessionId && item?.listed && item.shareId && <OwnedTemplateFavourite key={item.shareId}
             name={item.title} shareId={item.shareId} sessionId={sessionId} />}
         </View>
-        {saved && shown && <Notice tone="success" message="Template saved." />}
         {item ? <>
           <View style={styles.previewMetadata}>
             <TemplateCover template={item} title={item.title} count={item.questions.length} />
             {!item.builtIn && <Text style={styles.previewDetails}>{libraryStatus(item)}</Text>}
-            {item.description ? <Text style={styles.description}>{item.description}</Text> : null}
+            {item.description && item.description.trim() !== item.title.trim() ? <Text style={styles.description}>{item.description}</Text> : null}
             <TemplateTags ids={item.tagIds} />
           </View>
           <TemplateQuestions prompts={item.questions.map(question => question.prompt)} />

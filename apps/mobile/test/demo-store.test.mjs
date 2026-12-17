@@ -37,7 +37,7 @@ test('demo fixtures and saved edits survive a cold restart with scores, counts a
     first.update(data => ({ ...data, rounds: data.rounds.map(entry => entry === warmup ? submitDemoBallot(entry, scores) : entry) })),
     first.update(data => ({ ...data, rounds: data.rounds.map(entry => entry === rehearsal
       ? { ...entry, round: { ...entry.round, hidden: true } } : entry) })),
-    first.update(data => ({ ...data, groups: [...data.groups, laterGroup], templates: data.templates.slice(1).concat(laterTemplate) })),
+    first.update(data => ({ ...data, groups: [...data.groups, laterGroup], templates: [laterTemplate] })),
     first.update(data => ({ ...data, profile, notificationPreferences: { ...data.notificationPreferences, roundInvites: false } })),
   ]);
 
@@ -54,7 +54,7 @@ test('demo fixtures and saved edits survive a cold restart with scores, counts a
   assert.equal(saved.rounds[3].round.hidden, true);
   assert.deepEqual(saved.groups.at(-1), laterGroup);
   assert.deepEqual(saved.templates.at(-1), laterTemplate);
-  assert.equal(saved.templates.some(item => item.id === initial.templates[0].id), false);
+  assert.deepEqual(initial.templates, []);
   assert.deepEqual(saved.profile, profile);
   assert.equal(saved.notificationPreferences.roundInvites, false);
   const feed = demoFeedItems(saved.rounds, 'submitted', '');
@@ -134,4 +134,13 @@ test('a local publication persists the photos’ key, exact audience and deadlin
   assert.equal(demoFeedItems([saved], 'rounds', '')[0].id, id);
   assert.throws(() => createDemoPublishedRound({ ...input, closesAt: new Date(now - 1).toISOString() }, now), /future/);
   assert.throws(() => createDemoPublishedRound({ ...input, friendIds: ['unknown'] }, now), /demo friend/);
+});
+
+test('older demo libraries drop seeded starters and retain personal templates', async () => {
+  const storage = fixtureStorage();
+  const personal = { id: 'my-template', title: 'Pizza night', questions: [] };
+  await createDemoStore(storage).update(data => ({ ...data, templates: [
+    { id: 't-1' }, personal, { id: 't-5' },
+  ] }));
+  assert.deepEqual((await createDemoStore(storage).load()).templates, [personal]);
 });

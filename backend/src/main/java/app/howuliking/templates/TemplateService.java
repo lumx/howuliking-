@@ -58,7 +58,7 @@ public class TemplateService {
 
     public DirectoryPage<TemplateView> page(UUID owner, String q, String cursor) {
         String query = SELECT_TEMPLATE + """
-                and (t.owner_id=:owner or t.owner_id is null) and
+                and t.owner_id=:owner and
                     (strpos(lower(t.name),lower(:q)) > 0 or exists (select from unnest(t.prompts) q(prompt)
                      where strpos(lower(q.prompt),lower(:q)) > 0))
                 """;

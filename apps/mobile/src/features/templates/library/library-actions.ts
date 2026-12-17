@@ -7,7 +7,7 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { deletePhoneTemplate, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/features/templates/phone-templates';
 import { appendPendingQuestion, questionDraftError } from '@/features/rounds/question-draft';
 import { copyOrRetryTemplate, createOrRetryTemplate, TemplateEditConflict } from '@/features/templates/save-template';
-import { type TemplateRow, templateClient, shareUrl } from './model';
+import { type TemplateRow, deletionNotice, templateClient, shareUrl } from './model';
 import { type TemplateLibrary } from './use-template-library';
 
 export function libraryActions(library: TemplateLibrary) {
@@ -15,7 +15,7 @@ export function libraryActions(library: TemplateLibrary) {
     router, setDemoTemplates, sessionId, demoMode, capture, search, setSearch, params, tab,
     setTab, page, setLocal, phoneRead, owner, reloadPhone, busy, setSaving, setError,
     setNotice, attemptRef, draft, setDraft, setShowErrors, nameInput, descriptionInput,
-    editorFocus, setSelectionAttempted, selected, setSelected, setPreviewState,
+    editorFocus, selected, setSelected, setPreviewState,
     previewRequest, setManagedId, setLibraryDialog, preview, managed, endSelection,
   } = library;
 
@@ -46,7 +46,7 @@ export function libraryActions(library: TemplateLibrary) {
           id: draft.original?.id ?? randomUUID(),
           title,
           questions: ready.questions.map((question, position) => ({ ...question, prompt: questions[position], position })),
-          builtIn: false,
+          builtIn: false, phone: true,
         };
         await setDemoTemplates(current => draft.original
           ? current.map(item => item.id === saved.id ? { ...item, ...saved } : item) : [...current, saved]);
@@ -200,13 +200,13 @@ export function libraryActions(library: TemplateLibrary) {
         setNotice(matches ? { message: 'Saved privately online.', tone: 'success' }
           : { message: 'The online copy differs. Your original copy is still on this phone.', tone: 'info' });
       } else if (action === 'delete') {
-        if (item.phone && owner) deletePhoneTemplate(owner, item.id);
+        if (!demoMode && item.phone && owner) deletePhoneTemplate(owner, item.id);
         else if (!demoMode) await client.deleteTemplate({ id: item.id });
         if (!current()) return;
         await removeLocal(item.id);
         if (!current()) return;
         setManagedId(undefined);
-        setNotice({ message: 'Template deleted.', tone: 'success' });
+        setNotice({ message: deletionNotice([item]), tone: 'success' });
       } else if (action === 'unpublish') {
         if (demoMode) await setDemoTemplates(current => current.map(value => value.id === item.id ? { ...value, isPublic: false, shareId: null } : value));
         else await changeVisibility(sessionId, item, 'PRIVATE');
@@ -254,9 +254,9 @@ export function libraryActions(library: TemplateLibrary) {
     setError(undefined);
     const client = templateClient(sessionId);
     try {
-      for (const id of selected) {
+      for (const { id, phone } of selected) {
         try {
-          if (id.startsWith('phone-') && owner) deletePhoneTemplate(owner, id);
+          if (!demoMode && phone && owner) deletePhoneTemplate(owner, id);
           else if (!demoMode) await client.deleteTemplate({ id });
         } catch (failure) {
           if (!(failure instanceof ResponseError && failure.response.status === 404)) throw failure;
@@ -267,7 +267,7 @@ export function libraryActions(library: TemplateLibrary) {
         setSelected(current => current.filter(value => value !== id));
       }
       endSelection();
-      setNotice({ message: selected.length === 1 ? 'Template deleted.' : `${selected.length} templates deleted.`, tone: 'success' });
+      setNotice({ message: deletionNotice(selected), tone: 'success' });
     } catch (failure) {
       const problem = await describeApiError(failure, 'Couldn’t finish deleting the selection.');
       if (current()) setError(problem.message);
@@ -280,7 +280,7 @@ export function libraryActions(library: TemplateLibrary) {
   function confirmSelection() {
     const current = capture();
     if (busy.current || !current()) return;
-    if (!selected.length) { setSelectionAttempted(true); return; }
+    if (!selected.length) return;
     setLibraryDialog({ kind: 'selection', current });
   }
 

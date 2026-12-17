@@ -64,7 +64,9 @@ Break ties newest first. Offer **Hide** by swipe and menu. **Include hidden** st
 
 ### Templates
 
-Preview starter, authored or saved questions. Import them in order, then edit, reorder or remove them. Support on-device, private online, link and public editions. Customizing a borrowed template or changing previously listed questions creates an independent edition. Metadata corrections can stay in place.
+**My templates** contains question sets you create or save on this phone or online. Search by title or question, preview the questions and import them in order. A fresh round starts with **Overall**. Choosing a template replaces that untouched question immediately. Confirm before replacing custom questions. You can edit, reorder or remove questions before sending.
+
+Support on-device, private online, link and public editions. Customizing a borrowed template or changing previously listed questions creates an independent edition. Metadata corrections can stay in place.
 
 Discover defaults to **Most used** unless the account chose another sort. Search by title or exact @username with up to three tags. Show ranks, use counts including zero, questions and ratings. Support saving, customizing, favourites, rating and reporting. Unpublishing removes discovery and link access while preserving saved copies and published rounds. [Attribution, ranking and statistics](docs/runbooks/template-directory.md)
 

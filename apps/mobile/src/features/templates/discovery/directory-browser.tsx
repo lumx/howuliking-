@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRouter } from 'expo-router';
 import { FlatList, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DiscoveryApi, type ListingPage, type TemplateSort } from '@howuliking/api-client';
@@ -23,7 +24,8 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   favourites: boolean; header: ReactNode; initialAuthor?: string;
 }) {
   const styles = useStyles();
-  const [q, setQ] = useState(initialAuthor ? '@' + initialAuthor : '');
+  const router = useRouter();
+  const [q, setQ] = useState(!favourites && initialAuthor ? '@' + initialAuthor : '');
   const [tags, setTags] = useState<string[]>([]);
   const [minRating, setMinRating] = useState<number>();
   const [browseSort, setBrowseSort] = useState<DefaultSort>();
@@ -159,6 +161,14 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const signal = active.current?.signal;
   const next = () => { if (active.current && currentPage?.nextCursor) void read(active.current.signal, currentPage.nextCursor); };
   const filtersApplied = sort !== baseSort || tags.length > 0 || minRating !== undefined;
+  function resetFilters() {
+    setTags([]);
+    setMinRating(undefined);
+    setBrowseSort(undefined);
+    setSearchSort(undefined);
+    setDefaultError('');
+    setDefaultNotice('');
+  }
   const filterSummary = [sortLabels[sort], minRating === undefined ? undefined : `${minRating}+ stars`, ...tags.map(templateTagLabel)]
     .filter(Boolean).join(' · ');
   const heading = favourites ? (rankedFavourites ? 'Most-used templates' : 'Favourited listings') : 'From the directory';
@@ -170,9 +180,9 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
       <FlatList data={currentPage?.items ?? []} keyExtractor={item => item.id}
         ItemSeparatorComponent={highlightList ? undefined : Divider} contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
-          <SearchField label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery}
+          <SearchField label="Search titles or @username" value={q} onChangeText={changeQuery}
             filter={{ label: `Filter and sort · ${filterSummary}`, summary: filterSummary,
-              active: minRating !== undefined || (favourites && filtersApplied), onPress: openFilters }} />
+              active: filtersApplied, onPress: openFilters }} />
           {currentPage?.authorTemplateCount !== undefined && <Text style={styles.body}>
             {`@${author} · ${currentPage.authorTemplateCount} ${currentPage.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', currentPage.authorStarSum ?? 0, currentPage.authorRatingCount ?? 0)}`}
           </Text>}
@@ -192,9 +202,10 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           return <>
             {highlightList && !position && index > 0 && followsPlainRow && <Divider />}
             <ListingCard summary={item} owner={owner} sessionId={sessionId} picker={picker} signal={signal}
-              podiumList={podiumList} showUses={sort === 'used'} position={position} compact={highlightList && !position}
-              discovery={!favourites} keepActionsVisible={favourites}
-              onUse={onUse} onAuthor={name => changeQuery('@' + name)}
+              podiumList={podiumList} showUses={sort === 'used'} position={position}
+              discovery={!favourites} favourites={favourites}
+              onUse={onUse} onAuthor={!favourites && author?.toLowerCase() === item.author?.toLowerCase()
+                ? undefined : name => router.push({ pathname: '/templates', params: { author: name, picker } })}
               onPortfolioChanged={() => void refreshPortfolio()}
               onUnavailable={() => {
                 setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
@@ -213,7 +224,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           : !error && !loading && !portfolioError && currentPage ? <View style={styles.card}>
             <Text style={styles.body}>{emptyMessage}</Text>
             {(filtersApplied || hasSearch) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
-              changeQuery(''); setTags([]); setBrowseSort(undefined); setMinRating(undefined);
+              changeQuery(''); resetFilters();
             }} />}
           </View> : undefined}
         ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
@@ -221,7 +232,9 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         } }} /> : loading ? <LoadingState message="Loading templates" />
           : !error && currentPage?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />
     </KeyboardLayout>
-    {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}>
+    {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}
+      titleAction={<Button label="Reset" accessibilityLabel="Reset filters and sort"
+        variant="ghost" disabled={!filtersApplied || savingDefault} onPress={resetFilters} />}>
       <Text accessibilityRole="header" style={styles.heading}>Sort by</Text>
       <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
         <RowGroup>{sorts.map(option => <ChoiceRow key={option} role="radio"
@@ -231,7 +244,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
       </View>
       <Text accessibilityLiveRegion="polite" style={styles.sortDescription}>{sortDescriptions[sort]}</Text>
       {!favourites && <Button label="Set as my default" variant="secondary" busy={savingDefault}
-        disabled={!preferenceReady || savingDefault || !isDefaultSort(sort)}
+        disabled={!preferenceReady || savingDefault || sort === savedSort || !isDefaultSort(sort)}
         onPress={() => { if (isDefaultSort(sort)) void saveDefault(sort); }} />}
       {defaultError && <Notice transient message={defaultError} />}
       {defaultNotice && <Notice message={defaultNotice} tone="success" />}

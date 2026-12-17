@@ -6,7 +6,7 @@ export type CardProps = {
   owner: string;
   picker?: string;
   onUse: (id: string) => void;
-  onAuthor: (name: string) => void;
+  onAuthor?: (name: string) => void;
 };
 
 export const sortLabels: Record<TemplateSort, string> = {

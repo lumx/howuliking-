@@ -3,7 +3,7 @@ import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import { PosterHalftone, Sticker } from '@/design-system/art';
 import { GalleryIcon, iconButtonSize, OptionsButton, useContentWidth } from '@/design-system/ui';
 import { TemplateThumbnail } from '@/features/templates/template-art';
-import { templateColors, radius, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
+import { templateColors, radius, spacing, themedStyles, typography } from '@/design-system/tokens';
 
 export const templatePositions = [1, 2, 3] as const;
 export type TemplatePosition = typeof templatePositions[number];
@@ -11,7 +11,7 @@ export type TemplatePosition = typeof templatePositions[number];
 type HighlightAction = { label: string; onPress: () => void };
 
 type HighlightProps = PropsWithChildren<{
-  position: TemplatePosition;
+  position?: TemplatePosition;
   template: ComponentProps<typeof TemplateThumbnail>['template'];
   title: string;
   detail: ReactNode;
@@ -31,13 +31,12 @@ const artworkSizes = { 1: 64, 2: 48, 3: undefined } as const;
 const { posterInk } = templateColors;
 const chevronSize = 16;
 
-export function templatePosterInk(position: TemplatePosition | undefined, useCount?: number) {
-  return position !== undefined && (position !== 3 || useCount !== undefined) ? posterInk : undefined;
+export function templatePosterInk(position?: TemplatePosition) {
+  return position === undefined ? undefined : posterInk;
 }
 
 export function TemplateHighlight({ position, template, title, detail, useCount, expanded, discovery = false, preview, children }: HighlightProps) {
   const styles = useStyles();
-  const colors = useColors();
   const { onLayout, textWidth } = useContentWidth();
   const compact = textWidth < 255;
   const options = preview?.options;
@@ -47,43 +46,41 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   const edgeChevron = Boolean(preview && (discovery || cornerAction));
   const inlineChevron = compact && !discovery && !preview;
   const trailingChevron = !libraryPreview && !inlineChevron && !edgeChevron;
-  const ink = templatePosterInk(position, useCount);
-  const palette = useCount === undefined ? libraryPaper : medals[position];
-  const rowStyle = position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
+  const palette = useCount === undefined || !position ? libraryPaper : medals[position];
+  const rowStyle = !position ? styles.personal : position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
   const chevron = <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'}
-    size={chevronSize} color={ink ?? colors.muted} />;
+    size={chevronSize} color={posterInk} />;
 
   const content = <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     onLayout={preview ? onLayout : undefined}
     style={[styles.content, position === 3 ? styles.thirdPadding : styles.bannerPadding,
       libraryPreview && styles.previewContent, edgeChevron && styles.withEdgeChevron]}>
     <View style={styles.copy}>
-      {useCount !== undefined && <View style={styles.labelRow}>
+      {position && useCount !== undefined && <View style={styles.labelRow}>
         <Sticker kind={medals[position].sticker} size={28} />
-        <Text style={[styles.useCount, ink && styles.posterText]}>
+        <Text style={styles.useCount}>
           {useCount.toLocaleString()} measured {useCount === 1 ? 'use' : 'uses'}
         </Text>
         {inlineChevron && chevron}
       </View>}
       <View style={styles.labelRow}>
-        <Text style={[styles.title, position === 1 ? styles.heroTitle : position === 2 && styles.bannerTitle,
-          ink && styles.posterText]}>{title}</Text>
+        <Text style={[styles.title, position === 1 ? styles.heroTitle : position === 2 && styles.bannerTitle]}>{title}</Text>
         {inlineChevron && useCount === undefined && chevron}
       </View>
-      {typeof detail === 'string' ? <Text style={[styles.detail, ink && styles.posterText]}>{detail}</Text> : detail}
+      {typeof detail === 'string' ? <Text style={styles.detail}>{detail}</Text> : detail}
       {children}
     </View>
     {(!compact || trailingChevron) && <View style={styles.trailing}>
-      {!compact && <TemplateThumbnail template={template} size={artworkSizes[position]}
-        backingColor={ink ? palette.thumbnail : undefined} />}
+      {!compact && <TemplateThumbnail template={template} size={position ? artworkSizes[position] : 40}
+        backingColor={palette.thumbnail} />}
       {trailingChevron && chevron}
     </View>}
   </View>;
 
   return <View onLayout={preview ? undefined : onLayout} style={[styles.row, rowStyle,
-    ink && styles.poster, ink && { backgroundColor: palette.paper, borderColor: palette.edge },
+    styles.poster, { backgroundColor: palette.paper, borderColor: palette.edge },
     cornerAction && position !== 1 && styles.rowWithCornerAction, libraryPreview && styles.libraryRow]}>
-    {ink && <PosterHalftone />}
+    <PosterHalftone />
     {preview ? <Pressable accessibilityRole="button" accessibilityLabel={preview.label}
       accessibilityHint={expanded ? 'Close preview' : 'Preview questions'} accessibilityState={{ expanded, disabled: preview.disabled }}
       onPress={preview.onPress} disabled={preview.disabled}
@@ -92,7 +89,10 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
       {(edgeChevron || (libraryPreview && !options)) && <View pointerEvents="none" style={styles.previewIndicator}>{chevron}</View>}
     </Pressable> : content}
     {cornerAction && <View style={styles.cornerAction}>{trailingAction}</View>}
-    {options && <OptionsButton {...options} color={ink} />}
+    {options && <View style={styles.options}>
+      <View pointerEvents="none" style={styles.optionsBacking} />
+      <OptionsButton {...options} color={posterInk} />
+    </View>}
   </View>;
 }
 
@@ -106,7 +106,7 @@ export function TemplatePreviewChevron({ expanded, color, onPress, disabled }: {
   </Pressable>;
 }
 
-const useStyles = themedStyles(colors => ({
+const useStyles = themedStyles(() => ({
   row: { width: '100%', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
   content: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   preview: { flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center' },
@@ -115,22 +115,24 @@ const useStyles = themedStyles(colors => ({
   rowWithCornerAction: { minHeight: iconButtonSize * 2 + chevronSize },
   cornerAction: { position: 'absolute', top: 0, end: 0, zIndex: 1 },
   pressed: { opacity: 0.7 },
+  options: { alignItems: 'center', justifyContent: 'center' },
+  optionsBacking: { position: 'absolute', width: 32, height: 32, borderRadius: 16, backgroundColor: libraryPaper.thumbnail },
   libraryRow: { paddingEnd: spacing.xs },
   bannerPadding: { padding: 12 },
   thirdPadding: { paddingVertical: spacing.xs, paddingHorizontal: spacing.sm },
   previewContent: { paddingEnd: 0 },
   withEdgeChevron: { paddingEnd: spacing.xs },
   poster: { borderRadius: radius.surface, borderWidth: 1 },
+  personal: { minHeight: 80 },
   first: { minHeight: 128 },
   second: { minHeight: 96 },
-  third: { minHeight: 64, borderRadius: 2 },
+  third: { minHeight: 64 },
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  useCount: { ...typography.caption, color: colors.muted, fontWeight: '700', flex: 1 },
+  useCount: { ...typography.caption, color: posterInk, fontWeight: '700', flex: 1 },
   copy: { minWidth: 0, flex: 1, gap: spacing.xs },
-  title: { ...typography.item, color: colors.ink, flex: 1 },
+  title: { ...typography.item, color: posterInk, flex: 1 },
   heroTitle: { ...typography.heading, fontWeight: '800' },
   bannerTitle: { ...typography.section },
-  detail: { ...typography.caption, color: colors.muted },
-  posterText: { color: posterInk },
+  detail: { ...typography.caption, color: posterInk },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
 }));
