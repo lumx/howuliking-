@@ -4,7 +4,6 @@ import { BackHandler, Platform, type TextInput } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { useRouter, useLocalSearchParams, useFocusEffect, useNavigation, useCanGoBack, type NativeStackNavigationProp } from 'expo-router';
 import { templateRow as mapTemplate, useDirectory } from '@/use-directory';
-import { isFeaturedStarter } from '@/features/templates/template-art';
 import { accessDenialStatus } from '@/api-errors';
 import { phoneTemplate, sameSnapshot } from '@/features/templates/phone-templates';
 import { readRoundDraft } from '@/features/rounds/round-draft';
@@ -51,8 +50,10 @@ export function useTemplateLibrary() {
       if (params.editPhone) {
         const source = phoneTemplate(owner, params.editPhone);
         if (source) startEdit(source);
+        else setError('This copy is no longer on this phone.');
       } else void readRoundDraft(owner).then(async value => {
-        if (!current() || !value) return;
+        if (!current()) return;
+        if (!value) { setError('This round draft is no longer available.'); return; }
         const selected = value.selectedTemplateId;
         let original: TemplateRow | undefined;
         if (selected?.startsWith('phone-')) original = phoneTemplate(owner, selected);
@@ -63,6 +64,7 @@ export function useTemplateLibrary() {
         if (!current()) return;
         editorStarted.current = true;
         if (original?.borrowed) {
+          setShowDetails(Boolean(original.description || original.tagIds?.length));
           setDraft({ ...emptyDraft, original, questions: value.questions, title: original.title,
             description: original.description ?? '', tags: original.tagIds ?? [] });
         } else setDraft({ ...emptyDraft, questions: value.questions, title: value.title, sourceId: value.templateOriginId ?? value.sourceEditionId });
@@ -72,14 +74,14 @@ export function useTemplateLibrary() {
   }, [owner, sessionId, demoMode, params.editPhone, params.fromDraft]));
   const items = useMemo<TemplateRow[]>(() => {
     if (!rowsReady) return [];
-    if (demoMode) return demoTemplates.filter(t => [t.title, ...t.questions.map(q => q.prompt)].join(' ').toLowerCase().includes(search.toLowerCase()))
-      .map(t => ({ ...t, builtIn: t.id.startsWith('t-') }));
-    const online = page.items.map(mapTemplate);
+    const needle = search.trim().toLowerCase();
+    const matchesSearch = (t: Pick<TemplateRow, 'title' | 'questions'>) => t.title.toLowerCase().includes(needle)
+      || t.questions.some(q => q.prompt.toLowerCase().includes(needle));
+    if (demoMode) return demoTemplates.filter(matchesSearch).map(t => ({ ...t, builtIn: false, phone: true }));
+    const online = page.items.filter(item => !item.builtIn).map(mapTemplate);
     const borrowed = new Map(online.filter(t => t.borrowed && t.sourceId).map(t => [t.sourceId, t]));
     const merged = new Set<string>();
-    const needle = search.trim().toLowerCase();
-    const matches = needle ? local.filter(t => t.title.toLowerCase().includes(needle)
-      || t.questions.some(q => q.prompt.toLowerCase().includes(needle))) : local;
+    const matches = needle ? local.filter(matchesSearch) : local;
     const phone = matches.map(t => {
       const copy = t.borrowed && t.sourceId ? borrowed.get(t.sourceId) : undefined;
       if (!copy || !sameSnapshot(t, copy)) return t;
@@ -103,8 +105,8 @@ export function useTemplateLibrary() {
   const editorFocus = useRef<QuestionEditorFocus>(null);
   const editingTemplate = Boolean(draft);
   const [selecting, setSelecting] = useState(false);
-  const [selectionAttempted, setSelectionAttempted] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selectedIds, setSelected] = useState<string[]>([]);
+  const selected = items.filter(item => selectedIds.includes(item.id));
   const [previewState, setPreviewState] = useState<PreviewState>();
   const previewRequest = useRef<AbortController | undefined>(undefined);
   const [managedId, setManagedId] = useState<string>();
@@ -124,7 +126,6 @@ export function useTemplateLibrary() {
   }, []));
 
   const endSelection = useCallback(() => {
-    setSelectionAttempted(false);
     setSelecting(false);
     setSelected([]);
     setError(undefined);
@@ -143,15 +144,6 @@ export function useTemplateLibrary() {
     });
     return () => back.remove();
   }, [editingTemplate, selecting, endSelection]));
-
-  const sections = useMemo(() => {
-    const personal = items.filter(item => !item.builtIn);
-    const starters = selecting ? [] : items.filter(item => item.builtIn);
-    return [
-      { key: 'personal', data: personal },
-      { key: 'starters', data: [...starters.filter(item => isFeaturedStarter(item.id)), ...starters.filter(item => !isFeaturedStarter(item.id))] },
-    ].filter(({ data }) => data.length);
-  }, [items, selecting]);
 
   function startNew() {
     editorStarted.current = true;
@@ -180,10 +172,10 @@ export function useTemplateLibrary() {
     setTab, rowsReady, page, setLocal, unreadable, phoneRead, owner, reloadPhone, loading,
     loadError, busy, saving, setSaving, error, setError, notice, setNotice, attemptRef, draft,
     setDraft, showErrors, setShowErrors, showDetails, setShowDetails, nameInput,
-    descriptionInput, editorFocus, selecting, setSelecting, selectionAttempted,
-    setSelectionAttempted, selected, setSelected, previewState, setPreviewState,
+    descriptionInput, editorFocus, selecting, setSelecting, selectedIds,
+    selected, setSelected, previewState, setPreviewState,
     previewRequest, setManagedId, libraryDialog, setLibraryDialog, preview, managed,
-    deleteItem, deleteLabel, endSelection, sections, startNew, startEdit,
+    deleteItem, deleteLabel, endSelection, items, startNew, startEdit,
   };
 }
 

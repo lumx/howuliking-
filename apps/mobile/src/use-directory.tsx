@@ -72,7 +72,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
           : kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: Boolean(memberIds?.includes(p.id)) }))
           .filter(person => !membersOnly || person.groupMember)
           : kind === 'groups' ? groups.map(g => ({ ...g, memberCount: g.members.length }))
-          : kind === 'templates' ? templates.map(t => ({ ...t, editRevision: t.editRevision ?? 1, tagIds: new Set(t.tagIds), shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: t.id.startsWith('t-') }))
+          : kind === 'templates' ? templates.map(t => ({ ...t, editRevision: t.editRevision ?? 1, tagIds: new Set(t.tagIds), shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: false }))
           : [];
         return { items: kind === 'people' ? items : items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
       }

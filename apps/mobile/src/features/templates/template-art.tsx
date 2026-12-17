@@ -3,18 +3,6 @@ import { PosterHalftone, Sticker, type StickerKind } from '@/design-system/art';
 import { GalleryIcon, TopicIcon } from '@/design-system/ui';
 import { radius, spacing, templateColors, typography, useColors } from '@/design-system/tokens';
 
-const karaokeId = '3ab566dd-2267-4b81-8cc6-324241ac64ab';
-const demoKaraokeId = 't-1';
-const featuredStarterIds = new Set([karaokeId, demoKaraokeId]);
-
-const starterArt = new Map<string, StickerKind>([
-  [karaokeId, 'tape'],
-  ['6986dde7-62c6-4560-8431-67f2d9eaecf6', 'dice'],
-  ['dbb933f2-8ba9-4a3b-9658-2ac04609c566', 'pizza'],
-  ['b3020e5b-1262-4105-b1f0-2a75ec4b6b3d', 'brunch-sticker'],
-  [demoKaraokeId, 'tape'],
-  ['t-2', 'pizza'],
-]);
 const topicArt = new Map<string, StickerKind>([
   ['karaoke', 'tape'],
   ['music', 'tape'],
@@ -29,17 +17,9 @@ const stickerPaper = '#FFFCF0';
 
 type TemplateIdentity = { id: string; sourceId?: string; tagIds?: readonly string[] };
 
-export function isFeaturedStarter(id: string) {
-  return featuredStarterIds.has(id);
-}
-
-function artworkFor({ id, sourceId, tagIds }: TemplateIdentity): { kind: StickerKind; topic?: string } {
+function artworkFor({ tagIds }: TemplateIdentity): { kind: StickerKind; topic?: string } {
   const topic = tagIds?.[0];
-  const starter = starterArt.get(id);
-  if (starter) return { kind: starter };
-  if (topic) return { kind: topicArt.get(topic) ?? 'topic-sticker', topic };
-  const source = sourceId ? starterArt.get(sourceId) : undefined;
-  return { kind: source ?? 'question-cards' };
+  return topic ? { kind: topicArt.get(topic) ?? 'topic-sticker', topic } : { kind: 'question-cards' };
 }
 
 export function TemplateThumbnail({ template, size = 32, backingColor }: {

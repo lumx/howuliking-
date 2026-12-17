@@ -19,6 +19,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class TemplateEditionApiTest extends AppFlowFixture {
     @Test
+    void personalLibraryExcludesStarterAndOtherAccountsTemplates() throws Exception {
+        UUID owner = profile("libraryowner");
+        UUID viewer = profile("libraryviewer");
+        String id = field(performJson(post("/v1/templates").with(as(owner)),
+                Map.of("name", "My template", "questions", List.of("First question")))
+                .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(get("/v1/templates/page").with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(id));
+        http.perform(get("/v1/templates/page").with(as(viewer))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
     void templateCreationAndEditingRejectVisuallyBlankText() throws Exception {
         UUID owner = profile("templateblank");
         var valid = Map.of("name", "My template", "questions", List.of("First question"));

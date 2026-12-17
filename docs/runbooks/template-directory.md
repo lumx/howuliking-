@@ -1,5 +1,11 @@
 # Template sharing and discovery
 
+## My templates
+
+The personal library and the round picker use the same list. `GET /v1/templates/page` searches the signed-in owner’s titles and prompts. The app adds that account’s phone copies and hides built-in starters returned by older servers. A new account can have an empty library. The editable **Overall** question belongs to the round draft.
+
+Search by a word in a question to see the matching prompt under the title. Open the card to review all questions and tags. Use **Select** to manage several results. When a saved phone copy matches its private online copy, they appear together. **Remove phone copy** leaves the online copy available. Deleting a shared edition closes its links. Existing rounds keep their questions.
+
 ## Saving, sharing and attribution
 
 | Choice | Who can open it | What is stored |
@@ -9,7 +15,7 @@
 | Link access | Signed-in people with the active link, subject to blocks and moderation | A share token. Existing shared templates keep this visibility on upgrade. |
 | Public directory | Eligible signed-in people, through search or a link | A listed edition with a short description, named author, ordered questions and public statistics. |
 
-Saving an unchanged template preserves its author and labels it as a saved copy. Using it fills the round editor and asks before replacing existing questions. Sending the round still requires the host to choose a photo and audience. Public links and native share messages carry no question text or template title outside the app.
+Saving an unchanged template preserves its author and labels it as a saved copy. Using it replaces an untouched **Overall** immediately and asks before replacing custom questions. Sending the round still requires the host to choose a photo and audience. Public links and native share messages carry no question text or template title outside the app.
 
 Customization produces an independent edition. Each edition has at most one immediate source. Public detail resolves a single title and link when that source is currently listed and visible to the caller. An edition can itself be the source of later editions. Discovery never walks a chain. Deleting a parent clears the reference and preserves descendants. Unlisting, blocking or a moderation action hides inaccessible credit. A previously listed edition retains its first-listing date and cannot change its ordered questions in place.
 
@@ -17,11 +23,13 @@ Customization produces an independent edition. Each edition has at most one imme
 
 Discover opens on **Most used** by default. In **Filter and sort**, the selected sort's description appears between the sort choices and **Set as my default**. Choose **Newest**, **Top rated**, or **Most used**, then tap the button to save that order for your account on this device. The app confirms the save and marks your default. Changing the sort without saving applies to the current visit. A title search starts with **Best match**. An author search starts with **Newest**. Clearing search restores the browsing sort. In Discover and Favourites, tags and **Minimum rating** apply to the current visit. The minimum uses the one-decimal average shown on the card and excludes unrated listings. Discover uses the same podium and compact rows for every sort, search and filter. The first three results show their positions in the current order. Every result shows its measured use count, including zero.
 
+**Reset** clears tags, minimum rating and temporary sort choices while keeping the query and saved default. **Clear search and filters** also removes the query. In an expanded listing, **More by this creator** opens Discover at the creator’s handle without the previous filters. On a shared template, tap the handle above the questions.
+
 Title search applies the same word boundaries to titles and queries before using PostgreSQL’s simple text configuration. For example, `AC/DC` matches the words `ac dc`. All words must match, with a prefix allowed on the final word. Best match places exact titles first, then ordered phrases, then remaining matches. For an empty query, the API resolves Best match to Newest. An exact case-insensitive `@username` opens an author portfolio. Tags, favourites and sort order can narrow either view. The tag picker groups tags by company, food and drink, games and entertainment, occasion, setting, sports and fitness, and time of day. An edition can have zero to three tags in any combination. Additional selections narrow results. Retired tags stay on existing editions until removed.
 
 | Display or sort | Definition |
 | --- | --- |
-| Stars | Discover and Favourites cards show a star and the average on the author and question-count line. A template with no ratings shows a star and **0**. Open a card and tap the author’s handle to search their listings. **Rate template** on a listing opens its preview, with **Your rating** below the questions and template actions. Shared listings offer the same rating control. **Save to phone to rate** saves the copy and confirms the save with the server. If confirmation fails, the preview keeps the copy and offers **Retry sync**. A signed-in saver may set, replace or remove one rating per listed edition. Saved copies link to the original listing while it is available. The author cannot rate their own work. |
+| Stars | Discover and Favourites cards show a star and the average on the author and question-count line. A listing with no ratings shows **Unrated**. Its measured use count can still be zero. **Rate template** on a listing opens its preview, with **Your rating** below the questions and template actions. Shared listings offer the same rating control. **Save to phone to rate** saves the copy and confirms the save with the server. If confirmation fails, the preview keeps the copy and offers **Retry sync**. A signed-in saver may set, replace or remove one rating per listed edition. Saved copies link to the original listing while it is available. The author cannot rate their own work. |
 | Author stars | Sum of stars divided by number of ratings across that author's visible listings. An author receives no separate review. Edition count and number of ratings accompany the average. |
 | Top rated | Rated listings sorted by a weighted mean with five prior votes at the catalog mean. A listing is eligible as soon as its first rating is committed. Averages and counts update immediately. Cached scores become eligible for refresh 15 minutes after the last refresh completes. |
 | Newest | First date listed, then edition ID. Editing or relisting preserves the original date. |
@@ -61,7 +69,8 @@ Flyway V67 indexes listed editions with a stored rating balance and buckets with
 3. On both mobile platforms, follow a share link while signed out, sign in, save a copy, expand the questions, rate it, customize it and return to the round editor. Reopen the private phone copy after relaunch. Check account switching, large text and screen-reader actions.
 4. For an expected catalog size, measure the authenticated API against disposable PostgreSQL. Exercise broad and selective title prefixes, two-tag intersections, author portfolios, all sort choices, and a continuation page. Use `EXPLAIN (ANALYZE, BUFFERS)` on representative queries with current statistics before adding another index.
 5. Drain template traffic from earlier API instances before applying V41 on the primary. Resume traffic on the updated API after Flyway completes. A V40 API reads only the stored balances and accepts unversioned edits. Older handlers expose shared questions before sign-in and allow in-place edits to listed questions. Existing links remain link-only until their author lists them. Keep product measurement governed by the existing collection setting and grant. Restore use totals as described in the [analytics runbook](umami.md).
-6. With a catalog without measured uses, verify that Discover shows zero-use counts. Switch among all sorts and apply a tag. Verify the three ranks and counts in server order, including the compact rows below the podium. Check the sort choices with a title search, an author search and a saved default. Open a starter from **My templates** and use its questions in a new draft.
+6. With a catalog without measured uses, verify that Discover shows zero-use counts. Switch among all sorts and apply a tag. Verify the three ranks and counts in server order, including the compact rows below the podium. Check the sort choices with a title search, an author search and a saved default. Reset the filters and verify the query stays in place.
+7. With a fresh account, verify **My templates** is empty. Save a template, find it by a word unique to a prompt and use it in a fresh draft. Repeat with edited questions and cancel replacement. Verify the edits survive. Switch accounts and check that the first account’s phone and private online copies are absent.
 
 ### Workstation measurement
 

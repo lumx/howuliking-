@@ -1,7 +1,7 @@
 import { offlineMessage } from '@/load-feedback';
 import { useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
-import { demoGroups, demoPeople, demoRoundResults, demoTemplates, seedDemoRounds } from '@/demo-data';
+import { demoGroups, demoPeople, demoRoundResults, seedDemoRounds } from '@/demo-data';
 import { spacing } from '@/design-system/tokens';
 import { Wordmark, type BannerSection } from '@/design-system/art';
 import {
@@ -22,7 +22,11 @@ const banners: Record<Scene, BannerSection | undefined> = {
   templates: 'templates', friends: 'friends', groups: 'groups', activity: 'activity', profile: 'profile',
   notifications: 'alerts', settings: 'settings', offline: 'round',
 };
-const [{ round }, , hosted] = seedDemoRounds(Date.UTC(2026, 0, 15));
+const examples = seedDemoRounds(Date.UTC(2026, 0, 15));
+const [{ round }, , hosted] = examples;
+const sampleTemplates = examples.map(({ round: { id, title, questions } }) => ({
+  id, title, questions: questions.map(({ id, label }, position) => ({ id, prompt: label, position })), builtIn: false, phone: true,
+}));
 const { summary } = demoRoundResults(hosted);
 const artwork = require('../store/artwork/review-karaoke.jpg');
 const styles = StyleSheet.create({
@@ -49,7 +53,7 @@ function ExampleContent({ scene, open }: { scene: Scene; open: Open }) {
   const [title, setTitle] = useState(round.title);
   const [scores, setScores] = useState<Record<string, number>>({});
   const [reviewing, setReviewing] = useState(false);
-  const [template, setTemplate] = useState(demoTemplates[0]);
+  const [template, setTemplate] = useState(sampleTemplates[0]);
   const filtered = demoPeople.filter(person => person.displayName.toLowerCase().includes(query.trim().toLowerCase()));
   switch (scene) {
     case 'home':
@@ -98,8 +102,8 @@ function ExampleContent({ scene, open }: { scene: Scene; open: Open }) {
       </>;
     case 'templates':
       return <>
-        <SectionHeading title="Starter templates" />
-        {demoTemplates.map(item => <TemplateCard key={item.id} item={{ ...item, builtIn: true }}
+        <SectionHeading title="My templates" />
+        {sampleTemplates.map(item => <TemplateCard key={item.id} item={item}
           onPreview={() => { setTemplate(item); setReviewing(true); }} onManage={() => setTemplate(item)} />)}
         {reviewing && <Dialog title={template.title} message={template.questions.map(q => q.prompt).join('\n')}
           closeLabel="Close preview" onClose={() => setReviewing(false)} />}

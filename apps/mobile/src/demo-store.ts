@@ -1,5 +1,5 @@
 import type { Group, Person, Template } from './api';
-import { demoGroups, demoTemplates, seedDemoRounds, type DemoRoundEntry } from './demo-data.ts';
+import { demoGroups, seedDemoRounds, type DemoRoundEntry } from './demo-data.ts';
 
 const storageKey = 'hul-demo-data';
 export const initialDemoPreferences = { friendActivity: true, roundInvites: true, roundUpdates: true };
@@ -35,7 +35,8 @@ function readData(raw: string): DemoData {
     ...data,
     version: 1,
     groups: data.groups,
-    templates: data.templates,
+    // Older demo snapshots included five read-only starters alongside personal UUIDs.
+    templates: data.templates.filter(item => !/^t-[1-5]$/.test(item.id)),
     notificationPreferences: data.notificationPreferences,
     rounds: data.rounds.map(({ round, ballots, ownBallot, ...entry }) => ({
       ...entry,
@@ -66,7 +67,7 @@ export function createDemoStore(storage: Storage) {
     if (data) return data;
     const raw = await storage.getItem(storageKey);
     const next = raw === null ? {
-      version: 1 as const, rounds: seedDemoRounds(), groups: demoGroups, templates: demoTemplates,
+      version: 1 as const, rounds: seedDemoRounds(), groups: demoGroups, templates: [],
       notificationPreferences: initialDemoPreferences,
     } : readData(raw);
     if (raw === null) await storage.setItem(storageKey, JSON.stringify(next));

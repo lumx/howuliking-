@@ -81,6 +81,10 @@
 .gallery .visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .template-highlight{position:relative;display:flex;align-items:center;gap:8px;width:100%;margin:7px 0;padding:12px;
   min-height:64px;text-align:left;background:transparent;color:var(--ink);border:0}
+.personal-card{margin:8px 0;min-height:80px}
+.personal-card .template-highlight,.personal-card .template-heart{color:#211e28}
+.personal-card .template-highlight{margin:0;padding-inline-end:0}
+.personal-card .highlight-art{width:40px;height:40px}
 .template-highlight[data-position="1"]{min-height:128px}
 .template-highlight[data-position="2"]{min-height:96px}
 .template-paper{position:relative;isolation:isolate;overflow:hidden;border:1px solid var(--template-edge);border-radius:12px;
@@ -123,6 +127,7 @@
 .directory-card .template-listing:has(.directory-chevron){gap:0}
 .directory-card .directory-meta,.directory-card .directory-rating{display:flex;align-items:center;gap:4px}
 .directory-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.directory-card .directory-meta{flex-wrap:wrap;column-gap:8px}
 .directory-rating .ico{width:14px;height:14px;fill:currentColor}
 .directory-card .directory-rate-action{color:var(--ink);font-weight:700}
 .directory-card .template-paper :is(.template-highlight,.directory-chevron,.directory-rate-action,.template-heart){color:#211e28}

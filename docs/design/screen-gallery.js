@@ -45,7 +45,7 @@ const journeys = [
     ['deleteAccount','Delete account','Review the consequence and leave through Keep account.']]},
   {name:'Profile & templates',start:['profile','templates','activity'],screens:[
     ['profile','Profile','Find a vote you cast or reopen a set of prompts.'],
-    ['templates','Templates','Use an illustrated starter, preview a directory listing or create a question set.'],
+    ['templates','Templates','Preview a saved template, browse the directory or create a question set.'],
     ['discover','Discover templates','Choose Rate template on a listing or filter the directory by minimum rating.'],
     ['activity','Voting history','Open your private saved ballot, then return to the history list.'],
     ['newTemplate','New template','Name your question set, edit its prompts and choose where to save it.'],
@@ -102,10 +102,9 @@ function glyphBanner(label,glyph){return '<div class="bulletin destination-banne
 const templateMedals=['gold-medal','silver-medal','bronze-medal'];
 function templateHighlight(pack,position,action,detail,attrs="",ranking){
  const metadata=(ranking?[detail,questionCount(pack)]:[questionCount(pack),detail]).filter(Boolean).join(' · ');
- const paper=!ranking&&position!==3?' template-paper':'';
- return '<button class="template-highlight'+paper+'" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
+ return '<button class="template-highlight" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
    (ranking?.uses?'<small class="highlight-rank"><span class="visually-hidden">Rank '+position+', </span>'+sticker(templateMedals[position-1])+
-    '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong>'+(ranking?.metadata??(ranking?'<small>'+esc(metadata)+'</small>':templateSamples(pack,detail)))+
+    '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong>'+(ranking?.metadata??'<small>'+esc(metadata)+'</small>')+
    (ranking?.rateCue??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
    (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':icon('chev'))+'</button>';
 }
@@ -120,7 +119,10 @@ const directorySorts=['Best match','Newest','Top rated','Most used'];
 const directoryMinimumRatings=[1,1.5,2,2.5,3,3.5,4,4.5,5];
 const currentTemplateSort=v=>v.query.trim()?(v.searchSort??(v.query.trim().startsWith('@')?1:0)):v.tab===2?v.favouriteSort:(v.discoverSort??v.defaultDirectorySort);
 const directoryFilterSummary=v=>[directorySorts[currentTemplateSort(v)],v.directoryMinRating&&v.directoryMinRating+'+ stars',...v.directoryTags].filter(Boolean).join(' · ');
-const directoryFilterActive=v=>Boolean(v.directoryMinRating)||(v.tab===2&&(v.directoryTags.length>0||currentTemplateSort(v)!==(v.query.trim()&&!v.query.trim().startsWith('@')?0:1)));
+const directoryFilterActive=v=>{
+ const query=v.query.trim(), base=query?(query.startsWith('@')?1:0):v.tab===2?1:v.defaultDirectorySort;
+ return Boolean(v.directoryMinRating)||v.directoryTags.length>0||currentTemplateSort(v)!==base;
+};
 const directoryTagGroups=[['Activity',['Brunch','Cooking','Food','Games']],['Company',['Friends']]];
 function directoryStats(v,p){
  const mine=v.directoryRatings.get(p.id), count=(p.ratingCount??0)+Number(Boolean(mine));
@@ -158,22 +160,22 @@ function galleryDirectory(v,q){
   const position=favouriteLeaders.length?favouriteLeaders.indexOf(p):i;
   const rank=position>=0&&position<3&&(!favourites||!q)?position+1:undefined;
   const medal=rank&&(!favourites||favouriteLeaders.length)?rank:undefined;
-  const paper=rank&&(rank!==3||medal)?' template-paper':'';
+  const paper=rank?' template-paper':'';
   const uses=p.uses+' measured '+(p.uses===1?'use':'uses');
   const showUses=!favourites||sort===3;
   const open=v.directoryPreview===p.id, attrs='aria-expanded="'+open+'"', action='previewDirectory-'+p.id;
   const heart=favouriteButton(p.id===v.personalTemplate?.id?v.ownFavourite:v.directoryFavourites.has(p.id),
    p.id===v.personalTemplate?.id?'toggleOwnFavourite':'favouriteDirectory-'+p.id);
   const {count,average}=directoryStats(v,p);
-  const metadata='<small class="directory-meta">'+(p.author?'<span class="directory-author">@'+esc(p.author)+'</span> · ':'')+
-   '<span>'+questionCount(p)+' ·</span><span class="directory-rating" aria-label="'+(count?'Template rating '+average.toFixed(1)+' out of 5':'No template ratings yet')+'">'+
-   icon('star')+(count?average.toFixed(1):'0')+'</span></small>';
+  const metadata='<small class="directory-meta">'+(p.author?'<span class="directory-author">@'+esc(p.author)+'</span>':'')+
+   '<span>'+questionCount(p)+'</span><span class="directory-rating" aria-label="'+(count?'Template rating '+average.toFixed(1)+' out of 5':'No template ratings yet')+'">'+
+   (count?icon('star')+average.toFixed(1):'Unrated')+'</span></small>';
   const rateAction=open?'':favourites?'View questions':p.id===v.personalTemplate?.id?'':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
   const rateCue=rateAction?'<small class="directory-rate-action">'+rateAction+'</small>':'';
   const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong>'+
    metadata+(showUses?'<small>'+uses+'</small>':'')+rateCue+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
   const chevron=rank?'':button(icon(open?'up':'chev'),action,'directory-chevron','tabindex="-1" aria-hidden="true"');
-  const authorLink=p.author?button('@'+esc(p.author),'searchDirectoryAuthor-'+esc(p.author),'ghost'):'';
+  const authorLink=p.author&&(favourites||q!=='@'+p.author)?button('More by this creator','searchDirectoryAuthor-'+esc(p.author),'ghost'):'';
   return '<article class="directory-card'+(rank?'':' plain-row')+'"><div class="template-listing'+paper+'" '+
    (rank?'data-rank="'+rank+'" ':'')+(medal?'data-medal="'+medal+'"':'')+'>'+
    (rank?templateHighlight(p,rank,action,p.author?'@'+p.author:'',attrs,{
@@ -201,12 +203,12 @@ function templateSortDialog(v){
  const sort=currentTemplateSort(v),descriptions=['Exact title matches come first. Available only for title searches.','Shows the most recently listed templates first.',
   'Ranks rated templates by their average and number of ratings.','Shows templates with the most measured round uses first.'];
  return '<div class="template-overlay"><div class="template-dialog directory-filter-dialog" role="dialog" aria-modal="true" aria-label="Filter and sort">'+
-  '<header><h3>Filter and sort</h3></header><div class="directory-filter-body"><h4>Sort by</h4><div class="choice-list">'+directorySorts.map((label,i)=>
+  '<header class="spaced"><h3>Filter and sort</h3>'+button('Reset','resetDirectoryFilters','ghost',directoryFilterActive(v)?'':'disabled')+'</header><div class="directory-filter-body"><h4>Sort by</h4><div class="choice-list">'+directorySorts.map((label,i)=>
    '<label class="pick"><span>'+label+(v.tab!==2&&i===v.defaultDirectorySort?' · Default':'')+
    (i===0?'<small class="sub">Available for title searches.</small>':'')+'</span><input type="radio" name="directory-sort-'+v.key+'" data-template-sort="'+i+'" '+
    (sort===i?'checked ':'')+(!i&&(!v.query.trim()||v.query.trim().startsWith('@'))?'disabled':'')+'></label>').join('')+'</div>'+
   '<p class="sub directory-sort-description">'+descriptions[sort]+'</p>'+
-  (v.tab===2?'':button('Set as my default','saveDirectoryDefault','secondary',sort?'':'disabled'))+
+  (v.tab===2?'':button('Set as my default','saveDirectoryDefault','secondary',sort&&sort!==v.defaultDirectorySort?'':'disabled'))+
   '<section class="directory-tag-section">'+filterHeading('Minimum rating',ratingChoice(0))+
   '<div class="mock-tags rating-options">'+directoryMinimumRatings.map(ratingChoice).join('')+'</div></section>'+
   '<section class="directory-tag-section"><div class="spaced"><h4>Filter by tag</h4><span class="sub">'+v.directoryTags.length+' of 3 selected</span></div>'+
@@ -386,7 +388,7 @@ function requests(v){
 const storageOptions=[['On this phone','On this phone'],['Private online','Private online'],['Anyone signed in with the link','Link access'],['Public directory','Listed publicly']];
 const sampleEditTemplate={id:'personal-template',title:'Dinner with friends',prompts:['Flavor','Would order again'],
  storage:'Listed publicly',description:'Questions for a meal with friends.',tags:['food','friends']};
-const templateGroup=(label,content)=>'<section class="template-form-section"><h3>'+label+'</h3>'+content+'</section>';
+const templateGroup=(label,content)=>'<section class="template-form-section">'+(label?'<h3>'+label+'</h3>':'')+content+'</section>';
 function loadTemplateDraft(v,original){
  v.templateName=original?.title??'';v.templateQuestions=original?[...original.prompts]:[''];v.templateDest=original?storageOptions.findIndex(([,storage])=>storage===original.storage):0;
  v.templateDescription=original?.description??'';v.templateTags=[...(original?.tags??[])];
@@ -403,8 +405,8 @@ function templateEditor(v){
  return glyphBanner(editing?'Edit template':'New template','sheets')+'<div class="template-form">'+formField(v,'Name (required)',v.templateName,'templateName')+
   templateGroup('Questions','<div>'+questionFields(v,'templateQ',v.templateQuestions)+button(icon('plus')+'Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+'</div>')+
   templateGroup('Save location and visibility','<div class="choice-list">'+rows+'</div>'+(editing&&v.personalTemplate.storage==='Listed publicly'?'<p class="sub">Changing the questions creates a new edition with its own ratings.</p>':''))+
-  templateGroup('Description and tags',((listed||v.showTemplateDetails)?'<div class="template-metadata">'+detailFields+'</div>':'')+
-   (listed?'':button(v.showTemplateDetails?'Hide description and tags':icon('plus')+'Add description or tags','toggleTemplateDetails',v.showTemplateDetails?'ghost':'secondary')))+
+  templateGroup(listed||v.showTemplateDetails?'Description and tags':'',((listed||v.showTemplateDetails)?'<div class="template-metadata">'+detailFields+'</div>':'')+
+   (listed?'':button(v.showTemplateDetails?'Hide description and tags':v.templateDescription.trim()||v.templateTags.length?'Show description and tags':icon('plus')+'Add description or tags','toggleTemplateDetails',v.showTemplateDetails?'ghost':'secondary')))+
   '<div class="form-actions">'+button(icon('check')+(listed?'Save to public directory':'Save template'),'saveTemplate')+'</div></div>';
 }
 function savedTemplate(v){
@@ -413,7 +415,7 @@ function savedTemplate(v){
   templateGroup('Rating','<p class="sub">Original template · '+esc(t.title)+'</p>'+
    button(icon('star')+'Rate original template','rateOriginalDirectory','secondary'))+
   button('Use template','useSaved');
- return (v.justSavedTemplate?notice('Template saved.'):'')+cover(t)+'<div class="template-listing"><p class="sub">'+t.storage+'</p>'+
+ return cover(t)+'<div class="template-listing"><p class="sub">'+t.storage+'</p>'+
   (t.storage==='Listed publicly'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</div>'+templateQuestions(t)+
   button('Use template','useSaved')+button(icon('edit')+'Edit template','editSavedTemplate','secondary');
 }
@@ -422,7 +424,9 @@ function templateOptions(v){
  return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Template options">'+
   '<header><h3>'+esc(confirmation?'Delete template?':t.title)+'</h3>'+
   (!confirmation&&t.storage==='Listed publicly'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</header>'+
-  (confirmation?'<p class="sub">“'+esc(t.title)+'” will be removed from your templates.</p>':
+  (confirmation?'<p class="sub">“'+esc(t.title)+'” · '+esc(t.storage)+'</p>'+
+    (t.storage==='Listed publicly'||t.storage==='Link access'?'<p class="sub">Public links to deleted templates will stop working.</p>':'')+
+    '<p class="sub">Existing rounds keep their questions.</p>':
    button(icon('edit')+'Edit template','editSavedTemplate')+
    (t.storage==='Listed publicly'||t.storage==='Link access'?button(icon('share')+'Share link','shareTemplate','secondary')+
     button(icon('hidden')+'Unpublish template','unpublishTemplate','secondary'):'')+
@@ -528,7 +532,9 @@ function galleryScreen(v,s){
  case 'savedTemplate':return savedTemplate(v);
  case 'sharedQuestions':{
   const p=v.sharedDirectoryTemplate??directoryExamples[0];
-  return title('Shared template')+cover(p)+(p.author?'<p class="sub">@'+esc(p.author)+'</p>':'')+
+  return title('Shared template')+cover(p)+'<div class="spaced">'+
+   (p.author?button('@'+esc(p.author),'searchDirectoryAuthor-'+esc(p.author),'ghost'):'')+
+   favouriteButton(v.directoryFavourites.has(p.id),'favouriteDirectory-'+p.id)+'</div>'+
    '<p class="sub directory-rating">'+directoryRating(v,p)+'</p>'+templateQuestions(p)+directoryPreviewActions(v,p)+directoryRatingSection(v,p);
  }
  case 'pendingSend':return title('Delivery unconfirmed')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('We couldn’t confirm whether your round was sent.')+button('Check delivery','checkSend');
@@ -735,8 +741,9 @@ function galleryAction(v,action){
    v.directoryPreview=null;render(v);
    v.el.querySelector('[data-act="'+action+'"]')?.focus();return true;
  }
- if(action==='clearDirectoryFilters'){
-   v.query='';v.directoryTags=[];v.directoryMinRating=undefined;v.directoryPreview=null;
+ if(action==='clearDirectoryFilters'||action==='resetDirectoryFilters'){
+   if(action==='clearDirectoryFilters')v.query='';
+   v.directoryTags=[];v.directoryMinRating=undefined;v.directoryPreview=null;
    v.discoverSort=undefined;v.favouriteSort=1;v.searchSort=undefined;render(v);return true;
  }
  if(action.startsWith('directoryTag-')){
@@ -754,8 +761,9 @@ function galleryAction(v,action){
    v.directoryPreview=v.directoryPreview===id?null:id;render(v);return true;
  }
  if(action.startsWith('searchDirectoryAuthor-')){
+   v.tab=1;v.directoryTags=[];v.directoryMinRating=undefined;
    v.query='@'+action.slice('searchDirectoryAuthor-'.length);
-   v.searchSort=undefined;v.directoryPreview=null;render(v);return true;
+   v.searchSort=undefined;v.directoryPreview=null;go(v,'templates');return true;
  }
  if(action.startsWith('useDirectory-')){
    const id=action.slice('useDirectory-'.length);
@@ -858,7 +866,10 @@ function galleryInput(v,target){
    target.removeAttribute('aria-describedby');
  }
  if(pick?.startsWith('member-')){const name=pick.slice(7);if(target.checked)v.groupEdits.add(name);else v.groupEdits.delete(name);v.el.querySelector('[data-member-total]').textContent=v.groupEdits.size+' selected';return true;}
- if(target.dataset.dest!==undefined){v.templateDest=Number(target.dataset.dest);render(v);return true;}
+ if(target.dataset.dest!==undefined){
+   if(v.templateDest===3&&(v.templateDescription.trim()||v.templateTags.length))v.showTemplateDetails=true;
+   v.templateDest=Number(target.dataset.dest);render(v);return true;
+ }
  if(target.dataset.templateSort!==undefined){
    const sort=Number(target.dataset.templateSort);
    if(v.query.trim())v.searchSort=sort;
@@ -898,6 +909,7 @@ function setScreen(index,key){
    groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:['Overall'],untouchedStarter:true,photoCollapsed:true,
    committed:key==='sent'?{title:'Friday night set',to:['Jules','Sam']}:null
  });
+ if(key==='templates')v.personalTemplate=sampleEditTemplate;
  if(key==='editTemplate'){v.personalTemplate=sampleEditTemplate;loadTemplateDraft(v,v.personalTemplate);}
  if(key==='templateOptions'){v.personalTemplate=sampleEditTemplate;v.templateOptions=true;}
  if(key==='discover')v.tab=1;

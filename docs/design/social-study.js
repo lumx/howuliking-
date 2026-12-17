@@ -20,7 +20,7 @@ const views=[make('personal','profile'),make('host','templates'),make('voter','r
 const phoneHeader=(v,screen)=>{
  const root=v.stack.length===1;
  if(v.gallery&&screen==='home')return '<div class="top homebrand"><span class="word">how u liking<b>?</b></span><span class="space"></span>'+button(icon('bell'),'bell','bellAction','aria-label="Notifications"')+'</div>';
- const titles={profile:'Profile',edit:'Edit profile',activity:'Voting history',result:'Round results',hostresult:'Host results',hostClosed:'Host results',templates:'Templates',preview:'Template preview',savedTemplate:'Template preview',home:'Home',draft:'New round',audience:'Send to',sent:'Round sent',friends:'Friends',groups:'Groups',members:'Group members',settings:'Settings and privacy',preferences:'Notification settings',bell:'Notifications',requests:'Friend requests'};
+ const titles={profile:'Profile',edit:'Edit profile',activity:'Voting history',result:'Round results',hostresult:'Host results',hostClosed:'Host results',templates:'Templates',preview:'Template preview',savedTemplate:v.justSavedTemplate?'Template saved':'Template preview',home:'Home',draft:'New round',audience:'Send to',sent:'Round sent',friends:'Friends',groups:'Groups',members:'Group members',settings:'Settings and privacy',preferences:'Notification settings',bell:'Notifications',requests:'Friend requests'};
  const entryParent=root&&['templates','result'].includes(screen)?(screen==='templates'?'profile':'activity'):null;
  const templatePreview=['preview','savedTemplate'].includes(screen);
  const backLabel=templatePreview?'Back to Templates':['newTemplate','editTemplate'].includes(screen)?'Cancel editing':'Back';
@@ -59,7 +59,7 @@ function questionFields(v, prefix, questions){
   const key=prefix+'-'+i, id=v.key+'-'+key, label='Question '+(i+1), error=v.fieldErrors?.[key];
   const move=(text,operation,glyph)=>button(icon(glyph)+text,'question-'+operation+'-'+key,'secondary');
   const handle=questions.length>1?'<details class="question-menu" name="'+v.key+'-questions"><summary aria-label="Reorder '+label.toLowerCase()+'">'+icon('reorder')+'</summary><div>'+
-   (i>0?move('Move question up','up','move-up'):'')+(i+1<questions.length?move('Move question down','down','move-down'):'')+'</div></details>':'';
+   (i>0?move('Move question up','up','move-up'):'')+(i+1<questions.length?move('Move question down','down','move-down'):'')+move('Remove question…','confirm','delete')+'</div></details>':'';
   return '<div class="question-field"><label class="question-label" for="'+id+'">'+label+'</label><div class="question-input-row">'+
    '<textarea id="'+id+'" data-field="'+key+'" maxlength="120" rows="1"'+(error?' aria-invalid="true" aria-describedby="'+id+'-error"':'')+'>'+esc(prompt)+'</textarea>'+handle+'</div>'+
    (error?'<div class="field-error">'+warningCopy(error,'id="'+id+'-error"')+'</div>':'')+'</div>';
@@ -85,31 +85,34 @@ function result(v,host){
 function libraryItems(v){
  const q=v.query.trim().toLowerCase();
  if(v.tab===0){
+  if(v.gallery){
+   function card(p,action,storage,options=''){
+    const match=p.title.toLowerCase().includes(q)?'':p.prompts.find(prompt=>prompt.toLowerCase().includes(q));
+    if(match===undefined)return '';
+    const detail=match?storage+' · “'+match+'”':storage;
+    return '<div class="template-listing template-paper personal-card">'+templateHighlight(p,0,action,detail)+options+'</div>';
+   }
+   const personal=v.personalTemplate;
+   const own=personal?card(personal,'openSavedTemplate',personal.storage,
+    button(icon('down'),'openTemplateOptions','template-heart','aria-label="Options for '+esc(personal.title)+'"')):'';
+   const saved=directoryExamples.filter(p=>v.directorySaves.has(p.id))
+    .map(p=>card(p,'openDirectoryCopy-'+p.id,'Saved copy · On this phone')).join('');
+   return own+saved||(q?'<p class="sub">No matching templates.</p>'+button('Clear search','clearLibrarySearch','secondary'):notice('No templates yet.'));
+  }
   const starters=packs.filter(p=>p.title.toLowerCase().includes(q));
   const personal=v.personalTemplate?.title.toLowerCase().includes(q)?v.personalTemplate:null;
-  if(v.gallery){
-   const own=personal?'<div class="template-listing">'+(q?smallPack(personal,'openSavedTemplate',personal.storage):templateHighlight(personal,1,'openSavedTemplate',personal.storage))+
-    button(icon('down'),'openTemplateOptions','template-heart','aria-label="Options for '+esc(personal.title)+'"')+'</div>':'';
-   const renderStarter=(p,i)=>!q&&i<3?templateHighlight(p,i+1,'pick-'+p.id):smallPack(p);
-   const saved=directoryExamples.filter(p=>v.directorySaves.has(p.id)&&p.title.toLowerCase().includes(q))
-    .map(p=>smallPack(p,'openDirectoryCopy-'+p.id,'Saved copy')).join('');
-   const starterList=starters.length?'<h3 class="section'+(own||saved?' section-break':'')+'">Starter templates</h3>'+starters.map(renderStarter).join(''):'';
-   return own+saved+starterList||'<p class="sub">No matching templates.</p>'+button('Clear search','clearLibrarySearch','secondary');
-  }
   const own=personal?smallPack(personal,'openSavedTemplate',personal.storage):'';
   return own+starters.map(p=>p.id===packs[0].id&&!q?cover(p,true):smallPack(p)).join('')||notice('No matching templates.');
  }
  if(v.gallery)return galleryDirectory(v,q);
  if((v.tab===2&&v.directoryFavourite===false)||(!directoryPack.title.toLowerCase().includes(q)&&!(v.tab===1&&q==='@'+directoryPack.author)))return notice(v.tab===2?'No matching favourites.':'No matching templates.');
  return '<p class="section">'+(v.tab===1?'From the directory':'Favourited listings')+'</p><div class="template-listing">'+
-  (v.gallery&&v.tab===2&&!q
-    ?templateHighlight(directoryPack,1,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"')
-    :smallPack(directoryPack,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"'))+
+  smallPack(directoryPack,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"')+
   favouriteButton(v.directoryFavourite!==false,'toggleDirectoryFavourite')+'</div>'+
   '<p class="sub">@'+directoryPack.author+'</p>'+(v.expandedListing?templateQuestions(directoryPack)+button('Use template','useListing'):'');
 }
 function templates(v){
- const label=v.tab===1?'Search titles or @username':'Search templates';
+ const label=v.tab===0?'Search templates':'Search titles or @username';
  const filter=v.gallery&&v.tab!==0;
  return (v.gallery?glyphBanner('Templates','sheets'):title('Templates'))+switcher(['My templates','Discover','Favourites'],v.tab,'lib-')+
   searchControls(label,'library',v.query,
@@ -208,6 +211,10 @@ function importPrompts(v,p){
 function handle(v,a){
  if(a.startsWith('question-')){
   const [,operation,prefix,number]=a.split('-');
+  if(operation==='confirm'){
+   if(window.confirm('Remove question '+(Number(number)+1)+'?'))handle(v,'question-remove-'+prefix+'-'+number);
+   return;
+  }
   if(prefix==='q')v.untouchedStarter=false;
   const questions=prefix==='q'?v.draftPrompts:v.templateQuestions;
   const index=Number(number), next=index+(operation==='up'?-1:1);

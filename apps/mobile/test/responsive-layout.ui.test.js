@@ -339,7 +339,7 @@ test('choice rows tint only the checked indicator and keep disabled controls leg
 test('an unranked template highlight shows its artwork without a medal', async () => {
   init();
   await mountProvider(TemplateHighlight, () => null, {
-    position: 2, template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · On this phone',
+    position: 3, template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · On this phone',
   });
   assert.equal(fixture.thumbnail, true);
   assert.equal(fixture.sticker, undefined);
@@ -350,7 +350,7 @@ test('a personal template keeps separate preview and options targets at large te
   init(1.6);
   const presses = [];
   await mountProvider(TemplateHighlight, () => null, {
-    position: 1, template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · On this phone',
+    template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · On this phone',
     preview: {
       label: 'Dinner, 3 questions, On this phone', onPress: () => presses.push('preview'),
       options: { label: 'Options for Dinner', onPress: () => presses.push('options') },

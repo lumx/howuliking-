@@ -16,9 +16,9 @@ jest.doMock("react-native", () => {
     if (props.accessibilityLabel) fixture.previews?.set(props.accessibilityLabel, props.onPress);
     return props.children;
   }, Text = ({ children }) => { fixture.text?.push(children); return null; }, Share = {};
-  return { AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: { OS: 'android' }, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Pressable, Text, Share, SectionList: ({ sections, ListHeaderComponent, ListFooterComponent }) => {
-    fixture.sections = sections;
-    return createElement(Fragment, null, ListHeaderComponent, ListFooterComponent);
+  return { AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: { OS: 'android' }, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Pressable, Text, Share, FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }) => {
+    fixture.items = data;
+    return createElement(Fragment, null, ListHeaderComponent, fixture.renderFirst && data.length ? renderItem({ item: data[0] }) : null, ListFooterComponent);
   } };
 });
 jest.doMock("expo-crypto", () => ({ randomUUID: () => `template-${++fixture.nextId}` }));
@@ -32,10 +32,10 @@ jest.doMock("@howuliking/api-client", () => {
 jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({ children }) => children }));
 jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null, IdentityPoster: () => null }));
 jest.doMock("@/features/templates/template-art", () => {
-  const TemplateCover = () => null, TemplateThumbnail = TemplateCover, isFeaturedStarter = () => false;
-  return { TemplateCover, TemplateThumbnail, isFeaturedStarter };
+  const TemplateCover = () => null, TemplateThumbnail = TemplateCover;
+  return { TemplateCover, TemplateThumbnail };
 });
-jest.doMock("@/features/templates/listing-podium", () => ({ TemplateHighlight: () => null, templatePositions: [], templatePosterInk: () => undefined }));
+jest.doMock("@/features/templates/listing-podium", () => ({ TemplateHighlight: props => { fixture.highlight = props; return null; } }));
 jest.doMock("@/features/templates/template-discovery", () => ({ DirectoryBrowser: () => null, publicTemplateUnavailable: () => false, ListingCard: props => { fixture.listing = props; return null; } }));
 jest.doMock("@/features/templates/template-favourite", () => ({ OwnedTemplateFavourite: () => null }));
 jest.doMock("@/features/templates/template-tags", () => {
@@ -48,19 +48,19 @@ jest.doMock("@/design-system/ui", () => {
   return {
     GalleryIcon: () => null,
     ChoiceRow: props => { fixture.choices?.set(props.label, props); return null; },
-    Dialog: ({ children }) => children,
-    LoadingState: () => null, EmptyState: () => null, Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: Notice, Segments: ({ onChange }) => { fixture.selectTab = onChange; return null; }, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
+    Dialog: ({ children, title, message }) => { fixture.dialog = { title, message }; return children; },
+    LoadingState: () => null, EmptyState: () => null, Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: ({ actions }) => actions ?? null, Segments: ({ onChange }) => { fixture.selectTab = onChange; return null; }, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
 });
 jest.doMock("@/features/rounds/question-editor", () => {
   const { createElement, Fragment } = require("react");
   return { QuestionEditor: ({ header, afterQuestions, footer }) => createElement(Fragment, null, header, afterQuestions, footer) };
 });
 jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: [], refresh() {} }), PageControls: () => null, templateRow: value => value }));
+jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: fixture.online ?? [], refresh() {}, remove() {} }), PageControls: () => null, templateRow: value => value }));
 jest.doMock("@/features/templates/phone-templates", () => ({ loadPhoneLibrary: async (_owner, signal) => {
   fixture.phoneReads?.push(signal);
   return fixture.readPhone ? fixture.readPhone() : { items: [...fixture.library.values()], unreadable: [] };
-}, phoneTemplate: (_owner, id) => fixture.library.get(id), writePhoneTemplate: (_owner, item) => fixture.library.set(item.id, item), deletePhoneTemplate: () => {}, sameSnapshot: () => false, syncReceipt: () => {} }));
+}, phoneTemplate: (_owner, id) => fixture.library.get(id), writePhoneTemplate: (_owner, item) => fixture.library.set(item.id, item), deletePhoneTemplate: (_owner, id) => fixture.library.delete(id), sameSnapshot: () => Boolean(fixture.synced), syncReceipt: () => {} }));
 jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () => fixture.draft }));
 jest.doMock("@/features/templates/save-template", () => {
   class TemplateEditConflict extends Error {}
@@ -106,7 +106,7 @@ test('opening the picker waits for the transition and switching tabs cancels the
     const snapshot = title => ({ items: [{ id: 'phone-review', title, questions: [], phone: true, builtIn: false }], unreadable: [] });
     await act(async () => next.resolve(snapshot('Current template')));
     await act(async () => first.resolve(snapshot('Old template')));
-    assert.equal(fixture.sections[0].data[0].title, 'Current template');
+    assert.equal(fixture.items[0].title, 'Current template');
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -160,9 +160,10 @@ test('using a saved customization or draft template returns to the composer that
 test('using a shared template dismisses to a composer with a fresh selection each time', async () => {
   const routeCalls = [];
   const fixture = globalThis.fixture = {
-    params: { id: 'public-share' }, nextId: 0,
+    params: { id: 'public-share', picker: '1' }, nextId: 0,
     session: { user: { id: 'owner', username: 'owner' }, sessionId: 'session' },
     router: {
+      push: route => { fixture.pushed = route; },
       dismissTo: route => routeCalls.push(['dismissTo', route]),
       replace: route => routeCalls.push(['replace', route]),
     },
@@ -173,6 +174,9 @@ test('using a shared template dismisses to a composer with a fresh selection eac
       const screen = await mountProvider(SharedTemplate, () => {});
       try {
         assert.equal(fixture.listing.summary.shareId, 'public-share');
+        assert.equal(fixture.listing.picker, '1');
+        fixture.listing.onAuthor('singer');
+        assert.deepEqual(fixture.pushed, { pathname: '/templates', params: { author: 'singer', picker: '1' } });
         await act(async () => fixture.listing.onUse('phone-copy'));
       } finally { await screen.close(); }
     }
@@ -201,14 +205,19 @@ test('Discover rejection keeps the template open for editing without changing vi
     await act(async () => fixture.buttons.get('Save to public directory').onPress());
     assert.deepEqual(submitted.map(input => [input.visibility, input.description]),
       [['LISTED', 'Fixture description'], ['LISTED', 'Revised description']]);
+    fixture.fields.clear();
     await act(async () => fixture.choices.get('Anyone signed in with the link').onPress());
+    assert.equal(fixture.fields.get('Short description').value, 'Revised description');
+    await act(async () => fixture.buttons.get('Hide description and tags').onPress());
+    await act(async () => fixture.buttons.get('Show description and tags').onPress());
+    assert.equal(fixture.fields.get('Short description').value, 'Revised description');
     await act(async () => fixture.buttons.get('Save template').onPress());
     assert.match(fixture.notice, /only in a private round/);
     assert.equal(fixture.choices.get('Anyone signed in with the link').checked, true);
   } finally { await screen.close(); delete globalThis.fixture; }
 });
 
-test('template rows show sample prompts and open the full set separately from management', async () => {
+test('template rows summarize the question count and storage and open the full set separately from management', async () => {
   const { TemplateCard } = require('../src/features/templates/library/template-card.tsx');
   const fixture = globalThis.fixture = { text: [], previews: new Map() };
   const prompts = ['Song choice', 'Stage presence', 'Timing'];
@@ -218,8 +227,87 @@ test('template rows show sample prompts and open the full set separately from ma
     item, onPreview: () => { opened = true; }, onManage: () => assert.fail('Unexpected management action'),
   });
   try {
-    assert.deepEqual(fixture.text, ['Karaoke', 'Song choice', 'Stage presence', 'On this phone', 'Preview all 3 questions']);
-    fixture.previews.get('Karaoke, Song choice, Stage presence, On this phone, Preview all 3 questions')();
+    assert.equal(fixture.highlight.title, 'Karaoke');
+    assert.equal(fixture.highlight.detail, '3 questions · On this phone');
+    assert.equal(fixture.highlight.preview.options.label, 'Options for Karaoke');
+    fixture.highlight.preview.onPress();
     assert.equal(opened, true);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('the toolbar selects personal templates and ignores starters from older servers', async () => {
+  const personal = { id: 'mine', title: 'Dinner', questions: [], builtIn: false };
+  const fixture = globalThis.fixture = {
+    params: {}, buttons: new Map(), session: { user: { id: 'owner' }, sessionId: 'session' },
+    library: new Map(), online: [{ ...personal, id: 'starter', builtIn: true }, personal],
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    assert.deepEqual(fixture.items, [personal]);
+    await act(async () => fixture.buttons.get('Select').onPress());
+    assert.equal(fixture.buttons.get('Delete selected (0)').disabled, true);
+    assert.deepEqual(fixture.items, [personal]);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('question searches explain the match without adding samples to title matches', () => {
+  const { libraryDetail } = require('../src/features/templates/library/model.ts');
+  const item = { title: 'Dinner', phone: true, questions: [{ prompt: 'Service' }, { prompt: 'Food' }] };
+  assert.equal(libraryDetail(item, ' dinner '), '2 questions · On this phone');
+  assert.equal(libraryDetail(item, ' fOO '), '2 questions · On this phone\n“Food”');
+});
+
+test('bulk deletion identifies the selection and only warns about affected copies and links', () => {
+  const { deletionMessage } = require('../src/features/templates/library/model.ts');
+  const phone = { title: 'Dinner', phone: true };
+  const message = deletionMessage([phone]);
+  assert.match(message, /Dinner/);
+  assert.doesNotMatch(message, /Public links|synced/);
+  const mixed = deletionMessage([{ ...phone, alsoOnline: true }, { title: 'Lunch', isPublic: true }]);
+  assert.match(mixed, /Lunch/);
+  assert.match(mixed, /Public links/);
+  assert.match(mixed, /phone copy/);
+});
+
+test('deletion feedback distinguishes removing synced copies from deleting templates', () => {
+  const { deletionNotice, deletionMessage } = require('../src/features/templates/library/model.ts');
+  const copy = { title: 'Dinner', phone: true, alsoOnline: true };
+  const shared = { title: 'Dinner', isPublic: true };
+  assert.doesNotMatch(deletionNotice([copy]), /deleted/);
+  assert.match(deletionNotice([copy, shared]), /Template deleted. Phone copy removed/);
+  assert.match(deletionMessage([copy, shared]), /private online.*Link access/s);
+  assert.match(deletionMessage([shared]), /Public links.*Existing rounds/s);
+});
+
+test('missing customization and round drafts explain why the editor did not open', async () => {
+  for (const [params, message] of [[{ editPhone: 'phone-missing' }, /no longer on this phone/],
+    [{ fromDraft: '1' }, /round draft is no longer available/]]) {
+    const fixture = globalThis.fixture = {
+      params, buttons: new Map(), library: new Map(), session: { user: { id: 'owner' }, sessionId: 'session' },
+    };
+    const screen = await mountProvider(Templates, () => {});
+    try { assert.match(fixture.notice, message); }
+    finally { await screen.close(); delete globalThis.fixture; }
+  }
+});
+
+test('selecting a synced copy only removes it from the phone and keeps the online row', async () => {
+  const online = { id: 'online', title: 'Weekend', borrowed: true, sourceId: 'original', questions: [] };
+  const fixture = globalThis.fixture = {
+    params: {}, session: { user: { id: 'owner' }, sessionId: 'session' },
+    buttons: new Map(), choices: new Map(), renderFirst: true, synced: true, online: [online],
+    library: new Map([['phone-copy', { ...online, id: 'phone-copy', phone: true }]]),
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    await act(async () => fixture.buttons.get('Select').onPress());
+    await act(async () => fixture.choices.get('Weekend').onPress());
+    await act(async () => fixture.buttons.get('Remove phone copy (1)').onPress());
+    assert.equal(fixture.dialog.title, 'Remove 1 phone copy?');
+    assert.match(fixture.dialog.message, /private online copy will stay/);
+    await act(async () => fixture.buttons.get('Remove phone copy').onPress());
+    assert.equal(fixture.library.size, 0);
+    assert.deepEqual(fixture.items, [online]);
+    assert.match(fixture.notice, /Phone copy removed/);
   } finally { await screen.close(); delete globalThis.fixture; }
 });

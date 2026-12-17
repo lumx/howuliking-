@@ -1,5 +1,5 @@
 import type { ActivityItem, Ballot, BallotDetails, Round, RoundCard, RoundResults, Score } from '@howuliking/api-client';
-import type { Group, Person, Question, Template } from './api';
+import type { Group, Person, Question } from './api';
 import { defaultRoundFilters, defaultVotingFilters, type HomeFilters } from './home-filters.ts';
 import { defaultVotingDurationMinutes, deadlineIssue } from './features/rounds/round-deadline.ts';
 
@@ -20,24 +20,6 @@ const karaokeQuestions: Question[] = [
   { id: 'q-song', prompt: 'Song choice', position: 0 },
   { id: 'q-energy', prompt: 'Sing-along value', position: 1 },
   { id: 'q-commitment', prompt: 'Would sing again', position: 2 },
-];
-
-export const demoTemplates: Template[] = [
-  { id: 't-1', title: 'Karaoke night', questions: karaokeQuestions },
-  { id: 't-2', title: 'Pizza night', questions: [
-    { id: 'q-1', prompt: 'Flavor', position: 0 }, { id: 'q-2', prompt: 'Would order again', position: 1 },
-  ] },
-  { id: 't-3', title: 'Coffee tasting', questions: [
-    { id: 'q-aroma', prompt: 'Aroma', position: 0 },
-    { id: 'q-flavor', prompt: 'Flavor', position: 1 },
-    { id: 'q-order', prompt: 'Would order again', position: 2 },
-  ] },
-  { id: 't-4', title: 'Board game night', questions: [
-    { id: 'q-rules', prompt: 'Ease of learning', position: 0 }, { id: 'q-replay', prompt: 'Would play again', position: 1 },
-  ] },
-  { id: 't-5', title: 'Weekend plans', questions: [
-    { id: 'q-fun', prompt: 'How fun does it sound?', position: 0 },
-  ] },
 ];
 
 type DemoRound = Omit<Round, 'closesAt'> & { closesAt: Date | null };

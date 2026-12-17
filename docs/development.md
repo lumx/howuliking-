@@ -131,6 +131,8 @@ Use shared Expo Router controls, 16-point gutters, 48-unit targets and visible f
 
 **UI smoke.** Start `EXPO_PUBLIC_DEMO_MODE=true ./scripts/dev mobile local`. Enter a synthetic email and any six-digit code. Demo edits persist on the device until demo account deletion or storage reset. Try **Karaoke warm-up** for the third ballot, **Sunday sing-along** for hidden averages, **Throwback playlist** for missed voting and **Open mic rehearsal** for hiding an unrated round.
 
+**Templates.** A fresh demo library starts empty. Create a template, search for a word in its second question and reopen the saved preview. Older demo snapshots drop the five sample starters and retain personal templates. Use the [signed directory checks](runbooks/template-directory.md#verification-and-rollout) for sharing, ratings and online copies.
+
 **Signed review.** Disable demo mode. Run `node scripts/test-local-auth.mjs --seed-review` on the isolated workstation backend. Search [Mailpit](http://127.0.0.1:18025) for the printed suffix to find the synthetic host, voter, outsider and deletion accounts. Sign in with fresh codes. Use only the deletion account for erasure, then confirm the other three accounts can still exercise the original round links.
 
 1. Reopen the app to check session restore. As voter, find the saved **Karaoke playlist** ballot in Profile and **Last song of the night** under To vote.

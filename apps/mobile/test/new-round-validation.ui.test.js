@@ -273,9 +273,21 @@ test('the drag handle supports dragging and accessible move actions while keepin
 
     await tap('Reorder question 2');
     assert.equal(fixture.buttons.has('Remove question'), false);
+    assert.ok(fixture.buttons.has('Remove question…'));
     assert.equal(fixture.buttons.has('Edit question'), false);
     await tap('Move question up');
     assert.deepEqual(savedOrder(), [['Presentation', 0], ['Crust', 1], ['Flavor', 2]]);
+    await tap('Reorder question 2');
+    await tap('Remove question…');
+    assert.equal(fixture.openDialog.title, 'Remove question 2?');
+    assert.equal(fixture.saved.questions[1].prompt, 'Crust');
+    await tap('Remove question');
+    assert.deepEqual(savedOrder(), [['Presentation', 0], ['Flavor', 1]]);
+    await tap('Add another question');
+    await tap('Remove empty question 3');
+    assert.equal(fixture.openDialog.title, 'Remove question 3?');
+    await tap('Remove question');
+    assert.deepEqual(savedOrder(), [['Presentation', 0], ['Flavor', 1]]);
   } finally {
     await app.close();
     globalThis.requestAnimationFrame = originalFrame;
@@ -589,6 +601,7 @@ test('a starter only replaces draft questions and an unfinished prompt after con
     data: { templates: [{ id: 't-1', title: 'Karaoke', questions }] },
   });
   assert.equal(fixture.openDialog?.title, 'Replace questions?');
+  assert.equal(fixture.openDialog.closeLabel, "Keep draft questions");
   assert.equal(fixture.saved, undefined);
   await act(async () => fixture.buttons.get('Replace questions').onPress());
   assert.deepEqual(fixture.saved.questions, questions);

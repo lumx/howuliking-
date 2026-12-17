@@ -19,16 +19,19 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
     showDetails, setShowDetails, nameInput, descriptionInput, editorFocus,
   } = library;
 
+  const hasDetails = Boolean(draft.description.trim() || draft.tags.length);
   const showTemplateDetails = draft.destination === 'LISTED' || showDetails;
   return (
     <Screen accent="templates">
-      <QuestionEditor ref={editorFocus} showErrors={showErrors} disabled={saving} draft={draft}
+      <QuestionEditor ref={editorFocus} headerInputRefs={[nameInput]} showErrors={showErrors} disabled={saving} draft={draft}
         onChange={(change) => setDraft((current) => current ? { ...current, ...change } : current)}
         header={<>
           <ScreenHeader banner="templates" title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'}
             back={{ label: 'Cancel editing', disabled: saving, onPress: () => { setDraft(null); setError(undefined); } }} />
           <View style={styles.editorIntro}>
-            <TextField ref={nameInput} label="Name" required spaceAfter={false} editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
+            <TextField ref={nameInput} label="Name" required spaceAfter={false} editable={!saving} value={draft.title}
+              multiline scrollEnabled={false} submitBehavior="blurAndSubmit" style={styles.wrappingField}
+              onChangeText={title => setDraft(current => current ? { ...current, title: title.replace(/[\r\n]+/g, ' ') } : current)}
               placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
             <FormSection title="Questions" />
           </View>
@@ -39,20 +42,23 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
               <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
                 detail={draft.destination === d.key ? d.detail : undefined}
                 checked={draft.destination === d.key} disabled={saving}
-                onPress={() => setDraft({ ...draft, destination: d.key })} />)}</RowGroup>
+                onPress={() => {
+                  if (draft.destination === 'LISTED' && hasDetails) setShowDetails(true);
+                  setDraft({ ...draft, destination: d.key });
+                }} />)}</RowGroup>
             {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
           </FormSection>
-          <FormSection title="Description and tags">
+          <FormSection title={showTemplateDetails ? 'Description and tags' : undefined}>
             {showTemplateDetails && <>
               <TextField ref={descriptionInput} label="Short description" required={draft.destination === 'LISTED'} value={draft.description} maxLength={160} editable={!saving}
-                spaceAfter={false}
-                onChangeText={description => setDraft({ ...draft, description })}
+                spaceAfter={false} multiline scrollEnabled={false} submitBehavior="blurAndSubmit" style={styles.wrappingField}
+                onChangeText={description => setDraft(current => current ? { ...current, description: description.replace(/[\r\n]+/g, ' ') } : current)}
                 error={showErrors && draft.destination === 'LISTED' && !draft.description.trim() ? 'Add a short description to list your template.' : undefined} />
               {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} disabled={saving}
                 onChange={update => setDraft(current => current ? { ...current, tags: update(current.tags) } : current)} />}
             </>}
-            {draft.destination !== 'LISTED' && <Button label={showDetails ? 'Hide description and tags' : 'Add description or tags'}
-              icon={showDetails ? 'chevron-up' : 'add-outline'} variant={showDetails ? 'ghost' : 'secondary'}
+            {draft.destination !== 'LISTED' && <Button label={showDetails ? 'Hide description and tags' : hasDetails ? 'Show description and tags' : 'Add description or tags'}
+              icon={showDetails ? 'chevron-up' : hasDetails ? 'chevron-down' : 'add-outline'} variant={showDetails ? 'ghost' : 'secondary'}
               disabled={saving} onPress={() => setShowDetails(!showDetails)} />}
           </FormSection>
         </>}

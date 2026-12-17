@@ -124,7 +124,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
           ListHeaderComponent={headerInputRefs ? <View ref={listHeader} collapsable={false} onLayout={pinFooter ? revealHeaderInput : undefined}>{header}</View> : header}
           ListHeaderComponentStyle={styles.header}
           ListFooterComponent={<View style={[styles.footer, !pinFooter && Boolean(afterQuestions) && styles.sectionedFooter]}>
-            <View style={styles.addControls}>
+            <View style={[styles.addControls, !pinFooter && questions.length > 0 && styles.addSpacing]}>
               {editingPending || pendingPrompt ? <>
                 <FormField label="New question" error={addError} spaceAfter={false}>
                   <Input
@@ -170,5 +170,6 @@ const useStyles = themedStyles((colors) => ({
   footer: { gap: spacing.sm },
   sectionedFooter: { gap: spacing.md },
   afterQuestions: { gap: spacing.lg },
+  addSpacing: { marginTop: spacing.sm },
   addControls: { gap: spacing.xs },
 }));

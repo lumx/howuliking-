@@ -30,7 +30,7 @@ export const QuestionRow = memo(function QuestionRow({ selectStarter, actions, o
   const dragHandle = useRef<ComponentRef<typeof Pressable>>(null);
   const afterDismiss = useRef<() => void>(undefined);
   const [dialog, setDialog] = useState<'move' | 'remove'>();
-  const confirmingRemoval = dialog === 'remove' && !length;
+  const confirmingRemoval = dialog === 'remove';
 
   function focusHandle() {
     const button = dragHandle.current;
@@ -89,19 +89,22 @@ export const QuestionRow = memo(function QuestionRow({ selectStarter, actions, o
             placeholder="Question"
             maxLength={maxQuestionLength}
           />
-          {canReorder && <IconButton ref={dragHandle} icon="swap-vertical-outline" iconSize={18}
-            label={`Reorder question ${index + 1}`} accessibilityHint="Opens move actions. Touch and hold to drag."
+          {canReorder && !length ? <IconButton icon="trash-outline" label={`Remove empty question ${index + 1}`}
+            disabled={disabled} onPress={() => { Keyboard.dismiss(); setDialog('remove'); }} />
+            : canReorder && <IconButton ref={dragHandle} icon="swap-vertical-outline" iconSize={18}
+            label={`Reorder question ${index + 1}`} accessibilityHint="Opens move and remove actions. Touch and hold to drag."
             disabled={disabled} onPress={() => setDialog('move')} onLongPress={drag} />}
         </View>
       </FormField>
       <Dialog title={confirmingRemoval ? `Remove question ${index + 1}?` : label}
-        message={confirmingRemoval ? undefined : question.prompt}
+        message={length ? question.prompt : undefined}
         visible={(confirmingRemoval || (dialog === 'move' && canReorder)) && !disabled}
         closeLabel={confirmingRemoval ? 'Keep editing' : undefined}
         onClose={confirmingRemoval ? keepEditing : () => dismiss()} onDismiss={completeDismissal}>
         {confirmingRemoval ? <Button label="Remove question" icon="trash-outline" variant="danger" onPress={() => dismiss(() => actions.remove(index))} /> : <>
           {index > 0 ? <Button label="Move question up" icon="arrow-up-outline" variant="secondary" onPress={() => moveQuestion(-1)} /> : null}
           {index + 1 < count ? <Button label="Move question down" icon="arrow-down-outline" variant="secondary" onPress={() => moveQuestion(1)} /> : null}
+          <Button label="Remove question…" icon="trash-outline" variant="danger" onPress={() => setDialog('remove')} />
         </>}
       </Dialog>
     </>
