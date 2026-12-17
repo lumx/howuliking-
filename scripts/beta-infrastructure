@@ -8,8 +8,6 @@ import re
 import subprocess
 import time
 
-import psutil
-
 ROOT = Path.home() / ".local/share/howuliking-beta/kubernetes"
 OUT = ROOT / "volumes/beta-infrastructure"
 NS = "howuliking-beta"
@@ -108,6 +106,8 @@ def docker():
 
 
 def host():
+    import psutil
+
     cpu = psutil.cpu_times()
     for mode in ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"):
         emit("host_cpu_seconds_total", getattr(cpu, mode), mode=mode)
