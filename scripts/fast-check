@@ -25,6 +25,7 @@ mobile_ui() {
 backend_test() {
     [[ $# -gt 0 ]] || usage
     local selector name classes=, tests=
+    local options=()
     for selector in "$@"; do
         [[ $selector =~ ^[[:alnum:]_]+(#[[:alnum:]_]+)?$ ]] || usage
         name=${selector%%#*}
@@ -55,7 +56,15 @@ backend_test() {
         reuse=true
     fi
     if [[ $OSTYPE == linux* && -z ${RAM_BUILD_SCRATCH_DIR:-} && -x "$HOME/.local/bin/ram-build" ]]; then
-        runner=("$HOME/.local/bin/ram-build" maven)
+        if [[ ${FAST_PRIVATE_BUILD:-} == "$PWD" ]]; then
+            # This checkout is a disposable source snapshot. Keep the shared Maven cache offline.
+            runner=(systemd-run --user --scope --quiet --expand-environment=no -p MemoryMax=4G
+                    -p MemorySwapMax=0 -p CPUQuota=200% -p CPUWeight=25 -- nice -n 10)
+            options+=(-o)
+            export JDK_JAVA_OPTIONS="${JDK_JAVA_OPTIONS:--XX:TieredStopAtLevel=1} -Xmx1536m -XX:ActiveProcessorCount=2"
+        else
+            runner=("$HOME/.local/bin/ram-build" maven)
+        fi
     fi
     # Short-lived HotSpot processes spend less time optimizing code. Leave
     # explicit user settings and the normal verification JVMs alone.
@@ -71,9 +80,12 @@ backend_test() {
             export HOWULIKING_FAST_POSTGRES=1
         fi
     fi
+    if [[ ${HOWULIKING_FAST_POSTGRES:-} == 1 && ${FAST_DB_TEMPLATES:-0} == 1 && ${FAST_FRESH_DB:-0} != 1 ]]; then
+        options+=(-Dtest.postgres.templates=true)
+    fi
     # Upstream modules can have no matching tests. Check each selected class
     # against this run's Surefire summaries, never old reports in target/.
-    "${runner[@]}" backend/mvnw -B -ntp -f pom.xml -pl backend -am test \
+    "${runner[@]}" backend/mvnw -B -ntp -f pom.xml -pl backend -am test "${options[@]}" \
         "-Dcodegen.skipIfSpecIsUnchanged=$reuse" -Dsurefire.failIfNoSpecifiedTests=false \
         -Dsurefire.skipAfterFailureCount=1 "-Dtest=$tests" |
         awk -v selectors="$tests" '

@@ -207,7 +207,7 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
     <Screen accent="groups" bottomActions>
       <KeyboardLayout>
         <View style={styles.editor} onLayout={measureViewport}>
-          <FlatList
+          <FlatList onViewableItemsChanged={page.onViewableItemsChanged}
             data={people} onEndReached={page.more} ItemSeparatorComponent={Divider}
             keyExtractor={(person) => person.id}
             contentContainerStyle={styles.content}

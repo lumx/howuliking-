@@ -20,9 +20,11 @@ For comparable timings, run `./scripts/dev fast --json --repeat 3 --budget-ms 50
 
 ### Repeated Java edits
 
-For several edits to one pure Java source and its test, run `./scripts/dev fast loop SubmitBallotTest` on Linux. Also supported are `RoundMapperTest` and `NemotronPolicyTest`. Keep stdin open. After the initial Maven pass, send `run` or Enter after each edit. Send `quit` or close stdin to exit with the last result. With `--json`, each iteration emits one JSON line.
+For several edits to one pure Java source and its test, run `./scripts/dev fast loop SubmitBallotTest` on Linux. Other same-name pairs are `RoundMapperTest`, `NemotronPolicyTest`, `RequestBodyLimitTest`, `PreparedJpegTest`, `RoundThumbnailTest` and `SummaryPollerTest`. Use `RoundAudienceSelectionTest` for `Audience.java` and `MediaUploadsFingerprintTest` for `MediaUploads.java`. Keep stdin open. After the initial Maven pass, send `run` or Enter after each edit. Send `quit` or close stdin to exit with the last result. With `--json`, each iteration emits one JSON line.
 
-The loop requires a passing Maven baseline, JDK 25 and the matching JUnit launcher in the Maven cache. It reuses the compiler and libraries, recompiles the selected pair into fresh temporary output and reloads application classes on each run. Other source, POM or compiled dependency changes require a restart. Keep Spring, container, annotation processor and cross-module work on Maven. Finish with `./scripts/dev fast backend SubmitBallotTest` using the relevant class, then complete applicable gates.
+For repeated Spring JDBC edits use `./scripts/dev fast loop AccountActionBudgetTest` or `./scripts/dev fast loop GdprSupportCasesTest`. Both require the Linux workstation’s default Docker socket and Testcontainers cleanup. Each session starts with Maven, then keeps a test-managed PostgreSQL server and migrated seed until exit. Every rerun recompiles the selected service and test, starts a new Spring context with a clean clone and closes the context after the tests. The next rerun drops the previous clone. Send `quit` or close stdin when done. For one-off work and final verification of both services use `./scripts/dev fast db`.
+
+The loop requires a passing Maven baseline, JDK 25 and the matching JUnit launcher in the Maven cache. It reuses the compiler and libraries, recompiles the selected pair into fresh temporary output and reloads application classes on each run. Other source, POM or compiled dependency changes require a restart. The worker restores system properties, default locale and time zone. Skipped or aborted tests fail the iteration, and a live thread retaining the test loader stops the session. Keep other Spring and container tests, annotation processors, global state and cross-module work on Maven. Finish with `./scripts/dev fast backend SubmitBallotTest` using the relevant class, then complete applicable gates.
 
 ### Presets
 
@@ -30,8 +32,8 @@ The loop requires a passing Maven baseline, JDK 25 and the matching JUnit launch
 | --- | --- |
 | `./scripts/dev fast runner` | Offline selector, JSON, timing and log checks |
 | `./scripts/dev fast unit` | Ballots, round mapping, audience selection and backend dependency boundaries |
-| `./scripts/dev fast db` | Account budgets and concurrent writes on disposable PostgreSQL |
-| `./scripts/dev fast integration` | Database smoke, GDPR support and standard upgrade history |
+| `./scripts/dev fast db` | Account budgets, concurrent writes and GDPR support in one Spring JDBC context |
+| `./scripts/dev fast integration` | Both JDBC suites and standard upgrade history on a separate fresh database |
 | `./scripts/dev fast rewrite` | Fresh `howuliking_v2` schema, grants and lifecycle, plus current routes and API behavior on the standard profile |
 | `./scripts/dev fast backend SubmitBallotTest BackendBoundariesTest` | One Maven invocation for selected classes. Append `#methodName` to narrow a class |
 | `./scripts/dev fast node` | All mobile logic. Append a path such as `test/round-access.test.mjs` |
@@ -47,7 +49,11 @@ For [full verification](../README.md#verify) use `./scripts/dev quiet check`, `.
 
 Both modes print one status line and up to eight distinct diagnostics on failure. They preserve the command result and discard raw output. If a diagnostic is missing, narrow the selector or inspect the underlying test report locally. Keep raw reports out of chat. For an existing Compose project, use `./scripts/dev errors` for error metadata or `./scripts/dev logs` to follow errors. Correlate by [request ID](#local-observability).
 
-Specify each backend class once. Missing or fully skipped selectors fail even in a passing batch. Surefire stops scheduling after the first failure and Jest bails after a failed suite. Rerun after fixing the failure to cover skipped work.
+Focused backend checks report passed, failed and skipped counts from class summaries. Repeated runs show the last sample’s counts. Specify each backend class once. Missing or fully skipped selectors fail even in a passing batch. Surefire stops scheduling after the first failure and Jest bails after a failed suite. Rerun after fixing the failure to cover skipped work.
+
+When the Linux RAM build lock is busy, one additional focused backend check per checkout can run offline in a private source copy with a 4 GiB memory cap and two CPUs of quota. It needs 12 GiB available at admission. Look for `private_build` in JSON. Exit 75 means capacity is still busy. The runner removes the private build after the check. A Java loop discards the build as soon as it has copied its dependencies. Full gates retain the workstation lock.
+
+Tests that share one Spring context use the same database without cloning. Eligible local batches with multiple contexts share one test-managed PostgreSQL server per Maven test fork. Each new Spring context gets a clean database cloned from the appropriate migrated seed. Standard and rewrite histories stay separate. Raw container clients, migration tests and unknown batches retain fresh servers. Compare with `FAST_FRESH_DB=1 ./scripts/dev fast rewrite` or run `./scripts/dev fast backend PostgresTemplatesTest` to check clone isolation. The fork removes the server and its databases on exit.
 
 The backend shortcut runs Maven through the test phase with reactor dependencies. For short runs it defaults to HotSpot tier 1 compilation when `JDK_JAVA_OPTIONS` is unset. Use normal verification for performance and concurrency validation. Name each Java file after a type it declares, including files with several package-private records. Maven expects a matching class file and can otherwise recompile the entire module on every invocation.
 
@@ -146,7 +152,7 @@ Add Prometheus and Grafana with `./scripts/dev observability:up metrics`. Use `t
 
 ## Test fixtures
 
-- For a database-only service, load the service, JDBC, transactions, Flyway and the [PostgreSQL fixture](../backend/src/test/java/app/howuliking/PostgresTestConfiguration.java) as in [AccountActionBudgetTest](../backend/src/test/java/app/howuliking/AccountActionBudgetTest.java). Keep the full application context for HTTP, security, scheduling and application wiring checks.
+- For a database-only service, load the service, JDBC, transactions, Flyway and the [PostgreSQL fixture](../backend/src/test/java/app/howuliking/PostgresTestConfiguration.java) as in [JdbcServiceFixture](../backend/src/test/java/app/howuliking/JdbcServiceFixture.java). Keep the full application context for HTTP, security, scheduling and application wiring checks.
 - On Linux, `./scripts/dev fast backend` uses a temporary anonymous Docker config for public fixtures unless Docker settings are explicit. With local Docker, Buildx and Ryuk it builds the [pinned PostgreSQL image](../config/images/postgres/Dockerfile) once per JVM using cached layers. Testcontainers removes the session-tagged image asynchronously. Each new database uses tmpfs and skips the initial disk sync. Flyway still runs against an empty database. Use `backend:verify` for standard storage and JVM settings. To use your registry credentials, set `DOCKER_CONFIG` explicitly before the fast command.
 - For API changes, extend the feature suite and reuse the PostgreSQL configuration and MockMvc helpers. Use the photo fixture for cases that need signed transfers or approved media. Use the worker queue fixture for migration and delivery scenarios. [API fixture](../backend/src/test/java/app/howuliking/ApiMvcFixture.java) · [Photo and round fixture](../backend/src/test/java/app/howuliking/AppFlowFixture.java) · [Worker fixture](../notification-service/src/test/java/app/howuliking/notifications/PushQueueFixture.java)
 - For mobile changes, prefer rendered tests that exercise the route, provider or accessible control. Reuse the Jest native setup, provider mount and in-memory storage where they fit. Use the scripted fetch helper to drive the generated API client with explicit responses. [Jest setup](../apps/mobile/jest.config.cjs) · [Mobile fixtures](../apps/mobile/test)

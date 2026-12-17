@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useCallback } from 'react';
 import { Keyboard, SectionList, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
@@ -49,6 +49,12 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     shareFriendLink, sharing, stackLookup, visibleNotice, working,
   } = state;
 
+  const visibleRows = page.setVisible;
+  const onVisible = useCallback(({ viewableItems }: { viewableItems: { item: FriendItem; index?: number | null }[] }) => {
+    visibleRows(viewableItems.flatMap(({ item, index }) => index == null ? [] :
+      ['request' in item ? item.request.id : item.person.id]));
+  }, [visibleRows]);
+
   if (adding) return <ScrollScreen keyboard accent="friends">
     <ScreenHeader banner="friends" title="Add friends" back={{ onPress: closeAddFriends }} />
     <SearchField autoFocus={!canSearch} label="Name or username" value={peopleSearch} onChangeText={value => {
@@ -90,11 +96,12 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     <Screen accent="friends" mainAccent>
       <KeyboardLayout>
         <SectionList<FriendItem>
+          onViewableItemsChanged={onVisible}
           key={requestId ?? view}
           sections={state.sections}
           ItemSeparatorComponent={Divider}
           stickySectionHeadersEnabled={false}
-          keyExtractor={(item) => 'request' in item ? item.request.id : item.person.id}
+          keyExtractor={(item) => 'request' in item ? item.request.id : 'person' in item ? item.person.id : 'section'}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           refreshing={refreshing}

@@ -351,6 +351,19 @@ server {
             links = ("/r/123e4567-e89b-12d3-a456-426614174000", "/f/abcdefgh", "/t/abcdefgh")
             legal = ("/", "/support", "/terms", "/privacy", "/.well-known/apple-app-site-association")
             photo = "/photos/staging/12345678-1234-abcd-0000-123456789abc.jpg"
+            release = "/photos/releases/android/" + "b" * 40 + "/37/"
+            signature = "?X-Amz-Signature=" + "a" * 64
+            for filename in ("how-u-liking-beta-0.1.34-build-37.apk", "SHA256SUMS"):
+                path = release + filename
+                fetch(engine, name, api, path, 403)
+                fetch(engine, name, api, path + signature, 405, method="PUT")
+                fetch(engine, name, api, path + signature, 405, method="DELETE")
+                _, headers, body = fetch(engine, name, api, path + signature, 200)
+                require("cacheable storage fixture" in body, "Signed release missed the storage upstream")
+                expect_cache(headers, private)
+            for path in (release, release + "secret.apk", release + "metadata.json",
+                         "/photos/approved/private.jpg", "/photos/", "/privacy-exports/private.zip"):
+                fetch(engine, name, api, path + signature, 404)
             signed_photo = photo + "?X-Amz-Signature=" + "a" * 64
             for host, path, status, cache in (
                 (api, "/v1/me", 401, private), (api, "/actuator/health", 404, private),

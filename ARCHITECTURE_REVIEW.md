@@ -78,7 +78,7 @@ The [infrastructure collector](docs/runbooks/workstation-observability.md#infras
 
 ### Where the object-storage traffic goes
 
-Keep the signed host, path and headers intact. The invited site accepts staging uploads on the API hostname. Workers use a private TLS path to SSD-backed SeaweedFS. The isolated load cluster uses Nginx on 18443 and a separate worker path on 8445 so tests can stall storage independently. A Hetzner move requires separate provider qualification. [Media contract](docs/media.md) · [Storage configuration](backend/src/main/java/app/howuliking/media/MediaStorageConfiguration.java)
+Keep the signed host, path and headers intact. The invited site accepts staging uploads and [signed Android release downloads](docs/runbooks/android-push-release-check.md#share-the-verified-android-apk) on the API hostname. SeaweedFS validates download signatures and expiry. Photo reads remain private. Workers use a private TLS path to SSD-backed SeaweedFS. The isolated load cluster uses Nginx on 18443 and a separate worker path on 8445 so tests can stall storage independently. A Hetzner move requires separate provider qualification. [Media contract](docs/media.md) · [Storage configuration](backend/src/main/java/app/howuliking/media/MediaStorageConfiguration.java)
 
 ### Database ownership and recovery
 

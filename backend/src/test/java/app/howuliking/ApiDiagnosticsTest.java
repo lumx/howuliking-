@@ -79,6 +79,20 @@ class ApiDiagnosticsTest extends AppFlowFixture {
     }
 
     @Test
+    void emptyHomeCanLoadButFriendsRequireTheCurrentTerms() throws Exception {
+        UUID id = profile("friendsterms");
+        jdbc.sql("update accounts set accepted_terms_version=1 where id=:id").param("id", id).update();
+        http.perform(get("/v1/me").with(as(id))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.acceptedTermsVersion").value(1));
+        http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(id)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get("/v1/friends/page").with(as(id)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
+        acceptTerms(id);
+        http.perform(get("/v1/friends/page").with(as(id))).andExpect(status().isOk());
+    }
+
+    @Test
     void consentIsRequiredForContentAndLegalPagesAndLinkFilesArePublic() throws Exception {
         UUID id = UUID.randomUUID();
         var profile = patch("/v1/me").with(as(id)).contentType(MediaType.APPLICATION_JSON)

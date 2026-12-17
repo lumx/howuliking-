@@ -383,7 +383,7 @@ test('upload bytes fill the bar and a full transfer waits for server confirmatio
   fixture.appState = 'active';
   fixture.percent = async () => percent;
   fixture.api.reserveMediaUpload = async () => ({ id: 'job-id', status });
-  fixture.api.mediaUpload = async () => ({ id: 'job-id', status, roundId: status === 'SUCCEEDED' ? 'round-id' : undefined });
+  fixture.api.mediaUpload = jest.fn(async () => ({ id: 'job-id', status, roundId: status === 'SUCCEEDED' ? 'round-id' : undefined }));
   const app = await mount();
   const report = async value => {
     percent = value;
@@ -394,7 +394,11 @@ test('upload bytes fill the bar and a full transfer waits for server confirmatio
     assert.equal(app.state.progress.percentUploaded, 0);
     await report(47);
     assert.equal(app.state.progress.percentUploaded, 47);
+    assert.equal(fixture.api.mediaUpload.mock.calls.length, 0);
     await report(100);
+    assert.equal(fixture.api.mediaUpload.mock.calls.length, 1);
+    await report(100);
+    assert.equal(fixture.api.mediaUpload.mock.calls.length, 1);
     assert.equal(app.state.progress.photoStage, 'confirming');
     assert.equal(app.state.progress.percentUploaded, undefined);
     await act(async () => fixture.reconcile('active'));

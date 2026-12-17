@@ -44,7 +44,7 @@ function GroupDirectory() {
   return (
     <Screen accent="groups" mainAccent>
       <KeyboardLayout>
-        <FlatList
+        <FlatList onViewableItemsChanged={page.onViewableItemsChanged}
           data={page.items} onEndReached={page.more}
           ListFooterComponent={<PageControls page={page} placement="footer" />}
           keyExtractor={(item) => item.id}

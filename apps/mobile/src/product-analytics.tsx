@@ -3,7 +3,7 @@ import { AppState, Platform, Text } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { randomUUID } from 'expo-crypto';
-import { addNetworkStateListener } from 'expo-network';
+import { onReconnect } from '@/on-reconnect';
 import { ProductAnalyticsApi, ResponseError, type ProductChoice, type ProductEvent } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import type { NotificationContext, NotificationTap } from '@/push-open';
@@ -165,7 +165,7 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
     controls.current = { identity, currentGrant: grant, record: capture, begin, decide, refresh };
     void refresh();
     const foreground = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
-    const network = addNetworkStateListener(state => { if (state.isConnected) void refresh(); });
+    const network = onReconnect(refresh);
     return () => { abort.abort(); queue.length = 0; controls.current = inactiveControls;
       foreground.remove(); network.remove(); };
   }, [identity, sessionAccountId, sessionId]);

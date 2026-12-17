@@ -1,4 +1,4 @@
-import { addNetworkStateListener } from 'expo-network';
+import { onReconnect } from '@/on-reconnect';
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 import { AppDialog, Button } from '@/design-system/ui';
@@ -24,7 +24,7 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
       if (sessionError) return;
       const cleanup = () => { void cleanSignedOutPhone().catch(() => {}); };
       cleanup();
-      const network = addNetworkStateListener(state => { if (state.isConnected) cleanup(); });
+      const network = onReconnect(cleanup);
       return () => network.remove();
     }
     if (!owner || !providerSessionId) return;
@@ -37,7 +37,7 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
     };
     refresh();
     const foreground = AppState.addEventListener('change', refresh);
-    const network = addNetworkStateListener(state => { if (state.isConnected) refresh(); });
+    const network = onReconnect(refresh);
     let unsubscribe: (() => void) | undefined;
     if (firebasePush) void import('@react-native-firebase/messaging').then(({ getMessaging, onTokenRefresh }) => {
       if (active) unsubscribe = onTokenRefresh(getMessaging(), () => void phone.sync());

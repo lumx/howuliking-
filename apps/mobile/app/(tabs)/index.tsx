@@ -12,6 +12,7 @@ import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
 import { PhotoProgressBar } from '@/features/photos/photo-progress-bar';
 import { readRoundDraft, type RoundDraft } from '@/features/rounds/round-draft';
 import { useSession } from '@/state';
+import { termsVersion } from '@/api';
 import { useHomeFeed } from '@/use-home-feed';
 import { useDirectory } from '@/use-directory';
 import { radius, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
@@ -22,10 +23,11 @@ const homeViews = [{ key: 'active', label: feedViews.active }, { key: 'rounds', 
 
 export default function Home() {
   const { user, sessionId, demoMode } = useSession();
-  return <HomeScreen key={JSON.stringify([user?.id, sessionId, demoMode])} accountId={user?.id} />;
+  return <HomeScreen key={JSON.stringify([user?.id, sessionId, demoMode])} accountId={user?.id}
+    canReadFriends={demoMode || user?.acceptedTermsVersion === termsVersion} />;
 }
 
-function HomeScreen({ accountId }: { accountId?: string }) {
+function HomeScreen({ accountId, canReadFriends }: { accountId?: string; canReadFriends: boolean }) {
   const { record } = useProductAnalytics();
   const unreadCount = useActivityUnreadCount();
   const { beginInboxVisit } = useActivityRead();
@@ -46,8 +48,8 @@ function HomeScreen({ accountId }: { accountId?: string }) {
   const resumableDraft = showingRounds && !upload.pending && !upload.loading ? draft : undefined;
   const summary = homeFilterSummary(filters);
   const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
-  const friends = useDirectory('friends', '', emptyHome);
-  const noFriends = emptyHome && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
+  const friends = useDirectory('friends', '', emptyHome && canReadFriends);
+  const noFriends = emptyHome && canReadFriends && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
   const searchFilter = {
     label: summary ? 'Filters applied' : 'Filters', active: Boolean(summary), summary,
     testID: testIds.home.filters, onPress: () => setFiltersOpen(true),

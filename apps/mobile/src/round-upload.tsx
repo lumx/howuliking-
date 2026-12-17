@@ -117,6 +117,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     let transferInterrupted = false;
     let byteSample: { id: string; input: MediaUploadInput } | undefined;
     let sampling = false;
+    let checkedFullTransfer = false;
     let progressTimer: ReturnType<typeof setInterval> | undefined;
     const startedAt = Date.now();
     let delay = 1_500;
@@ -143,7 +144,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       sampling = true;
       try {
         const percent = await transfers.percentUploaded(sample.id, sample.input);
-        if (!active() || byteSample !== sample) return;
+        if (!active() || byteSample !== sample || AppState.currentState !== 'active') return;
+        // Move one scheduled check forward. Only the server can confirm publication.
+        if (percent === 100 && !checkedFullTransfer && !running) {
+          checkedFullTransfer = true;
+          clearTimeout(timer);
+          void reconcile();
+        }
         setProgress(previous => {
           if (previous?.photoStage !== 'uploading' && previous?.photoStage !== 'confirming') return previous;
           if (percent === 100) return confirming;

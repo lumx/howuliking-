@@ -42,6 +42,8 @@ flowchart LR
     Primary -->|Verified HTTPS| Kubernetes[Kubernetes ingress]
     Replica -->|Verified HTTPS| Kubernetes
     Kubernetes -->|App API and sign-in| AppRoutes[Spring and Kratos]
+    Kubernetes -->|Signed Android downloads and staging uploads| Storage[Private SeaweedFS]
+    AppRoutes -->|Authorized photo reads| Storage
     Kubernetes -->|Reviewer host only| Admin[Spring assertion and reviewer checks]
     Primary -->|Verified HTTPS| Umami[Umami dashboard proxy]
     Replica -->|Verified HTTPS| Umami

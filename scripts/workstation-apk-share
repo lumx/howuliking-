@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Publish a verified invited APK to workstation SeaweedFS and check both download links."""
+import argparse
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+SITE = Path.home() / ".local/share/howuliking-beta"
+BUCKET = "photos"
+TTL = 7 * 86400
+
+
+def upload(client, key, data, mime):
+    try:
+        client.head_object(Bucket=BUCKET, Key=key)
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+            raise
+        client.put_object(Bucket=BUCKET, Key=key, Body=data, IfNoneMatch="*", ContentType=mime,
+                          ContentDisposition=f'attachment; filename="{Path(key).name}"',
+                          CacheControl="private, no-store")
+    # Refuse to replace any existing object, including a different build under the same key.
+    with client.get_object(Bucket=BUCKET, Key=key)["Body"] as body:
+        if body.read() != data:
+            sys.exit(f"Storage content differs at {key}. No overwrite attempted.")
+
+
+def publish(files, client):
+    kube = SITE / "kubernetes"
+    command = [str(kube / "tools/kubectl"), "--kubeconfig", str(kube / "kubeconfig"),
+               "--context", "k3d-howuliking-beta", "-n", "howuliking-beta"]
+    forward = subprocess.Popen([*command, "port-forward", "--address", "127.0.0.1", "svc/storage", ":8333"],
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        match = re.match(r"Forwarding from 127\.0\.0\.1:(\d+) -> 8333", forward.stdout.readline())
+        if not match:
+            sys.exit("Cannot reach workstation storage")
+        storage = client("http://127.0.0.1:" + match[1])
+        for key, (data, mime) in files.items():
+            upload(storage, key, data, mime)
+    finally:
+        forward.terminate()
+        forward.wait(timeout=10)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--previous", required=True, type=Path)
+    parser.add_argument("--commit", default="HEAD", help="Source revision used to build the APK")
+    parser.add_argument("--links-only", action="store_true", help="Verify existing downloads without uploading")
+    args = parser.parse_args()
+    commit = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "--verify", "--end-of-options",
+                                      args.commit + "^{commit}"], text=True).strip()
+    if subprocess.run(["git", "-C", ROOT, "diff", "--quiet", commit, "--", "apps/mobile",
+                       "backend/openapi", "packages/api-client", "pnpm-lock.yaml", "package.json",
+                       "pnpm-workspace.yaml"]).returncode:
+        sys.exit("Use the checkout that produced the APK")
+    os.environ.setdefault("ANDROID_HOME", str(Path.home() / "Android/Sdk"))
+    evidence = json.loads(subprocess.check_output([ROOT / "scripts/workstation-apk-check", args.apk,
+                                                  "--previous", args.previous]))
+    origin = evidence["apiOrigin"]
+    version, code = evidence["version"], evidence["androidVersionCode"]
+    if origin != "https://howuliking-api.zhaveli.com" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        sys.exit("Expected the workstation API and a three-part Android version")
+    filename = f"how-u-liking-beta-{version}-build-{code}.apk"
+    prefix = f"releases/android/{commit}/{code}/"
+    apk = args.apk.read_bytes()
+    if hashlib.sha256(apk).hexdigest() != evidence["sha256"]:
+        sys.exit("APK changed after verification")
+    checksum = f'{evidence["sha256"]}  {filename}\n'.encode()
+    files = {prefix + filename: (apk, "application/vnd.android.package-archive"),
+             prefix + "SHA256SUMS": (checksum, "text/plain")}
+    private = SITE / "credential-inputs/media/api-storage-fields.json"
+    if private.stat().st_mode & 0o077:
+        sys.exit("Media credentials must be private")
+    fields = json.loads(private.read_text())
+
+    def client(endpoint):
+        return boto3.client("s3", endpoint_url=endpoint, region_name="us-east-1",
+                            aws_access_key_id=fields["RATING_STORAGE_ACCESS_KEY"],
+                            aws_secret_access_key=fields["RATING_STORAGE_SECRET_KEY"],
+                            config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
+                                          request_checksum_calculation="when_required",
+                                          response_checksum_validation="when_required"))
+
+    if not args.links_only:
+        publish(files, client)
+    signer = client(origin)
+    expiry = datetime.now(timezone.utc) + timedelta(seconds=TTL)
+    links = {}
+    for key, (data, _) in files.items():
+        url = signer.generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": key}, ExpiresIn=TTL)
+        with requests.get(url.split("?")[0], timeout=15, stream=True, allow_redirects=False) as response:
+            if response.status_code != 403:
+                sys.exit(f"Expected unsigned denial (403), got {response.status_code}. Check the installed release route.")
+        with requests.get(url, timeout=100, allow_redirects=False) as response:
+            if (response.status_code != 200 or "no-store" not in response.headers.get("Cache-Control", "")
+                    or response.content != data):
+                sys.exit(f"Signed download check failed for {Path(key).name} (HTTP {response.status_code})")
+        links[Path(key).name] = url
+    print(json.dumps(dict(commit=commit, sha256=evidence["sha256"], expires=expiry.isoformat(timespec="seconds"),
+                          downloads=links), indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BotoCoreError, ClientError, requests.RequestException) as error:
+        # Exceptions can contain signed URLs.
+        sys.exit(f"Storage or download request failed ({type(error).__name__})")

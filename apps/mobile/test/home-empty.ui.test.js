@@ -30,12 +30,13 @@ jest.doMock("@/product-analytics", () => ({ useProductAnalytics: () => { home.ac
 jest.doMock("@/round-upload", () => ({ useRoundUpload: () => home.upload, roundPhotoProgress: value => value }));
 jest.doMock("@/features/photos/photo-progress-bar", () => ({ PhotoProgressBar: props => { home.progress = props; return null; } }));
 jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () => home.draft }));
+jest.doMock('@/api', () => ({ termsVersion: 2 }));
 jest.doMock("@/state", () => {
   const { useState } = require("react");
   function useSession() {
       const [, setRevision] = useState(0);
       home.rerenderSession = () => setRevision(value => value + 1);
-      return { user: { id: home.accountId }, sessionId: home.sessionId };
+      return { user: { id: home.accountId, acceptedTermsVersion: home.terms }, sessionId: home.sessionId };
     }
   return { useSession };
 });
@@ -54,9 +55,9 @@ jest.doMock("@/test-ids", () => ({ testIds: {home: {}} }));
 
 const { default: Home } = require('../app/(tabs)/index.tsx');
 
-async function screen({ view = 'active', feed, friends, draft, upload = {}, unreadCount = 0 } = {}) {
+async function screen({ view = 'active', terms = 2, feed, friends, draft, upload = {}, unreadCount = 0 } = {}) {
   globalThis.home = {
-    params: { view },
+    params: { view }, terms,
     accountId: 'account',
     sessionId: 'session',
     unreadCount,
@@ -235,5 +236,16 @@ test('My rounds opens the confirmed round and clears its receipt', async () => {
     home.actions.get('View round')();
     assert.deepEqual(home.links, [{ pathname: '/round/[id]', params: { id: 'published' } }]);
     assert.equal(cleared, 1);
+  } finally { await app.close(); }
+});
+
+test('empty home waits for current terms before checking for friends', async () => {
+  const app = await screen({ terms: 1 });
+  try {
+    assert.equal(home.readFriends, false);
+    assert.ok(!home.text.includes('Add your first friend'));
+    home.terms = 2;
+    await act(async () => home.rerenderSession());
+    assert.equal(home.readFriends, true);
   } finally { await app.close(); }
 });

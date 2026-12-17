@@ -266,3 +266,81 @@ test('non-relationship directories do not poll while active', async () => {
     jest.useRealTimers();
   }
 });
+
+test('denial clears rows and suspends automatic reads until retry', async () => {
+  jest.useFakeTimers();
+  const read = jest.fn(async () => ({ items: [{ id: 'friend' }] }));
+  globalThis.fixture = { read };
+  let screen;
+  try {
+    screen = await mountProvider(Fragment, () => useDirectory('friends', ''));
+    await act(async () => { jest.advanceTimersByTime(0); });
+    read.mockRejectedValueOnce(Object.assign(new Error('Terms required'), { status: 403 }));
+    await act(async () => { jest.advanceTimersByTime(15_000); });
+    assert.deepEqual(screen.state.items, []);
+    assert.equal(screen.state.error, 'Terms required');
+    await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+    assert.equal(read.mock.calls.length, 2);
+    await act(async () => screen.state.retry());
+    assert.deepEqual(screen.state.items, [{ id: 'friend' }]);
+    await act(async () => { jest.advanceTimersByTime(15_000); });
+    assert.equal(read.mock.calls.length, 4);
+  } finally { await screen?.close(); jest.useRealTimers(); }
+});
+
+test('polls the first and visible pages and checks skipped rows on re-entry', async () => {
+  jest.useFakeTimers();
+  const calls = [];
+  let changed = false;
+  globalThis.fixture = { read: async cursor => {
+    calls.push(cursor);
+    if (!cursor) return { items: [{ id: 'a' }], nextCursor: 'second' };
+    if (cursor === 'second') return { items: [{ id: changed ? 'updated' : 'b' }], nextCursor: 'third' };
+    return { items: [{ id: 'c' }] };
+  } };
+  let screen;
+  try {
+    screen = await mountProvider(Fragment, () => useDirectory('groups', ''));
+    await act(async () => { jest.advanceTimersByTime(0); });
+    await act(async () => screen.state.more());
+    await act(async () => screen.state.more());
+    calls.length = 0;
+    changed = true;
+    const visible = id => screen.state.onViewableItemsChanged({ viewableItems: [{ item: { id } }] });
+    await act(async () => { visible('c'); jest.advanceTimersByTime(15_000); });
+    assert.deepEqual(calls, [undefined, 'third']);
+    assert.deepEqual(screen.state.items.map(row => row.id), ['a', 'b', 'c']);
+    await act(async () => visible('b'));
+    assert.deepEqual(calls, [undefined, 'third', undefined, 'second']);
+    assert.deepEqual(screen.state.items.map(row => row.id), ['a', 'updated', 'c']);
+  } finally { await screen?.close(); jest.useRealTimers(); }
+});
+
+test('scrolling during a poll checks the newly visible page when the pending read finishes', async () => {
+  jest.useFakeTimers();
+  const last = Promise.withResolvers();
+  let hold = false;
+  const calls = [];
+  globalThis.fixture = { read: async cursor => {
+    calls.push(cursor);
+    if (!cursor) return { items: [{ id: 'a' }], nextCursor: 'second' };
+    if (cursor === 'second') return { items: [{ id: 'b' }], nextCursor: 'third' };
+    return hold ? last.promise : { items: [{ id: 'c' }] };
+  } };
+  let screen;
+  try {
+    screen = await mountProvider(Fragment, () => useDirectory('friends', ''));
+    await act(async () => { jest.advanceTimersByTime(0); });
+    await act(async () => screen.state.more());
+    await act(async () => screen.state.more());
+    calls.length = 0;
+    hold = true;
+    await act(async () => { screen.state.setVisible(['c']); jest.advanceTimersByTime(15_000); });
+    await act(async () => screen.state.setVisible(['b']));
+    assert.deepEqual(calls, [undefined, 'third']);
+    await act(async () => last.resolve({ items: [{ id: 'c' }] }));
+    assert.deepEqual(calls, [undefined, 'third', undefined, 'second']);
+    await act(async () => screen.state.setVisible(['c']));
+    assert.equal(calls.length, 4);
+  } finally { await screen?.close(); jest.useRealTimers(); }
+});

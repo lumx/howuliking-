@@ -82,12 +82,20 @@ export function RecipientPicker({ audience, friendIds, groupIds, setFriendIds, s
   const [search, setSearch] = useState('');
   const people = useDirectory('friends', search);
   const groups = useDirectory('groups', search);
+  const showPeople = people.setVisible;
+  const showGroups = groups.setVisible;
+  const onVisible = useCallback(({ viewableItems }: { viewableItems: { item: Choice; index?: number | null }[] }) => {
+    const ids = viewableItems.flatMap(({ item, index }) => index == null ? [] : [item.id]);
+    showPeople(ids);
+    showGroups(ids);
+  }, [showGroups, showPeople]);
   const searching = Boolean(search.trim());
   const included = useMemo(() => new Set(groupIds.length ? audience?.map(person => person.id) : []), [audience, groupIds.length]);
   const noFriends = !people.loading && !people.error && !people.items.length && !people.hasMore;
   const noGroups = !groups.loading && !groups.error && !groups.items.length && !groups.hasMore;
   return (
     <SectionList<Choice>
+      onViewableItemsChanged={onVisible}
       style={expanded ? styles.expanded : styles.list}
       sections={[{ title: 'Saved groups', data: groups.items }, { title: 'Friends', data: people.items }]}
       ItemSeparatorComponent={Divider}

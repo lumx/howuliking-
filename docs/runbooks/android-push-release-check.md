@@ -31,12 +31,17 @@ The [upgrade helper](../../scripts/android-upgrade-evidence) checks the package,
 
 ### Share the verified Android APK
 
-Keep the previous APK available for upgrade checks. Copy the new candidate to a filename with its version and build code, and generate its SHA-256 checksum in the same folder. Share only the APK and checksum.
+Always use the workstation’s private Helm-managed SeaweedFS storage for Android beta distribution. Keep the prior APK locally for upgrade verification. Use the existing API hostname for downloads. Do not upload artifacts to Cloudflare R2, start a temporary tunnel or enable public bucket access.
 
-- With private Cloudflare R2, place both files under a path that includes the commit and build code. Use AWS CLI v2 with a bucket-scoped token and make expiring download links. [R2 authentication](https://developers.cloudflare.com/r2/api/tokens/) · [Expiring download links](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
-- With a temporary Cloudflare share, use a dedicated directory containing only the versioned APK and checksum and a loopback file server. Set and record a stop time for the share. Stop the file server and tunnel at that time.
+After the signed build and upgrade checks, run the [sharing helper](../../scripts/workstation-apk-share) on the Linux workstation with Python, boto3, requests and the Android SDK. Set `PREVIOUS_APK` to the previous signed APK path and `SOURCE_COMMIT` to the revision that produced the candidate.
 
-Download both files through the shared URLs. Check the APK against the downloaded checksum and the digest from the local APK verifier. Record the source commit, version, build code, digest, and download expiry in the handoff. Keep the two files available locally for a retry if the share fails. Establish this manual build and verification path before enabling a future merge-triggered build.
+```sh
+scripts/workstation-apk-share .dev/mobile/android-workstation.apk --previous "$PREVIOUS_APK" --commit "$SOURCE_COMMIT"
+```
+
+The helper verifies the artifact, uses the existing media credentials and a loopback port-forward to the beta storage service, and writes only the versioned APK and `SHA256SUMS` under `photos/releases/android/<full-commit>/<build-code>/`. Existing files must match byte for byte. It checks unsigned denial and downloads both signed files over HTTPS before returning links. Send the links and UTC expiry to the requester. Keep signed URLs out of logs, Git and release evidence. Record the version, code, source revision and SHA-256. Links expire after seven days. The files remain private. To refresh links from the matching checkout, repeat the command with `--links-only`.
+
+Helm revision 81 has exact routes for build 36. Before sharing another build, verify the installed chart includes the [versioned Android route](../../config/benchmarks/workstation/chart/files/media-public.conf). If an upload succeeded but the route is missing, keep the files and retry with `--links-only` after an authorized chart rollout. Keep photo reads, listings and release writes private.
 
 ### Verify the notification inbox
 

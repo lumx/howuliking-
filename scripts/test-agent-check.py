@@ -44,6 +44,18 @@ sys.exit(75)
         self.assertEqual(err.count("Class0.java"), 1)
         self.assertNotRegex(err, "INFO|Bad.java|private|example.org")
 
+    def test_surefire_failure_location_survives_expected_exceptions(self):
+        status, _, err = self.result("""
+for i in range(12):
+    print(f"Expected{i}Exception")
+print("[ERROR]   app.example.ExampleTest.broken:613 private body")
+exit(1)
+""")
+        self.assertEqual(status, 1)
+        self.assertEqual(err.splitlines()[1], "ExampleTest.java:613")
+        self.assertNotIn("private", err)
+        self.assertLessEqual(len(err.splitlines()), checks.LIMIT + 1)
+
     def test_error_without_safe_detail_still_fails(self):
         status, _, err = self.result("print('arbitrary unstructured value'); exit(9)")
         self.assertEqual(status, 9)
@@ -58,6 +70,72 @@ sys.exit(75)
             ("FAIL: test_login (test_review.Client)", "test_login"),
         ]:
             self.assertEqual(checks.diagnostic(message), detail)
+
+    def test_class_counts_exclude_reactor_totals(self):
+        details = {}
+        for line in ("[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0 -- in a.OneTest",
+                     "[ERROR] Tests run: 4, Failures: 1, Errors: 1, Skipped: 1 -- in a.TwoTest",
+                     "[ERROR] Tests run: 7, Failures: 1, Errors: 1, Skipped: 1"):
+            checks.record_summary(details, line)
+        self.assertEqual(details, {"passed": 4, "failed": 2, "skipped": 1})
+
+    def test_worker_rejects_false_passes_and_unexpected_output(self):
+        from fast_loop import worker_result
+        self.assertEqual(worker_result("2 0 0 pass"), (0, None, dict(passed=2, failed=0, skipped=0)))
+        self.assertEqual(worker_result("1 1 0 failed ExampleTest.java:4 AssertionFailedError")[0], 1)
+        self.assertEqual(worker_result("1 0 1 incomplete: skipped or aborted tests")[0], 1)
+        self.assertEqual(worker_result("compile Example.java:7 compiler.err.expected")[0], 1)
+        for response in ("", "0 0 0 pass", "1 0 1 pass", "1 1 0 pass", "1 0 0 pass private data"):
+            status, error, _ = worker_result(response)
+            self.assertEqual(status, 2)
+            self.assertNotIn("private", error)
+
+    def test_templates_require_distinct_reviewed_contexts(self):
+        self.assertFalse(affected.use_templates(affected.JDBC))
+        self.assertFalse(affected.use_templates(["CurrentRoutesTest", "RewriteApiTest#example"]))
+        self.assertFalse(affected.use_templates([*affected.REWRITE, "WorkstationRecoveryTest"]))
+        self.assertTrue(affected.use_templates(affected.REWRITE))
+        self.assertTrue(affected.use_templates(["CurrentRoutesTest", "StoreReviewApiTest"]))
+        self.assertTrue(affected.use_templates([*affected.JDBC, "PublicReviewerAccessTest", "DatabaseUpgradeTest"]))
+
+    def test_fixture_bytecode_invalidates_only_jdbc_sessions(self):
+        from fast_loop import snapshot
+        with tempfile.TemporaryDirectory() as work:
+            prior = Path.cwd()
+            try:
+                os.chdir(work)
+                file = Path("backend/target/test-classes/app/howuliking/BetaTestImages$Postgres.class")
+                file.parent.mkdir(parents=True)
+                file.touch()
+                self.assertIn(file, snapshot([], jdbc=True))
+                self.assertNotIn(file, snapshot([]))
+                self.assertNotIn(file, snapshot([], jdbc=True, sources_only=True))
+            finally:
+                os.chdir(prior)
+
+    def test_loop_pairs_are_real_and_exclude_spring_contexts(self):
+        from fast_loop import PAIRS
+        for test, source in PAIRS.items():
+            path = Path("app/howuliking", source)
+            self.assertTrue((Path("backend/src/main/java") / path.with_suffix(".java")).is_file())
+            fixture = (affected.BACKEND_TESTS / path.parent / (test + ".java")).read_text()
+            self.assertNotRegex(fixture, r"@SpringBootTest|@Container|@Testcontainers|extends .*Fixture")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux workstation only")
+    def test_private_build_uses_separate_outputs_and_releases_slot(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as work, patch.object(Path, "read_text", return_value="MemAvailable: 16000000 kB"):
+            root = Path(work) / "snapshot"
+            slot = Path(work) / "slot"
+            slot.touch()
+            with ExitStack() as stack:
+                self.assertIsNotNone(checks.private_build(root, stack, slot))
+                self.assertFalse((root / "backend/target").exists())
+                self.assertFalse((root / ".env").exists())
+                self.assertFalse((root / "backend/src").is_symlink())
+                self.assertIsNone(checks.private_build(Path(work) / "extra", stack, slot))
+            with ExitStack() as stack, patch.object(Path, "read_text", return_value="MemAvailable: 1000 kB"):
+                self.assertIsNone(checks.private_build(Path(work) / "low", stack, slot))
 
     def test_compose_metadata_only(self):
         request = "11111111-2222-3333-4444-555555555555"
@@ -163,22 +241,36 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["gates"], ["check", "release:check"])
 
     def test_changed_stops_at_first_failure(self):
-        with patch.object(checks, "execute", return_value=(75, 4, ["busy"])) as execute:
+        with patch.object(checks, "execute", return_value=(75, 4, ["busy"], {})) as execute:
             result = self.invoke("changed", "scripts/dev", "README.md")
         self.assertEqual(result["exit"], 75)
         self.assertEqual(execute.call_count, 1)
 
     def test_median_budget_and_no_retries_after_failure(self):
-        with patch.object(checks, "execute", side_effect=[(0, n, []) for n in (30, 500, 35)]):
+        with patch.object(checks, "execute", side_effect=[(0, n, [], {}) for n in (30, 500, 35)]):
             result = self.invoke("--repeat", "3", "--budget-ms", "34", "unit")
         self.assertEqual((result["exit"], result["elapsed_ms"]), (3, 35))
-        with patch.object(checks, "execute", return_value=(1, 3, ["failed"])) as execute:
+        with patch.object(checks, "execute", return_value=(1, 3, ["failed"], {})) as execute:
             self.assertEqual(self.invoke("--repeat", "3", "unit")["exit"], 1)
         self.assertEqual(execute.call_count, 1)
         self.assertEqual(self.invoke("--repeat", "0", "db")["exit"], 2)
 
-    def test_loop_excludes_integration_suites(self):
-        self.assertEqual(self.invoke("loop", "AccountActionBudgetTest")["exit"], 2)
+    def test_loop_excludes_full_contexts_and_migrations(self):
+        for name in ("RewriteLifecycleTest", "OwnerModerationTest", "DatabaseUpgradeTest"):
+            self.assertEqual(self.invoke("loop", name)["exit"], 2)
+
+    def test_shared_jdbc_slice_and_loop(self):
+        plan = self.invoke("changed", "--plan", "backend/src/test/java/app/howuliking/JdbcServiceFixture.java")
+        self.assertEqual(plan["steps"], [["backend", *affected.JDBC]])
+        self.assertEqual(plan["gates"], ["backend:verify"])
+        self.assertEqual(checks.PRESETS["db"], [*checks.FAST, "backend", *affected.JDBC])
+        for name in affected.JDBC:
+            path = affected.BACKEND_TESTS / "app/howuliking" / (name + ".java")
+            self.assertIn("extends JdbcServiceFixture", path.read_text())
+            self.assertTrue(Path("backend/src/main/java/app/howuliking", name.removesuffix("Test") + ".java").is_file())
+            with patch.dict(os.environ, {"DOCKER_HOST": "remote"}), patch.object(checks, "execute") as execute:
+                self.assertEqual(self.invoke("loop", name)["exit"], 2)
+                execute.assert_not_called()
 
     def test_operator_script_is_parsed_not_executed(self):
         with tempfile.TemporaryDirectory() as work:

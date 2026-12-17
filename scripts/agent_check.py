@@ -9,6 +9,9 @@ from statistics import median
 import subprocess
 import sys
 import time
+import tempfile
+from contextlib import ExitStack
+import signal
 
 import affected
 
@@ -18,8 +21,8 @@ PRESETS = {
     "runner": ["python3", "-B", "scripts/test-agent-check.py"],
     "unit": [*FAST, "backend", *affected.UNIT],
     "rewrite": [*FAST, "backend", *affected.REWRITE],
-    "db": [*FAST, "backend", "AccountActionBudgetTest"],
-    "integration": [*FAST, "backend", "AccountActionBudgetTest", "GdprSupportCasesTest", "DatabaseUpgradeTest"],
+    "db": [*FAST, "backend", *affected.JDBC],
+    "integration": [*FAST, "backend", *affected.JDBC, "DatabaseUpgradeTest"],
     "contract": [*FAST, "ui", "test/round-api.ui.test.ts"],
     "layout": [*FAST, "ui", "test/responsive-layout.ui.test.js", "test/demo-session.ui.test.js"],
     "desk": [DEV, "moderation:verify"],
@@ -105,27 +108,108 @@ def diagnostic(line):
     return None
 
 
-def execute(label, command):
+def record_summary(details, line):
+    # Count per-class Surefire records once. Reactor totals repeat the same tests.
+    match = re.match(r"^\[(?:INFO|ERROR|WARNING)\] Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+).* -- in ", line)
+    if match:
+        total, failures, errors, skipped = map(int, match.groups())
+        failed = failures + errors
+        for key, value in (("passed", total - failed - skipped), ("failed", failed), ("skipped", skipped)):
+            details[key] = details.get(key, 0) + value
+
+
+def private_build(root, stack, slot=Path("scripts/fast-check")):
+    """Allow one bounded, offline Maven build alongside a busy workstation build."""
+    import fcntl
+    from fast_loop import build_inputs, snapshot
+
+    lock = stack.enter_context(slot.open())
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return None
+    available = re.search(r"^MemAvailable:\s+(\d+) kB", Path("/proc/meminfo").read_text(), re.M)
+    if not available or int(available[1]) < 12 * 1024 * 1024:
+        return None
+    inputs = snapshot([], sources_only=True)
+    for path in build_inputs():
+        dest = root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_dir():
+            shutil.copytree(path, dest)
+        else:
+            shutil.copy2(path, dest)
+    return inputs
+
+
+def execute(label, command, *, workspace=None):
     start = time.monotonic()
     evidence = {}
+    details = {}
     env = dict(os.environ, NO_COLOR="1", PYTHONDONTWRITEBYTECODE="1")
+    backend = command[:3] == [*FAST, "backend"]
+    if backend:
+        env["FAST_DB_TEMPLATES"] = "1" if affected.use_templates(command[3:]) else "0"
     java_gate = label in ("api:generate", "check", "backend:verify", "mobile:verify", "release:check")
     if java_gate and not env.get("JAVA_HOME") and not shutil.which("javac"):
         jdks = list((Path.home() / ".local/opt").glob("jdk-25*/bin/javac"))
         if len(jdks) == 1 and os.access(jdks[0], os.X_OK):
             env["JAVA_HOME"] = str(jdks[0].parents[1])
+
+    def invoke(cwd=None):
+        if cwd:
+            details["private_build"] = True
+        evidence.clear()
+        failures = {}
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd,
+                              text=True, errors="replace", env=env, start_new_session=True) as child:
+            try:
+                for line in child.stdout:
+                    if backend and "Tests run:" in line:
+                        record_summary(details, line)
+                    # Expected exceptions in passing tests can fill the diagnostic budget
+                    # before Surefire reports the actual failure. Keep its locations first.
+                    if line.startswith("[ERROR]") and len(failures) < LIMIT:
+                        match = re.match(r"^\[ERROR\]\s+(?:[\w$]+\.)*([\w$]+Test)\.[\w$]+:(\d+)\b", line)
+                        if match:
+                            failures[f"{match[1]}.java:{match[2]}"] = None
+                    if len(evidence) < LIMIT and (item := diagnostic(line)):
+                        evidence[item] = None
+                if failures:
+                    locations = list(failures | evidence)[:LIMIT]
+                    evidence.clear()
+                    evidence.update(dict.fromkeys(locations))
+                return child.wait()
+            except BaseException:
+                if child.poll() is None:
+                    try:
+                        os.killpg(child.pid, signal.SIGTERM)
+                        child.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                raise
+
     try:
-        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace", env=env) as child:
-            for line in child.stdout:
-                if len(evidence) < LIMIT and (item := diagnostic(line)):
-                    evidence[item] = None
-            status = child.wait()
+        env.pop("FAST_PRIVATE_BUILD", None)
+        status = invoke()
+        if (status == 75 and backend and sys.platform == "linux"
+                and "Another RAM-backed build is already running" in evidence):
+            from fast_loop import snapshot
+            with ExitStack() as stack:
+                root = workspace or Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="fast-build-"))) / "build"
+                inputs = private_build(root, stack)
+                if inputs is not None:
+                    env["FAST_PRIVATE_BUILD"] = str(root.resolve())
+                    status = invoke(root)
+                    if status == 0 and inputs != snapshot([], sources_only=True):
+                        status, evidence = 2, {"Sources changed during private build. Rerun the check.": None}
     except OSError:
         status = 127
-        evidence["Missing or inaccessible executable"] = None
+        evidence["Missing or inaccessible executable or build input"] = None
     code = status if status >= 0 else 128 - status
-    return code, round((time.monotonic() - start) * 1000), list(evidence)
+    return code, round((time.monotonic() - start) * 1000), list(evidence), details
 
 
 def emit(result, machine):
@@ -147,6 +231,10 @@ def emit(result, machine):
     if "elapsed_ms" in result:
         state = "FAIL" if result["exit"] else "PASS"
         summary = f"{state} {result['target']} {result['elapsed_ms'] / 1000:.2f}s"
+        if "passed" in result:
+            summary += f" passed={result['passed']} failed={result['failed']} skipped={result['skipped']}"
+        if result.get("private_build"):
+            summary += " private build"
         if "samples_ms" in result:
             summary += f" median of {len(result['samples_ms'])}"
         if result["exit"]:
@@ -159,7 +247,7 @@ def emit(result, machine):
 def run(label, command, *, ci=False, machine=False, repeat=1, budget=None):
     samples = []
     for _ in range(repeat):
-        code, elapsed, errors = execute(label, command)
+        code, elapsed, errors, details = execute(label, command)
         if code:
             break
         samples.append(elapsed)
@@ -170,7 +258,7 @@ def run(label, command, *, ci=False, machine=False, repeat=1, budget=None):
         else:
             print("\n".join(errors) or "No matching error locations. Check the job conclusion.")
         return 0
-    result = dict(target=label, exit=code, elapsed_ms=elapsed)
+    result = dict(target=label, exit=code, elapsed_ms=elapsed, **details)
     if code:
         result["errors"] = errors or ["No safe diagnostic matched. Inspect the failing check locally."]
     else:
@@ -208,8 +296,8 @@ def changed(args, machine):
                 command = ["python3", "-B", "scripts/affected.py", *targets]
             else:
                 command = PRESETS.get(label, [*FAST, label, *targets])
-            code, elapsed, errors = execute(label, command)
-            result["checks"].append(dict(target=label, elapsed_ms=elapsed, exit=code))
+            code, elapsed, errors, details = execute(label, command)
+            result["checks"].append(dict(target=label, elapsed_ms=elapsed, exit=code, **details))
             if code:
                 result.update(exit=code, errors=[f"Failed check: {label}", *errors])
                 break
@@ -249,7 +337,7 @@ def main(args):
     if mode == "fast":
         if target == "loop" and not benchmark and len(args) == 1:
             from fast_loop import PAIRS, session
-            if args[0] in PAIRS:
+            if args[0] in PAIRS or args[0] in affected.JDBC:
                 return session(args[0], execute, emit, machine)
         if target == "changed" and not benchmark:
             return changed(args, machine)
@@ -272,4 +360,5 @@ def main(args):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     sys.exit(main(sys.argv[1:]))

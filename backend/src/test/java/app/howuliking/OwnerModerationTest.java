@@ -23,8 +23,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -605,6 +607,8 @@ class OwnerModerationTest extends AccessTokenFixture {
     @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired ObjectMapper json;
     @Autowired ApiRetention retention;
+    // Tests invoke retention directly. Scheduled jobs can deadlock with the per-test truncate.
+    @MockitoBean TaskScheduler scheduler;
     MockMvc http;
 
     @BeforeEach

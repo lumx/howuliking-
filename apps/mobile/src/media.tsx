@@ -24,7 +24,46 @@ function deleteCacheFile(file?: File) {
   try { file?.delete(); } catch { /* Cache cleanup is best effort. */ }
 }
 
+// Share only concurrent reads. A later mount must pass server authorization again.
+type Download = { controller: AbortController; readers: number; bytes: Promise<Uint8Array> };
+const downloads = new Map<string, Download>();
+
+async function download(assetId: string, sessionId: string, signal: AbortSignal, variant?: MediaVariant) {
+  const key = JSON.stringify([sessionId, assetId, variant]);
+  let pending = downloads.get(key);
+  if (!pending) {
+    const controller = new AbortController();
+    const bytes = fetchMedia(assetId, sessionId, controller.signal, variant).then(async response => {
+      if (!response.ok) throw new Error('Photo unavailable.');
+      return new Uint8Array(await response.arrayBuffer());
+    }).finally(() => {
+      if (downloads.get(key)?.controller === controller) downloads.delete(key);
+    });
+    pending = { controller, readers: 0, bytes };
+    downloads.set(key, pending);
+  }
+  const shared = pending;
+  shared.readers++;
+  const release = () => {
+    if (--shared.readers === 0 && downloads.get(key) === shared) {
+      downloads.delete(key);
+      shared.controller.abort();
+    }
+  };
+  signal.addEventListener('abort', release);
+  try {
+    const bytes = await shared.bytes;
+    if (shared.controller.signal.aborted) throw new Error('Photo request cancelled.');
+    return bytes;
+  } finally {
+    signal.removeEventListener('abort', release);
+    if (!signal.aborted) release();
+  }
+}
+
 export function clearAuthenticatedImageCache() {
+  for (const entry of downloads.values()) entry.controller.abort();
+  downloads.clear();
   try {
     for (const entry of Paths.cache.list()) {
       if (entry instanceof File && entry.name.startsWith(cachePrefix)) deleteCacheFile(entry);
@@ -57,12 +96,7 @@ function SessionImage({ assetId, sessionId, variant, fallback, onError, ...props
       setStatus('loading');
       const current = () => !next.signal.aborted && isApiSessionCurrent(sessionId);
       try {
-        const response = await fetchMedia(assetId, sessionId, next.signal, variant);
-        if (!response.ok) {
-          if (current()) setStatus('unavailable');
-          return;
-        }
-        const bytes = new Uint8Array(await response.arrayBuffer());
+        const bytes = await download(assetId, sessionId, next.signal, variant);
         if (!current()) return;
         display = newCacheFile();
         display.write(bytes);

@@ -47,7 +47,7 @@ export function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () =
 
   return <Screen accent="groups">
     <GalleryBack onPress={onClose} />
-    <FlatList data={members.items} keyExtractor={person => person.id} ItemSeparatorComponent={Divider}
+    <FlatList onViewableItemsChanged={members.onViewableItemsChanged} data={members.items} keyExtractor={person => person.id} ItemSeparatorComponent={Divider}
       onEndReached={members.more} contentContainerStyle={styles.content}
       ListHeaderComponent={<>
         <Header banner="groups" title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />

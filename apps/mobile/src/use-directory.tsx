@@ -13,35 +13,46 @@ import { foregroundPush } from '@/foreground-notifications';
 
 type Page<T> = { items: T[]; nextCursor?: string | null };
 type DirectoryErrorKind = 'initial' | 'refresh' | 'more';
-type Window<T> = Page<T> & { key: string; pageCount?: number; loading?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
+type LoadedPage<T> = Page<T> & { cursor?: string; stale?: boolean };
+type Window<T> = Page<T> & { key: string; pages?: LoadedPage<T>[]; denied?: boolean; loading?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
 type Rows = { people: PersonLookup; friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
 
 // Relationship state can change on another phone while this directory remains open.
 // Keep the live lists fresh without adding background traffic to the other directories.
 const liveDirectoryKinds = new Set<keyof Rows>(['people', 'friends', 'requests', 'groups']);
 const directoryPollMs = 15_000;
-type ReadMode = 'explicit' | 'background';
+type ReadMode = 'explicit' | 'background' | 'visible';
 
 export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string,
   { membersOnly, requestId, onRefresh }: {
     membersOnly?: boolean; requestId?: string; onRefresh?: (committed: Promise<boolean>) => void;
   } = {}) {
-  const { sessionId, demoMode } = useSession();
+  const { sessionId, demoMode, user } = useSession();
   const demo = useData();
   const q = kind === 'templates' || kind === 'groups' ? search.trim() : search.trim().replace(/^@(?=.)/, '');
-  const key = JSON.stringify([sessionId, kind, q, groupId, membersOnly, requestId, enabled]);
+  const key = JSON.stringify([sessionId, user?.acceptedTermsVersion, kind, q, groupId, membersOnly, requestId, enabled]);
   type Row = Rows[K];
   const [window, setWindow] = useState<Window<Row>>();
   const active = useRef(false);
   const pending = useRef<{ request: AbortController; mode: ReadMode } | undefined>(undefined);
   const latest = useRef<Window<Row> | undefined>(undefined);
+  const visible = useRef<Set<string> | undefined>(undefined);
+  const wakeVisible = useRef<() => void>(undefined);
+  const setVisible = useCallback((ids: string[]) => {
+    visible.current = new Set(ids);
+    wakeVisible.current?.();
+  }, []);
+  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { item: { id: string } }[] }) => {
+    setVisible(viewableItems.map(({ item }) => item.id));
+  }, [setVisible]);
+  useLayoutEffect(() => { visible.current = undefined; }, [key]);
   const demoRef = useRef(demo);
   useLayoutEffect(() => { demoRef.current = demo; }, [demo]);
 
   const read = useCallback(async (cursor?: string, mode: ReadMode = 'explicit') => {
     if (!enabled || !active.current || (!sessionId && !demoMode)) return false;
     const cached = latest.current?.key === key ? latest.current : undefined;
-    if (mode === 'background' && (pending.current || (cached?.retryAt ?? 0) > Date.now())) return false;
+    if (mode !== 'explicit' && (pending.current || cached?.denied || (cached?.retryAt ?? 0) > Date.now())) return false;
     if (cursor && pending.current?.mode === 'explicit') return false;
     // An explicit read after a mutation must replace any pre-mutation snapshot.
     pending.current?.request.abort();
@@ -77,36 +88,51 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       }
     };
     try {
-      const rows = new Map((cursor ? cached?.items ?? [] : []).map(row => [row.id, row]));
-      const pagesToRead = mode === 'background' ? cached?.pageCount ?? 1 : 1;
+      const previous = cached?.pages ?? [];
+      const pages: LoadedPage<Row>[] = cursor ? [...previous] : [];
+      const pagesToRead = mode !== 'explicit' ? Math.max(previous.length, 1) : 1;
       let nextCursor = cursor;
-      let pageCount = cursor ? cached?.pageCount ?? 1 : 0;
       for (let index = 0; index < pagesToRead; index++) {
-        const page = await loadPage(nextCursor);
-        if (request.signal.aborted) return false;
-        for (const row of page.items) rows.set(row.id, row as Row);
-        pageCount++;
-        nextCursor = page.nextCursor ?? undefined;
+        const old = previous[index];
+        // Always check the head and follow changed boundaries using the new cursor.
+        // An unchanged offscreen page can wait until it scrolls back into view.
+        const viewport = visible.current;
+        if (index > 0 && old && old.cursor === nextCursor && viewport
+            && !old.items.some(item => viewport.has(item.id))) {
+          pages.push(mode === 'visible' ? old : { ...old, stale: true });
+          nextCursor = old.nextCursor ?? undefined;
+        } else {
+          const page = await loadPage(nextCursor);
+          if (request.signal.aborted) return false;
+          pages.push({ items: page.items as Row[], cursor: nextCursor, nextCursor: page.nextCursor });
+          nextCursor = page.nextCursor ?? undefined;
+        }
         if (!nextCursor) break;
       }
-      save({ key, pageCount, items: [...rows.values()], nextCursor });
+      const rows = new Map<string, Row>();
+      for (const page of pages) for (const row of page.items) rows.set(row.id, row);
+      save({ key, pages, items: [...rows.values()], nextCursor });
       return true;
     } catch (failure) {
       if (request.signal.aborted) return false;
       const denied = accessDenialStatus(failure);
-      if (denied) save({ key, items: [], loading: true });
+      if (denied) save({ key, items: [], loading: true, denied: true });
       const error = await describeApiError(failure, 'Couldn’t load this list.');
       const offline = !denied && await failedOffline(failure);
       if (request.signal.aborted) return false;
       const items = denied ? [] : cached?.items ?? [];
       const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
-      save({ key, items, pageCount: denied ? undefined : cached?.pageCount,
+      save({ key, items, denied: Boolean(denied), pages: denied ? undefined : cached?.pages,
         nextCursor: denied ? undefined : cursor ?? cached?.nextCursor, errorKind,
         error: offline ? offlineMessage('this list') : error.message,
         retryAt: error.retryAfterSeconds ? backgroundRetryAt(error.retryAfterSeconds) : undefined });
       return false;
     } finally {
-      if (pending.current?.request === request) pending.current = undefined;
+      if (pending.current?.request === request) {
+        pending.current = undefined;
+        // A skipped page may have scrolled onscreen while a later page was loading.
+        if (!latest.current?.error) wakeVisible.current?.();
+      }
     }
   }, [enabled, sessionId, demoMode, kind, key, q, groupId, membersOnly, requestId]);
 
@@ -139,6 +165,13 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       if (foreground() && !disconnected) void revalidate();
       schedulePoll();
     };
+    if (live) wakeVisible.current = () => {
+      const current = latest.current;
+      if (foreground() && !disconnected && current?.key === key && current.pages?.some(page =>
+        page.stale && page.items.some(item => visible.current?.has(item.id)))) {
+        void read(undefined, 'visible');
+      }
+    };
     initialTimer = setTimeout(() => {
       if (!live || foreground()) void refresh();
       schedulePoll();
@@ -163,6 +196,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     }) : undefined;
     return () => {
       stopped = true;
+      wakeVisible.current = undefined;
       if (initialTimer !== undefined) clearTimeout(initialTimer);
       if (pollTimer !== undefined) clearTimeout(pollTimer);
       appState?.remove();
@@ -172,7 +206,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       pending.current?.request.abort();
       pending.current = undefined;
     };
-  }, [demoMode, enabled, kind, q, read, refresh, sessionId]));
+  }, [demoMode, enabled, key, kind, q, read, refresh, sessionId]));
 
   const current = window?.key === key && enabled ? window : undefined;
   const more = () => {
@@ -182,13 +216,15 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     if (latest.current?.key !== key) return;
     pending.current?.request.abort();
     pending.current = undefined;
-    const next = { ...latest.current, loading: false, items: replacement
-      ? latest.current.items.map(row => row.id === id ? replacement : row)
-      : latest.current.items.filter(row => row.id !== id) };
+    const update = (items: Row[]) => replacement
+      ? items.map(row => row.id === id ? replacement : row)
+      : items.filter(row => row.id !== id);
+    const next = { ...latest.current, loading: false, items: update(latest.current.items),
+      pages: latest.current.pages?.map(page => ({ ...page, items: update(page.items) })) };
     latest.current = next;
     setWindow(next);
   };
-  return { items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
+  return { setVisible, onViewableItemsChanged, items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
     error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
     retry: () => { if (current?.errorKind === 'more' && current.nextCursor) void read(current.nextCursor); else void refresh(); },
     refresh, remove: (id: string) => updateRow(id), replace: (row: Row) => updateRow(row.id, row) };

@@ -4,7 +4,7 @@ The owner manages releases on the workstation. [Check the installed site](README
 
 ## Private beta mobile releases
 
-Build the signed Android workstation APK for the invited cohort and verify an in-place upgrade before sharing the versioned download and checksum through Cloudflare. The APK uses the existing invite-only API and sign-in origins. Firebase push configuration is required in the artifact. Delivery also requires device permission and the tester's explicit opt-in. Qualify handset delivery and store builds separately. [Build and handset checks](android-push-release-check.md#private-beta-release) · [Cloudflare distribution](android-push-release-check.md#share-the-verified-android-apk)
+Build the signed Android workstation APK for the invited cohort and verify an in-place upgrade before sharing the versioned download and checksum from workstation SeaweedFS. The APK uses the existing invite-only API and sign-in origins. Firebase push configuration is required in the artifact. Delivery also requires device permission and the tester's explicit opt-in. Qualify handset delivery and store builds separately. [Build and handset checks](android-push-release-check.md#private-beta-release) · [Signed SeaweedFS downloads](android-push-release-check.md#share-the-verified-android-apk)
 
 [Signed Android builds and APK checksums](../releases/README.md)
 

@@ -7,12 +7,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
 
 import static app.howuliking.GdprSupportCases.AccessScope.FULL;
 import static app.howuliking.GdprSupportCases.Disposition.FULFILLED;
@@ -26,11 +22,7 @@ import static app.howuliking.GdprSupportCases.VerificationMethod.VERIFIED_EMAIL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@Import(PostgresTestConfiguration.class)
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest(properties = "logging.file.name=")
-@ActiveProfiles("local")
-class GdprSupportCasesTest {
+class GdprSupportCasesTest extends JdbcServiceFixture {
     @Autowired GdprSupportCases cases;
     @Autowired JdbcClient jdbc;
     private UUID operator;
