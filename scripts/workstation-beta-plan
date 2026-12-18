@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Snapshot private beta values and compare a candidate chart with a pinned live revision. Read-only."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SITE = Path.home() / ".local/share/howuliking-beta/kubernetes"
+NAMESPACE = "howuliking-beta"
+HELM = [SITE / "tools/helm", "--kubeconfig", SITE / "kubeconfig", "--kube-context",
+        "k3d-howuliking-beta", "-n", NAMESPACE]
+PIN = "howuliking.com/redis-server-certificate-sha256"
+
+
+def helm(*args):
+    return subprocess.check_output([*HELM, *args], cwd=ROOT, stderr=subprocess.PIPE)
+
+
+def resources(raw):
+    result = {}
+    for item in yaml.safe_load_all(raw):
+        if not item or "helm.sh/hook" in item["metadata"].get("annotations", {}):
+            continue
+        key = (item["kind"], item["metadata"].get("namespace", NAMESPACE), item["metadata"]["name"])
+        if key in result:
+            raise ValueError(f"Duplicate resource {key}")
+        result[key] = item
+    return result
+
+
+def site_values(values, installed):
+    production = values["production"]
+    if production.get("publicAdmission") or not production.get("redisTls"):
+        raise ValueError("Expected the invited TLS-enabled beta")
+    pod = installed["Deployment", NAMESPACE, "redis"]["spec"]["template"]
+    pin = pod["metadata"]["annotations"][PIN]
+    if not re.fullmatch("[0-9a-f]{64}", pin) or production.get("redisServerCertificateSha256", pin) != pin:
+        raise ValueError("Missing or inconsistent installed Redis certificate pin")
+    production["redisServerCertificateSha256"] = pin
+    return values
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", required=True, type=int)
+    parser.add_argument("--api-image", help="Reviewed immutable API reference")
+    parser.add_argument("--output", required=True, type=Path, help="Fresh private directory outside the checkout")
+    args = parser.parse_args()
+    directory = args.output.resolve()
+    if directory.is_relative_to(ROOT):
+        raise ValueError("Keep site values outside Git")
+    os.umask(0o077)
+    directory.mkdir(mode=0o700)
+    def check_revision():
+        current, = json.loads(helm("list", "--filter", "^app$", "-o", "json"))
+        if current["status"] != "deployed" or int(current["revision"]) != args.revision:
+            raise ValueError("Installed revision changed or unavailable")
+    check_revision()
+    revision = ["--revision", str(args.revision)]
+    installed = resources(helm("get", "manifest", "app", *revision))
+    values = site_values(json.loads(helm("get", "values", "app", *revision, "-o", "json")), installed)
+    if args.api_image:
+        if not re.fullmatch(r"howuliking\.invalid/api@sha256:[a-f0-9]{64}", args.api_image):
+            raise ValueError("Use the reviewed API digest")
+        values["images"]["api"] = args.api_image
+    private = directory / "site.json"
+    private.write_text(json.dumps(values, sort_keys=True, indent=2) + "\n")
+    helm("package", ROOT / "config/benchmarks/workstation/chart", "-d", directory)
+    chart, = directory.glob("*.tgz")
+    opts = ["app", chart, "-f", private]
+    candidate = resources(helm("template", *opts, "--is-upgrade"))
+    helm("upgrade", *opts, "--dry-run=server")
+    check_revision()
+    changes = ["/".join(key) for key in sorted(installed.keys() | candidate.keys())
+               if installed.get(key) != candidate.get(key)]
+    (directory / "SHA256SUMS").write_text("".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in (chart, private)))
+    print(json.dumps({"revision": args.revision, "chart": chart.name, "changedResources": changes}, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, ValueError, subprocess.CalledProcessError, yaml.YAMLError) as error:
+        # Helm and YAML errors can contain private values.
+        sys.exit(f"Beta plan failed ({type(error).__name__}). Check revision, site settings and chart.")

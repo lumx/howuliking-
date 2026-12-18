@@ -4,6 +4,23 @@ Use the Linux workstation backend. Test Android from any supported host and the 
 
 ## Private beta release
 
+On an explicit Android beta deployment request, use the [workstation release command](#on-demand-workstation-release). A successful release includes the verified private download and checksum. A push to `main` only runs checks.
+
+### On-demand workstation release
+
+Use the current published `main` checkout on Fedora. For changed mobile inputs, first commit an increased `expo.android.versionCode` and the release version in `apps/mobile/app.json`. Check the expected GitHub Actions run. Select the existing beta emulator with the previous build installed. Set the SDK, JDK, signing and Firebase paths described below in the workstation environment. Use the existing ADB server port if the emulator uses a dedicated server.
+
+```sh
+scripts/workstation-android-release --plan
+scripts/workstation-android-release --serial "$AVD_SERIAL"
+```
+
+The command checks the previous archive, runs mobile and release checks sequentially, builds and verifies the signed APK, compares the installed bytes after an in-place emulator upgrade, launches the app and publishes both files to private SeaweedFS. It keeps the original build and upgrade receipts in `.dev/mobile/android-beta-<version>-build-<code>/`. Check the visible signed session separately. Return the private `downloads.html` handoff with both seven-day links and the UTC expiry. Keep this file and the signed URLs out of Git and logs.
+
+Retry the same command after an interruption. It reuses the archived bytes and refuses a changed checksum, source mismatch or conflicting version code. Once published, another request refreshes the verified links without reinstalling or uploading. For a build published before this automation, run `scripts/workstation-android-release --refresh "$SOURCE_COMMIT"` once with its original full source commit and archived APK. This verifies the existing remote objects without writing them. For build 38 the source is `460266377cd7713d884326c8a0cc04c697114823`.
+
+### Build and verification details
+
 Package Firebase push in every Android and iOS release, including private beta and store builds. A missing or mismatched client configuration blocks distribution. Keep Firebase messaging auto-init disabled. Register the installation only after the tester grants OS permission and explicitly enables **Push on this phone**. FCM has no per-message charge. [Firebase pricing](https://firebase.google.com/pricing)
 
 Use a local-profile build for routine emulator UI checks. The signed workstation APK serves both phone tests and emulator upgrade checks. On Fedora, the installed launcher stages the native tree on NVMe and publishes the signed APK under `.dev/mobile`. [Android build script](../../scripts/android-device-apk)

@@ -10,6 +10,12 @@ spec:
   selector: {matchLabels: {app: redis}}
   template:
     metadata:
+      {{- with .Values.production.redisServerCertificateSha256 }}
+      {{- if or (not $tls) (not (regexMatch "^[a-f0-9]{64}$" .)) }}
+      {{- fail "redisServerCertificateSha256 requires Redis TLS and a lowercase SHA-256 digest" }}
+      {{- end }}
+      annotations: {"howuliking.com/redis-server-certificate-sha256": {{ . | quote }}}
+      {{- end }}
       labels: {app: redis}
     spec:
       automountServiceAccountToken: false

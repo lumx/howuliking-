@@ -46,7 +46,14 @@ def verify_staged_credentials(verify, worker_values):
     exporter = pod(staged, "redis-exporter")["containers"][0]
     assert env(exporter)["REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "app-redis", "key": "password"}
 
-    active = resources(render(separate, worker_values, "production.redisTls=true"))
+    assert resource(staged, "ExternalSecret", "app-redis-tls")["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+    assert "annotations" not in resource(staged, "Deployment", "redis")["spec"]["template"]["metadata"]
+    pin = "production.redisServerCertificateSha256="
+    assert render(separate, worker_values, pin + "a" * 64).returncode
+    assert render(separate, worker_values, "production.redisTls=true", pin + "bad").returncode
+    active = resources(render(separate, worker_values, "production.redisTls=true", pin + "a" * 64))
+    annotations = resource(active, "Deployment", "redis")["spec"]["template"]["metadata"]["annotations"]
+    assert annotations["howuliking.com/redis-server-certificate-sha256"] == "a" * 64
     resource(active, "ExternalSecret", "app-redis")
     server = pod(active, "redis")
     config = next(v for v in server["volumes"] if v["name"] == "redis-config")

@@ -17,7 +17,7 @@ The owner operates the Linux workstation. Start with the target. For disposable 
 | Upgrade clients for V2 | [Retired operations and rollback](application-chart.md#v2-api-cutover) |
 | Check the isolated backend rewrite | [Fresh database and comparisons](workstation-benchmarks.md#isolated-rewrite) |
 | Change capacity | [Image budgets and database traffic](workstation-production-tuning.md#image-budgets-and-database-traffic) · [Sustained uploads](workstation-benchmarks.md#measure-sustained-uploads) · [OCR and SingGuard trials](workstation-benchmarks.md#compare-ocr-and-singguard) · [Shared resources](workstation-resource-budget.md) · [Tuning](workstation-production-tuning.md) · [API startup and burst limits](workstation-production-tuning.md#api-burst-admission) · [PostgreSQL and indexes](workstation-postgres.md) · [Relationship cleanup](workstation-postgres.md#relationship-cleanup-and-reviewer-indexes) · [Index usage and retention](workstation-postgres.md#indexes-evaluated-for-retention) |
-| Release mobile | [Share a signed APK from SeaweedFS](android-push-release-check.md#share-the-verified-android-apk) · [Android upgrade](android-push-release-check.md#verify-an-in-place-android-upgrade) · [Push](android-push-release-check.md) · [Crash reports](android-push-release-check.md#mobile-crash-reporting) |
+| Release mobile | [On-demand workstation release](android-push-release-check.md#on-demand-workstation-release) · [Share a signed APK from SeaweedFS](android-push-release-check.md#share-the-verified-android-apk) · [Android upgrade](android-push-release-check.md#verify-an-in-place-android-upgrade) · [Push](android-push-release-check.md) · [Crash reports](android-push-release-check.md#mobile-crash-reporting) |
 | Handle requests | [Exports and erasure](gdpr-requests.md) · [Privacy worker prerequisites](gdpr-requests.md#gdpr-workers) · [Moderation](releases.md#asynchronous-moderation-rollout) · [Templates](template-directory.md) · [Umami](umami.md) |
 | Prepare another environment | [Fresh native K3s](#fresh-native-k3s-workstation) · [Disposable rehearsal](#disposable-rehearsal) · [Cloud cutover](#cloud-cutover) |
 
@@ -44,6 +44,12 @@ scripts/workstation-check public --admission closed --rehearsal-cert "$APK_SHA25
 ```
 
 Carry the [infrastructure collector](workstation-observability.md#infrastructure-on-the-existing-beta) and [Umami signal feed](umami.md#existing-beta-k3d-node) into subsequent k3d upgrades. Check the three fresh Loki statuses after Grafana starts.
+
+### Reproduce the installed beta
+
+Use `scripts/workstation-beta-plan --revision "$REVISION" --output "$NEW_PRIVATE_DIRECTORY"` on Fedora before an upgrade. It reads the pinned release values and Redis certificate annotation, packages the checkout chart and performs a server-side dry run. The new directory must be outside the repository. Keep its private `site.json`, chart and `SHA256SUMS` together. For an API rollout add `--api-image "$REVIEWED_API_REFERENCE"` with the full imported digest. The command reports changed resources without printing their contents. Review the full rendered diff and hooks privately before upgrading. An empty change list means the non-hook manifests match.
+
+Use the same checksummed chart and `-f "$NEW_PRIVATE_DIRECTORY/site.json"` for the reviewed deployment. This snapshot includes the effective private overlays. Recreate it if the installed revision changes. During certificate rotation, update `production.redisServerCertificateSha256` to the verified digest of the replacement certificate and review the Redis restart. The chart retains the staged TLS ExternalSecret.
 
 ### Upgrade checklist
 

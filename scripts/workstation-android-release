@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Build, upgrade-test and publish the requested Android beta to private workstation storage."""
+import argparse
+import fcntl
+import hashlib
+import html
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+MOBILE = ROOT / ".dev/mobile"
+INPUTS = ("apps/mobile", "backend/openapi", "packages/api-client", "pnpm-lock.yaml",
+          "package.json", "pnpm-workspace.yaml", "scripts/android-device-apk",
+          "scripts/workstation-apk-check", "scripts/workstation-apk-share",
+          "scripts/workstation-release-settings.py", "scripts/workstation-android-release")
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def pinned_main():
+    sha = output("git", "rev-parse", "HEAD")
+    if (output("git", "branch", "--show-current") != "main" or
+            output("git", "ls-remote", "--exit-code", "origin", "refs/heads/main").split()[0] != sha):
+        raise ValueError("Use the current published main checkout")
+    if output("git", "status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
+        raise ValueError("Commit or remove pending release input changes first")
+    return sha
+
+
+def archive(version, code):
+    name = f"beta-{version}-build-{code}"
+    return MOBILE / f"android-{name}" / f"how-u-liking-{name}.apk"
+
+
+def predecessor(code, candidate):
+    found = {}
+    for path in MOBILE.glob("android-beta-*-build-*/*.apk"):
+        match = re.fullmatch(r"how-u-liking-beta-(\d+\.\d+\.\d+)-build-(\d+)\.apk", path.name)
+        if not match:
+            continue
+        version, number = match[1], int(match[2])
+        if number == code and path != candidate:
+            raise ValueError("This Android code already belongs to a different archive")
+        if path != archive(version, number) or number == code:
+            continue
+        if number in found or number > code:
+            raise ValueError("Ambiguous archive or newer signed build already exists")
+        found[number] = path
+    if not found:
+        raise ValueError("Archive the previous signed APK under .dev/mobile first")
+    previous = found[max(found)]
+    with previous.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if (previous.parent / "SHA256SUMS").read_text().strip() != f"{digest}  {previous.name}":
+        raise ValueError("Previous APK checksum mismatch")
+    return previous
+
+
+def atomic(path, text):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
+        file.write(text)
+    os.replace(file.name, path)
+
+
+def verify_upgrade(apk, serial, directory, evidence):
+    baseline = directory / "before.json"
+    device = ["adb", "-s", serial]
+    check = ["scripts/android-upgrade-evidence", "before", "--serial", serial,
+             "--release", directory / "release.json", "--baseline", baseline]
+    if not baseline.exists():
+        output(*check)
+    check[1] = "after"
+    # Resume a successful install if the preceding run stopped before saving its receipt.
+    if subprocess.run(check, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            fresh = Path(tmp) / "before.json"
+            output(check[0], "before", *check[2:-1], fresh)
+            if json.loads(fresh.read_text()) != json.loads(baseline.read_text()):
+                raise ValueError("Emulator baseline changed")
+        output(*device, "install", "-r", apk)
+    result = json.loads(output(*check))
+    package = evidence["package"]
+    # A matching version number alone cannot identify the installed release.
+    paths = output(*device, "shell", "pm", "path", package).splitlines()
+    if len(paths) != 1 or not paths[0].startswith("package:/"):
+        raise ValueError("Expected a single installed APK")
+    if output(*device, "shell", "sha256sum", paths[0][8:]).split()[0] != evidence["sha256"]:
+        raise ValueError("Installed APK differs from the signed candidate")
+    launch = output(*device, "shell", "am", "start", "-W", "-n", package + "/.MainActivity")
+    if "Status: ok" not in launch:
+        raise ValueError("Application launch failed")
+    atomic(directory / "upgrade.json", json.dumps(result, indent=2))
+
+
+def handoff(directory, result):
+    links = "".join(f'<p><a href="{html.escape(url)}">{html.escape(name)}</a></p>'
+                    for name, url in result["downloads"].items())
+    path = directory / "downloads.html"
+    atomic(path, '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+           '<title>Android beta</title><h1>Private Android beta</h1>' + links +
+           f'<p>Expires {html.escape(result["expires"])}</p><code>{result["sha256"]}</code>')
+    print(f'Verified downloads expire {result["expires"]}\n{path}')
+
+
+def release(args):
+    head = pinned_main()
+    app = json.loads((ROOT / "apps/mobile/app.json").read_text())["expo"]
+    version, code = app["version"], app["android"]["versionCode"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or type(code) is not int or code < 1:
+        raise ValueError("Invalid Android release version")
+    apk = archive(version, code)
+    previous = predecessor(code, apk)
+    directory = apk.parent
+    source = directory / "source.txt"
+    published = directory / "published.json"
+    refresh = args.refresh or published.exists()
+    commit = source.read_text().strip() if source.exists() else head
+    if args.refresh:
+        commit = output("git", "rev-parse", "--verify", "--end-of-options", args.refresh + "^{commit}")
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("Invalid source revision")
+    subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=ROOT, check=True)
+    subprocess.run(["git", "diff", "--exit-code", "--quiet", commit, head, "--", *INPUTS[:6]],
+                   cwd=ROOT, check=True)
+    if not refresh and apk.exists() and not source.exists():
+        raise ValueError("Existing archive has no source record. Use --refresh with the published commit")
+    if refresh and not apk.is_file():
+        raise ValueError("The archived APK is missing")
+    print(f"Android {version} ({code}) from {commit}, predecessor {previous.name}", flush=True)
+    if args.plan:
+        return
+    directory.mkdir(exist_ok=True)
+    if not refresh and not apk.exists():
+        if source.exists():
+            raise ValueError("Recover the missing signed archive before retrying")
+        if output("adb", "-s", args.serial, "get-state") != "device":
+            raise ValueError("Selected beta emulator is unavailable")
+        for key in ("ANDROID_KEYSTORE_HOW_U_LIKING_ENV", "ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV",
+                    "GOOGLE_SERVICES_ANDROID_DEV_HOW_U_LIKING_ENV"):
+            if not Path(os.environ.get(key, "")).is_file():
+                raise ValueError(f"Missing file for {key}")
+        for command in (["scripts/dev", "quiet", "mobile:verify"], ["scripts/dev", "quiet", "release:check"],
+                        ["scripts/android-device-apk", "workstation"]):
+            subprocess.run(command, cwd=ROOT, check=True)
+        if pinned_main() != head:
+            raise ValueError("main changed during build")
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            staged = Path(tmp) / apk.name
+            shutil.copyfile(MOBILE / "android-workstation.apk", staged)
+            os.link(staged, apk)
+        atomic(source, head + "\n")
+    evidence = json.loads(output("scripts/workstation-apk-check", apk, "--previous", previous))
+    checksum = f'{evidence["sha256"]}  {apk.name}\n'
+    sums = directory / "SHA256SUMS"
+    if sums.exists() and sums.read_text() != checksum:
+        raise ValueError("Archived checksum mismatch")
+    if published.exists():
+        record = json.loads(published.read_text())
+        if record != {"commit": commit, "sha256": evidence["sha256"]}:
+            raise ValueError("Published archive identity changed")
+    if not refresh:
+        atomic(sums, checksum)
+        atomic(directory / "release.json", json.dumps(evidence, indent=2))
+        verify_upgrade(apk, args.serial, directory, evidence)
+    if pinned_main() != head:
+        raise ValueError("main changed before publication")
+    command = ["scripts/workstation-apk-share", apk, "--previous", previous, "--commit", commit]
+    if refresh:
+        command.append("--links-only")
+    result = json.loads(output(*command))
+    if result["sha256"] != evidence["sha256"] or result["commit"] != commit:
+        raise ValueError("Download identity changed")
+    atomic(source, commit + "\n")
+    atomic(published, json.dumps({"commit": commit, "sha256": evidence["sha256"]}))
+    handoff(directory, result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", action="store_true", help="Inspect revision and archive without changing anything")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--refresh", metavar="COMMIT", help="Verify existing private downloads without uploading")
+    group.add_argument("--serial", help="Existing beta emulator for the in-place upgrade")
+    args = parser.parse_args()
+    if not args.plan and not args.refresh and not re.fullmatch(r"emulator-\d+", args.serial or ""):
+        parser.error("Select the running beta emulator with --serial emulator-NNNN")
+    os.umask(0o077)
+    sdk = os.environ.setdefault("ANDROID_HOME", str(Path.home() / "Android/Sdk"))
+    os.environ["PATH"] = f"{sdk}/platform-tools:{Path.home()}/.local/share/howuliking-beta/kubernetes/tools:" + os.environ["PATH"]
+    if args.plan:
+        return release(args)
+    MOBILE.mkdir(parents=True, exist_ok=True)
+    with (MOBILE / ".android-release.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        release(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

@@ -122,6 +122,7 @@ production:
     glitchtipHost: ""  # Configure the workstation-cloudflare GlitchTip OIDC provider first.
   observabilityStorageClass: ""
   redisTls: false  # Requires per-client ACLs and a verified Redis certificate.
+  redisServerCertificateSha256: ""  # Optional pod rollout pin supplied by the site.
   redisTlsSecret: app-redis  # app-redis-tls allows staging TLS credentials before switching listeners.
   runtimeAdmission: false
   publicAdmission: false  # Explicitly qualify this release for the public registration switch.
