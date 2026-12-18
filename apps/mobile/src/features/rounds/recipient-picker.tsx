@@ -12,12 +12,15 @@ import { spacing, themedStyles, typography, useColors } from '@/design-system/to
 type Selection = { friendIds: string[]; groupIds: string[] };
 type Choice = Person | GroupSummary;
 type Props = Selection & {
-  audience?: readonly { id: string }[];
+  audience?: readonly Pick<Person, 'id' | 'displayName' | 'username'>[];
+  reviewing: boolean;
+  onReview: () => void;
   intro?: ReactElement;
   header?: ReactElement;
   footer?: ReactElement;
   expanded?: boolean;
   disabled?: boolean;
+  chooseIndividually?: (ids: string[]) => void;
   setFriendIds: (value: string[]) => void;
   setGroupIds: (value: string[]) => void;
 };
@@ -37,7 +40,7 @@ export function useAudience({ friendIds, groupIds }: Selection, roundId?: string
     const timer = setTimeout(() => {
       void api.clients(sessionId).rounds.previewAudience({ roundId, recipientSelection: selected }, { signal: request.signal })
         .then(value => { if (!request.signal.aborted) setResult({ key, value }); })
-        .catch(() => { if (!request.signal.aborted) setResult({ key, error: 'Couldn’t check your audience.' }); });
+        .catch(() => { if (!request.signal.aborted) setResult({ key, error: 'Couldn’t confirm the selected friends.' }); });
     }, 120);
     return () => { clearTimeout(timer); request.abort(); };
   }, [key, selected, roundId, sessionId, demoMode, previewEmpty]));
@@ -62,19 +65,24 @@ export function useAudience({ friendIds, groupIds }: Selection, roundId?: string
   return { state: 'verified' as const, audience: issue ? undefined : value.recipients, remaining: value.remaining, issue, retry };
 }
 
-export function AudienceCount({ count, remaining }: { count: number; remaining?: number }) {
+export function AudienceCount({ count, remaining, reviewing, checking, onToggle, disabled }: {
+  count?: number; remaining?: number; reviewing: boolean; checking: boolean; onToggle?: () => void; disabled?: boolean;
+}) {
   const styles = useStyles();
-  const available = remaining === undefined ? undefined : remaining - count;
-  const capacity = available === 0 ? ' · Audience limit reached'
+  const available = remaining === undefined || count === undefined ? undefined : remaining - count;
+  const capacity = available === 0 ? ' · Invite limit reached'
     : available !== undefined && available > 0 && available <= 10 ? ` · Room for ${available} more` : '';
-  const message = `Private · ${count} selected${capacity}`;
+  const message = checking ? 'Checking friends…' : count === undefined ? 'Review selection'
+    : count === 0 ? 'Select at least one friend.' : `${count} selected${capacity}`;
   useEffect(() => {
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
   }, [message]);
+  if (onToggle) return <Button compact variant="ghost" disabled={disabled || (checking && !reviewing)} onPress={onToggle}
+    label={reviewing ? 'Back to selection' : checking ? 'Checking friends…' : count ? `Review selection (${count})${capacity}` : 'Review selection'} />;
   return <Text accessibilityLiveRegion="polite" style={styles.detail}>{message}</Text>;
 }
 
-export function RecipientPicker({ audience, friendIds, groupIds, setFriendIds, setGroupIds, disabled, intro, header, footer, expanded }: Props) {
+export function RecipientPicker({ reviewing, onReview, chooseIndividually, audience, friendIds, groupIds, setFriendIds, setGroupIds, disabled, intro, header, footer, expanded }: Props) {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
@@ -91,8 +99,44 @@ export function RecipientPicker({ audience, friendIds, groupIds, setFriendIds, s
   }, [showGroups, showPeople]);
   const searching = Boolean(search.trim());
   const included = useMemo(() => new Set(groupIds.length ? audience?.map(person => person.id) : []), [audience, groupIds.length]);
+  const selectedGroup = groupIds.length === 1 ? groups.items.find(group => group.id === groupIds[0]) : undefined;
   const noFriends = !people.loading && !people.error && !people.items.length && !people.hasMore;
   const noGroups = !groups.loading && !groups.error && !groups.items.length && !groups.hasMore;
+  // Directory pages disappear while searching. Retain labels only, never eligibility.
+  const [labels, setLabels] = useState(() => new Map<string, string>());
+  function remember(id: string, label: string) {
+    setLabels(previous => new Map(previous).set(id, label));
+  }
+
+  if (reviewing) {
+    const eligible = new Set(audience?.map(friend => friend.id));
+    const unavailable = friendIds.filter(id => !eligible.has(id));
+    return <SectionList key="review" style={expanded ? styles.expanded : styles.list}
+      sections={[{ data: audience ?? [] }]} keyExtractor={friend => friend.id} keyboardShouldPersistTaps="handled"
+      ItemSeparatorComponent={Divider} ListFooterComponent={footer} ListHeaderComponent={<>
+        {intro}
+        {header}
+        {groupIds.map((id, index) => <ChoiceRow key={id} checked label={groups.items.find(group => group.id === id)?.name
+          ?? labels.get(id) ?? `Selected group ${index + 1}`} detail="Saved group"
+          disabled={disabled} onPress={() => setGroupIds(toggle(groupIds, id))} />)}
+        {unavailable.map((id, index) => <ChoiceRow key={id} checked label={labels.get(id) ?? `Selected friend ${index + 1}`}
+          detail={audience ? 'Cannot receive this invite · Tap to remove' : 'Not confirmed · Tap to remove'}
+          disabled={disabled} onPress={() => setFriendIds(toggle(friendIds, id))} />)}
+        {!!audience?.length && <View style={styles.reviewHeading}>
+          <Text accessibilityRole="header" style={styles.label}>Friends</Text>
+          {groupIds.length > 0 && <Text style={styles.detail}>Changes here won’t edit your saved groups.</Text>}
+        </View>}
+        {audience?.length === 0 && <Text style={styles.detail}>No eligible friends selected.</Text>}
+      </>} renderItem={({ item }) => <ChoiceRow label={item.displayName} detail={`@${item.username}`}
+        leading={<ProfileAvatar label={item.displayName} sessionId={sessionId} />}
+        checked disabled={disabled || (groupIds.length > 0 && !chooseIndividually)} onPress={() => {
+          if (!groupIds.length) return setFriendIds(toggle(friendIds, item.id));
+          if (!audience || !chooseIndividually) return;
+          const others = audience.filter(friend => friend.id !== item.id);
+          setLabels(new Map(others.map(friend => [friend.id, `${friend.displayName} · @${friend.username}`])));
+          chooseIndividually(others.map(friend => friend.id));
+        }} />} />;
+  }
   return (
     <SectionList<Choice>
       onViewableItemsChanged={onVisible}
@@ -136,13 +180,20 @@ export function RecipientPicker({ audience, friendIds, groupIds, setFriendIds, s
         if ('username' in item) {
           const selected = friendIds.includes(item.id);
           const viaGroup = !selected && included.has(item.id);
-          return <ChoiceRow label={item.displayName} detail={`@${item.username}${viaGroup ? ' · Included via group' : ''}`}
+          return <ChoiceRow label={item.displayName} detail={`@${item.username}${viaGroup ? ` · ${selectedGroup?.name ?? 'Via group'}` : ''}`}
             leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
-            checked={selected || viaGroup} disabled={disabled || viaGroup} onPress={() => setFriendIds(toggle(friendIds, item.id))} />;
+            checked={selected || viaGroup} disabled={disabled} onPress={() => {
+              if (viaGroup) return onReview();
+              if (!selected) remember(item.id, `${item.displayName} · @${item.username}`);
+              setFriendIds(toggle(friendIds, item.id));
+            }} />;
         }
         const checked = groupIds.includes(item.id);
         return <ChoiceRow label={item.name} detail={`${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'}`}
-          checked={checked} disabled={disabled || (!checked && item.memberCount === 0)} onPress={() => setGroupIds(toggle(groupIds, item.id))} />;
+          checked={checked} disabled={disabled || (!checked && item.memberCount === 0)} onPress={() => {
+            if (!checked) remember(item.id, item.name);
+            setGroupIds(toggle(groupIds, item.id));
+          }} />;
       }} />
   );
 }
@@ -155,6 +206,7 @@ const useStyles = themedStyles((colors) => ({
   expanded: { flex: 1 },
   list: { maxHeight: 360, flexGrow: 0, flexShrink: 1 },
   footerSpacing: { paddingBottom: spacing.md },
+  reviewHeading: { paddingTop: spacing.md, paddingBottom: spacing.sm },
   section: { gap: spacing.sm, paddingBottom: spacing.sm },
   label: { ...typography.section, color: colors.ink },
   detail: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },

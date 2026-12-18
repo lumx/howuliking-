@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Redirect, useFocusEffect, useRouter, useLocalSearchParams, type Href } from 'expo-router';
 import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
-import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen } from '@/design-system/ui';
+import { ActionFooter, Button, Dialog, ErrorState, FormSection, Header, Notice, ScrollScreen } from '@/design-system/ui';
 import { ProfilePhotoField, useProfilePhoto } from '@/features/profile/profile-photo-field';
 import { TermsLink } from '@/features/account/terms-consent';
 import { profileReturnPath } from '@/auth-return';
@@ -36,12 +36,13 @@ export default function ProfileSetup() {
 
 function ProfileSetupForm({ redirect }: { redirect?: string }) {
   const router = useRouter();
-  const { sessionId, sessionAccountId, acceptTerms, completeProfile } = useSession();
+  const { sessionId, sessionAccountId, acceptTerms, completeProfile, signOut } = useSession();
   const identity = useProfileIdentity();
   const { name, username, handle, restore } = identity;
   const photo = useProfilePhoto(undefined, sessionId, sessionAccountId, '/(auth)/profile-setup',
     { name, username, redirect }, restore);
   const [error, setError] = useState('');
+  const [options, setOptions] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingNow = useRef(false);
 
@@ -78,15 +79,24 @@ function ProfileSetupForm({ redirect }: { redirect?: string }) {
       <Header banner="profile" title="Set up your profile" subtitle={next ? `After setup, you’ll return to ${next}.` : 'Friends can find you by your username.'} />
       <ProfilePhotoField label={name || '?'} photo={photo} disabled={saving} />
       <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
-      <ActionFooter>
+      <FormSection title="Terms of Use">
         <TermsLink />
         <Notice message={error} />
         <Button label={saving ? 'Saving…' : next ? `Agree and continue to ${next}` : 'Agree to terms and save profile'} onPress={finish} disabled={saving || photo.choosing} />
-      </ActionFooter>
+      </FormSection>
       <ActionFooter>
-        <Button label="Delete account" variant="ghost" disabled={saving}
-          onPress={() => router.push('/settings/delete')} />
+        <Button label="Account options" variant="ghost" disabled={saving || photo.choosing} onPress={() => setOptions(true)} />
       </ActionFooter>
+      {options && <Dialog title="Account options" onClose={() => setOptions(false)}>
+        <Button label="Sign out" variant="secondary" onPress={() => {
+          setOptions(false);
+          void signOut().catch(() => setError('Couldn’t sign out. Try again.'));
+        }} />
+        <Button label="Delete account…" variant="danger" onPress={() => {
+          setOptions(false);
+          router.push('/settings/delete');
+        }} />
+      </Dialog>}
     </ScrollScreen>
   );
 }

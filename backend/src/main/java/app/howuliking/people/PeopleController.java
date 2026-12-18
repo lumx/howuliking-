@@ -8,6 +8,7 @@ import app.howuliking.generated.api.GroupsApi;
 import app.howuliking.generated.api.PeopleApi;
 import app.howuliking.generated.model.FriendDecision;
 import app.howuliking.generated.model.FriendLink;
+import app.howuliking.generated.model.FriendLinkPreview;
 import app.howuliking.generated.model.FriendRequest;
 import app.howuliking.generated.model.FriendRequestInput;
 import app.howuliking.generated.model.Group;
@@ -119,8 +120,8 @@ public class PeopleController implements PeopleApi, GroupsApi {
     }
 
     @Override
-    public ResponseEntity<Person> getFriendLink(String token) {
-        return ResponseEntity.ok(mapper.person(links.friendLink(accounts.ensureCurrentAccount(), token).creator()));
+    public ResponseEntity<FriendLinkPreview> getFriendLink(String token) {
+        return ResponseEntity.ok(mapper.friendLinkPreview(links.friendLink(accounts.ensureCurrentAccount(), token)));
     }
 
     @Override

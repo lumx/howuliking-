@@ -1,5 +1,140 @@
 # how u liking? MVP checklist
 
+## Expo Android visual review · local development build
+
+Working tree at `58719b2`. New x86_64 debug client, synthetic demo data, Expo Fast Refresh after UI edits. Screenshot comparisons remain local.
+
+- [x] Sign-in and profile setup — keep the email field beside its instructions. Separate account deletion from consent and verify the account options dialog.
+- [x] New round — inspect custom time entry with keyboard, reopen the saved 75-minute timer and check preset and date layouts at enlarged text.
+- [x] Photo — inspect drawing selection, cancel two strokes, save text, switch to crop, collapse editing and check preview alignment.
+- [x] Invitations — select a group plus individuals, search, remove one member and check the new count without sending.
+- [x] Templates — create a demo template, check the picker and library separately, apply questions and inspect deletion selection without confirming.
+- [x] Home and voting — inspect large text, zero rating, partial and review states, host results, swipe confirmation and restored visibility.
+- [x] Account and people — inspect profile, history, alerts, notification preferences, settings, friends and groups.
+- [x] TypeScript, lint and whitespace checks passed. Cold relaunch after density changes did not reproduce the Expo Router linking warning.
+- [ ] Live Discover, signed-in network recovery, iOS and release builds remain outside this demo pass.
+
+## Mobile UI follow-up · second review
+
+Working tree based on `58719b2`. Checked items describe implementation and source review. Device and interaction testing remain separate. Earlier check results below predate these changes.
+
+### New round
+- [x] 01 Clearing a question keeps the keyboard open. Removal uses an explicit action.
+- [x] 02 Custom duration replaces presets and keeps errors beside its fields.
+- [x] 03 Timer choices set a duration. The previous additive shortcuts are retired.
+- [x] 04 Use a compact template action in both question editors.
+
+### Choose friends and Invite more
+- [x] 05 Review selected friends across searches and remove individual selections.
+- [x] 06 Move group editing into review. Convert only confirmed friends and leave saved groups intact.
+- [x] 07 Separate unavailable selections from eligible friends without duplicating the directory.
+- [x] 08 Prevent empty and unconfirmed sends. Keep delivery recovery available and read-only.
+- [x] 09 Use the same friend terminology in the picker, recovery and limit errors.
+
+### Templates and Discover
+- [x] 10 Name the selection action and show the deletion or phone-copy count once.
+- [x] 11 Reduce creation prominence in populated libraries.
+- [x] 12 Put phone and account destinations under one save action. Retain sync retry.
+- [x] 13 Stage sort, default preference, rating and tags until Apply. Cancel discards edits.
+
+### Photo editor
+- [x] 14 Cancel and Android Back discard the active tool session. Done commits its changes.
+- [x] 15 Separate replacement from layer controls. Keep crop gestures on the photo after Edit crop.
+- [x] 16 Explain layer limits and allow removal of a stroke when reopening a full drawing.
+
+### Home and voting
+- [x] 17 Scale the invitation poster and its editor preview together. Move voting above metadata on short screens.
+- [x] 18 Keep one progress count and highlight the first missing answer. Zero remains an answer.
+
+### After-check
+- [x] Reviewed empty, pending, over-limit, search, cancellation, retry and large-text branches in source.
+- [x] Reviewed the local Android views above and updated timer, template, photo, recipient and ballot tests to match the current controls.
+
+## Mobile hardening · screen-by-screen follow-up
+
+The baseline was the working tree at `58719b2`, including the preceding screenshot fixes. The 38 numbered entries follow the original audit table. Verification notes distinguish device checks from automated coverage.
+
+### New round and deadline
+- [x] 01 Use the actual deadline as the starting duration. Verify 60 + 5 = 65 and preserve saved timers.
+- [x] 02 Show presets first, reveal custom duration and date controls on demand.
+- [x] 03 Keep timer confirmation and cancellation together when content scrolls.
+- [x] 04 Separate optional configuration from photo, title and questions.
+- [x] 07 Align title label, example and validation copy.
+- [x] 08 Make question reordering visible and retain move/remove actions.
+- [x] 09 Give the editable deadline a label, value and edit affordance.
+- [x] 11 Standardize round details and friend selection terminology.
+
+### Photo editing and invitations
+- [x] 05 Put editing actions below the image. Group replacement and advanced operations.
+- [x] 06 Explain group membership and let senders change the selection safely.
+- [x] 10 Group and label both tappable crop previews.
+- [x] Recheck existing framed previews, separate drawing and text tools, bottom Done and trailing Edit photo.
+
+### Home, voting and results
+- [x] 12 Focus and flag the first unanswered question.
+- [x] 13 Keep progress and review within reach on long ballots.
+- [x] 14 Disclose named ratings before voting and again before submission.
+- [x] 15 Stack the rating status at large text sizes.
+- [x] 16 Prevent orphaned score denominators and crowded host rows.
+- [x] 17 Use compact home search with full contextual labels.
+- [x] 18 Identify hide and unhide actions directly.
+- [x] 19 Unify zero and star controls without conflating zero and unanswered.
+- [x] 20 Expand individual ratings inside the voter list.
+- [x] 21 Keep round context on missed votes.
+
+### Templates and Discover
+- [x] 22 Simplify discovery cards and avoid duplicate preview indicators.
+- [x] 23 Prioritize using a template and group secondary actions.
+- [x] 24 Make saving simple while retaining private, local and editable copies.
+- [x] 25 Separate advanced filters from common options.
+- [x] 26 Remove irrelevant search and instructions on empty libraries.
+- [x] 27 Simplify private creation and optional publication fields.
+- [x] Retain tab spacing, selection, favourite access and one overflow control on owned cards.
+
+### Profile, friends and groups
+- [x] 28 Keep decoration clear of Edit at 200% text.
+- [x] 29 Disambiguate people with usernames.
+- [x] 30 Restore accepted friend links after reopening, including interrupted requests.
+- [x] 31 Separate group deletion from Save and keep confirmation.
+- [x] 32 Link empty member lists to Add friends without losing edits.
+- [x] 33 Improve name tracking and weight.
+
+### Account and settings
+- [x] 34 Return from verification to the original data download securely.
+- [x] 35 Keep policy warnings readable after the notification timeout.
+- [x] 36 Isolate uncertain notification saves and retain controls.
+- [x] 37 Group onboarding disclosures and separate deletion.
+- [x] 38 Retain download failure context, support recovery and defer inbox read until load.
+
+### Additional findings from regression checks
+- [x] Home — remeasure the wordmark and invitation copy when Android text size changes while the screen is open. Repeat 100% → 200% at 320 dp and across light and dark mode.
+- [x] New round — shorten the placeholder to fit narrow screens and keep Text and Draw stationary as Undo appears.
+- [x] Round details — avoid duplicating Share and Report in both the toolbar and options. Keep a direct report action when no menu is needed.
+- [x] Discover — remove the repeated Templates heading. Use Search results for matching queries.
+- [x] Downloads — keep support errors and retries visible, preserve the original verification route, and leave unread notifications alone until the matching request loads.
+
+### Verification
+- [x] Run baseline screen tests, then repeat after changes.
+- [x] Check Android native layouts against the audit at normal and large text sizes.
+- [x] Check types, lint, mobile tests, API compatibility, docs and full project verification.
+- [x] Record native coverage gaps and restore the emulator.
+
+#### Before and after evidence
+
+| Area | Before | After |
+| --- | --- | --- |
+| Automated baseline | 113 tests passed in nine screen suites. An old test required the first timer shortcut to replace the default hour. | 175 passed in the expanded twelve-suite batch. New assertions cover the default timer, individual recipients and first missing rating after zero. |
+| New round | Default duration showed zeros. At 2× text, only Cancel was initially visible. | On Android, adding five minutes to the hour saved 1 hour 5 minutes. Confirmation and Cancel stayed visible above the keypad. |
+| Photo and selection | Editing competed with form controls. A group selection locked individual rows. | Used synthetic artwork to check text, ink, both previews, keyboard, validation, draft restoration and Edit alignment. Converted a group to individuals and deselected one without sending. |
+| Home and voting | Search truncated, a denominator wrapped, and the ballot status broke inside a word. Review stayed at the bottom. | Checked 320 dp at 2× text, including live size changes. Review revealed the first missing question. Checked inline host ratings and missed-vote context. |
+| Library and people | Prior screenshots showed overlapping tabs and redundant indicators. Edit collided with the profile star. | Rendered the picker with synthetic populated rows and the empty demo state. Checked large-text profile, usernames and group edit controls. |
+| Account | Reopen and foreground tests reproduced stale link actions. Download tests caught missing retries and wrong verification returns. | Focused Spring and generated client tests cover accepted, absent and revoked link states. Screen tests cover download return, policy warnings and independent switches. |
+| Full project | The system Java runtime lacked a compiler. | The complete `./scripts/dev check` passed using the local JDK 25. Maven reported 430 passing tests, moderation 10, mobile UI 427, mobile logic 65 and visual tooling 9. |
+
+After the live text-size fix, `./scripts/dev quiet mobile:verify` and the mocked iOS, Android and layout presets passed. Documentation validation covered 65 guides.
+
+Native evidence is from the isolated Android Local app with synthetic data. Live email, remote delivery, signed-in production data, physical camera handling and native iOS were not exercised. A live server must deploy the additive friend-link field before older server responses can confirm an earlier acceptance. Removed the test app, generated Android project and port forwarding, then restored the original viewport, appearance and text scale.
+
 ## Templates mobile audit · 18 December 2026
 
 - [x] Confirm existing compact library cards, toolbar selection, empty-row removal and Unrated state in the current source.

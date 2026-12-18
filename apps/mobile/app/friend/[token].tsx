@@ -48,25 +48,24 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
-  const [sender, setSender] = useState<Person>();
-  const [accepted, setAccepted] = useState(false);
+  const [invitation, setInvitation] = useState<{ sender: Person; accepted: boolean }>();
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState<'missing' | 'retry'>();
   const activeRead = useRef<AbortController>(undefined);
-  const accepting = useRef(false);
+  const acceptance = useRef<Promise<Person>>(undefined);
+  const acceptedHere = useRef(false);
   const retry = useFocusedReload(useCallback(() => {
     function refresh(foreground: boolean) {
       activeRead.current?.abort();
       activeRead.current = undefined;
-      setSender(undefined);
+      setInvitation(undefined);
       setError(undefined);
       setLoadError(undefined);
       setWorking(false);
-      accepting.current = false;
       if (!foreground) return;
       if (demoMode) {
-        if (token === 'demo') setSender(demoPeople[0]);
+        if (token === 'demo') setInvitation({ sender: demoPeople[0], accepted: acceptedHere.current });
         else setLoadError('missing');
         return;
       }
@@ -74,59 +73,70 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
       const controller = new AbortController();
       activeRead.current = controller;
       const current = () => !controller.signal.aborted && isApiSessionCurrent(sessionId);
-      void api.getFriendLink(token, sessionId, controller.signal).then(next => {
-        if (current()) setSender(next);
-      }).catch(async cause => {
-        const failure = await describeApiError(cause, '');
+      const pendingAcceptance = acceptance.current;
+      const load = async () => {
+        // A foreground read can otherwise overtake an acceptance sent before backgrounding.
+        await pendingAcceptance?.catch(() => undefined);
         if (!current()) return;
-        setAccepted(false);
-        if (failure.code === 'PROFILE_REQUIRED') {
-          router.replace({ pathname: '/(auth)/profile-setup', params: { redirect: `/f/${token}` } });
-        } else {
-          setLoadError(failure.status && [403, 404, 410].includes(failure.status) ? 'missing' : 'retry');
+        try {
+          const next = await api.getFriendLink(token, sessionId, controller.signal);
+          if (current()) setInvitation({ sender: next, accepted: next.accepted ?? acceptedHere.current });
+        } catch (cause) {
+          const failure = await describeApiError(cause, '');
+          if (!current()) return;
+          if (failure.code === 'PROFILE_REQUIRED') {
+            router.replace({ pathname: '/(auth)/profile-setup', params: { redirect: `/f/${token}` } });
+          } else {
+            const missing = failure.status && [403, 404, 410].includes(failure.status);
+            if (missing) acceptedHere.current = false;
+            setLoadError(missing ? 'missing' : 'retry');
+          }
         }
-      });
+      };
+      void load();
     }
     refresh(AppState.currentState === 'active' || AppState.currentState === null);
     const listener = AppState.addEventListener('change', state => refresh(state === 'active'));
     return () => {
       activeRead.current?.abort();
       listener.remove();
-      setSender(undefined);
+      setInvitation(undefined);
     };
   }, [token, sessionId, demoMode, router]));
 
+  const sender = invitation?.sender;
+
   async function accept() {
     if (demoMode) {
-      setAccepted(true);
+      acceptedHere.current = true;
+      if (sender) setInvitation({ sender, accepted: true });
       return;
     }
     const read = activeRead.current;
-    if (!sessionId || !read || !sender || sender.id === viewer || accepting.current) return;
+    if (!sessionId || !read || !sender || sender.id === viewer || invitation?.accepted || acceptance.current) return;
     const current = () => !read.signal.aborted && isApiSessionCurrent(sessionId);
     if (!current()) return;
-    accepting.current = true;
     setWorking(true);
     setError(undefined);
     try {
-      await api.acceptFriendLink(token, sessionId);
-      if (current()) setAccepted(true);
+      acceptance.current = api.acceptFriendLink(token, sessionId);
+      const creator = await acceptance.current;
+      if (isApiSessionCurrent(sessionId)) acceptedHere.current = true;
+      if (current()) setInvitation({ sender: creator, accepted: true });
     } catch (cause) {
       const failure = await describeApiError(cause, 'Could not accept the request. Try again.');
       if (!current()) return;
       if (failure.code === 'PROFILE_REQUIRED') {
         router.replace({ pathname: '/(auth)/profile-setup', params: { redirect: `/f/${token}` } });
       } else if (failure.status && [401, 403, 404, 410].includes(failure.status)) {
-        setSender(undefined);
+        setInvitation(undefined);
         setLoadError(failure.status === 401 ? 'retry' : 'missing');
       } else {
         setError(failure.message);
       }
     } finally {
-      if (current()) {
-        accepting.current = false;
-        setWorking(false);
-      }
+      acceptance.current = undefined;
+      if (current()) setWorking(false);
     }
   }
 
@@ -141,7 +151,7 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
   </View>;
   return <>
       <Header banner="friends" title="Friend invitation" />
-      {accepted ? <>
+      {invitation?.accepted && !ownLink ? <>
         <Text accessibilityLiveRegion="polite" style={styles.copy}>
           {sender ? `Added ${sender.displayName} to your friends.` : 'Added to your friends.'}
         </Text>

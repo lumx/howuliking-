@@ -15,6 +15,7 @@ type GestureOptions = {
   textBefore: RefObject<Edits | undefined>;
   ready: boolean;
   hasLayers: boolean;
+  cropOnly: boolean;
   mode?: 'draw' | 'text';
   dimensions?: PhotoSize;
   oriented?: PhotoSize;
@@ -35,7 +36,7 @@ type GestureOptions = {
 };
 
 export function usePhotoGestures({
-  current, textBefore, ready, hasLayers, mode, dimensions, oriented, crops, openingWidth, openingHeight,
+  current, textBefore, ready, hasLayers, cropOnly, mode, dimensions, oriented, crops, openingWidth, openingHeight,
   atDrawingLimit, tool, color, penWidth, selected, setSelected, setEdits, onInteracting, editLayer, record, publish,
 }: GestureOptions) {
   const [previewStroke, setPreviewStroke] = useState<PhotoStroke>();
@@ -81,7 +82,7 @@ export function usePhotoGestures({
         ink.current = { tool, color, width, points: [photoInkPoint(at, placement)] };
         queueRedraw();
       } else {
-        const layer = hit(at);
+        const layer = mode === 'text' ? current.current.layers.find(item => item.id === selected) : cropOnly ? undefined : hit(at);
         gestureTarget.current = layer?.id;
         setSelected(layer?.id);
       }
@@ -173,7 +174,7 @@ export function usePhotoGestures({
     onFinalize: () => end('twist'),
   });
   const tap = useTapGesture({
-    enabled: ready && mode !== 'draw' && hasLayers, disableReanimated: true, maxDistance: 8,
+    enabled: ready && !mode && hasLayers, disableReanimated: true, maxDistance: 8,
     onActivate: event => editLayer(hit(event)),
   });
   const simultaneous = useSimultaneousGestures(drag, pinch, twist);

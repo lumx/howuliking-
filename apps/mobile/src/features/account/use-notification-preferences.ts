@@ -28,6 +28,7 @@ export function useNotificationPreferences() {
   const phoneBusy = phoneAction !== undefined;
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [preferenceErrors, setPreferenceErrors] = useState<Partial<Record<Preference, string>>>({});
+  const [unconfirmed, setUnconfirmed] = useState<Preference[]>([]);
   const [phoneError, setPhoneError] = useState<string>();
   const read = useRef<AbortController | null>(null);
   const uncertain = useRef(new Map<Preference, boolean>());
@@ -56,17 +57,21 @@ export function useNotificationPreferences() {
       if (checking) {
         const errors: Partial<Record<Preference, string>> = {};
         for (const [key, requested] of uncertain.current) {
-          if (saved[key] !== requested) {
-            errors[key] = `This setting is still ${saved[key] ? 'on' : 'off'}. Try the switch again to change it.`;
+          const value = saved[key];
+          if (value !== undefined && value !== requested) {
+            errors[key] = `This setting is still ${value ? 'on' : 'off'}. Try the switch again to change it.`;
           }
         }
         uncertain.current.clear();
+        setUnconfirmed([]);
         setPreferenceErrors(previous => ({ ...previous, ...errors }));
       }
     } catch (cause) {
       if (request.signal.aborted) return;
       if (accessDenialStatus(cause)) {
         uncertain.current.clear();
+        setUnconfirmed([]);
+        setPreferenceErrors({});
         setPreferences(undefined);
         setLoadState('load-error');
       } else {
@@ -92,7 +97,8 @@ export function useNotificationPreferences() {
 
   async function toggle(key: Preference, value: boolean) {
     const active = writes.current;
-    if (!preferences || loadState !== 'ready' || active.has(key) || uncertain.current.size) return;
+    if (preferences?.[key] === undefined || loadState === 'loading' || loadState === 'load-error' ||
+      active.has(key) || uncertain.current.has(key)) return;
     if (!sessionId) return;
 
     read.current?.abort();
@@ -117,12 +123,14 @@ export function useNotificationPreferences() {
       if (active !== writes.current) return;
       if (writeOutcomeUncertain(status)) {
         uncertain.current.set(key, value);
-        setPreferences(previous => previous && ({ ...previous, [key]: undefined }));
+        setUnconfirmed([...uncertain.current.keys()]);
         setLoadState('checking');
       } else if (status === 401 || status === 403 || status === 404) {
         writes.current = new Map();
         uncertain.current.clear();
         setSaving({});
+        setUnconfirmed([]);
+        setPreferenceErrors({});
         setPreferences(undefined);
         setLoadState('load-error');
       } else {
@@ -158,7 +166,7 @@ export function useNotificationPreferences() {
   }
 
   return {
-    preferences, saving, preferenceErrors, loadState, load, toggle, phone, phoneAction, phoneBusy,
+    preferences, saving, preferenceErrors, unconfirmed, loadState, load, toggle, phone, phoneAction, phoneBusy,
     changePhone, phoneError, openSettings, signedIn: Boolean(sessionId || demoMode),
   };
 }

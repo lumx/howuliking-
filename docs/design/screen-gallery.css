@@ -222,7 +222,8 @@
 .draft-compact img{width:76px;aspect-ratio:1;object-fit:cover;border-radius:12px}
 .draft-compact .secondary{width:auto;margin:0}
 .draft-canvas-toolbar span{display:flex;align-items:center;gap:12px}
-.draft-canvas-previews figure{padding:4px 0;gap:8px;color:var(--sub)}
+.draft-canvas-previews figure{padding:4px 0;gap:8px;color:var(--ink)}
+.draft-canvas-previews img,.draft-compact img{border:1px solid #81818d}
 .draft-canvas-previews .square{width:36px}
 .draft-canvas-previews .wide{width:66px}
 .joinposter p{margin-top:8px;max-width:65%;font-size:15px;line-height:1.3}

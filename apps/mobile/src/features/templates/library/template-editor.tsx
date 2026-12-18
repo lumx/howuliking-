@@ -22,6 +22,7 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
 
   const descriptionField = useRef<ComponentRef<typeof View>>(null);
   const [original] = useState(draft);
+  const [showVisibility, setShowVisibility] = useState(false);
   const [discard, setDiscard] = useState<{ repeat?: () => void }>();
   const changed = recovered || draft.title !== original.title || draft.description !== original.description
     || draft.destination !== original.destination || draft.pendingPrompt !== original.pendingPrompt
@@ -58,6 +59,7 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
     (previousAudience === 'LISTED' || previousAudience === 'LINK' && draft.destination !== 'LISTED');
   const hasDetails = Boolean(draft.description.trim() || draft.tags.length);
   const showTemplateDetails = draft.destination === 'LISTED' || showDetails;
+  const visibility = destinations.find(option => option.key === draft.destination)?.label;
   return (
     <Screen accent="templates">
       <QuestionEditor ref={editorFocus} pinFooter templateMode headerInputRefs={[nameInput]} footerInputRef={descriptionInput} footerFieldRef={descriptionField}
@@ -72,13 +74,16 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
               onChangeText={title => setDraft(current => current ? { ...current, title: title.replace(/[\r\n]+/g, ' ') } : current)}
               placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
             <FormSection title="Questions (1–10)">
-              {draft.questions.length > 1 && <Text style={styles.count}>Tap the dots to move or remove a question. Hold to drag.</Text>}
+              {draft.questions.length > 1 && <Text style={styles.count}>Tap the arrows to move or remove a question. Hold to drag.</Text>}
             </FormSection>
           </View>
         </>}
         afterQuestions={!demoMode && <>
-          <FormSection title="Who can access this template?">
-            <View accessibilityRole="radiogroup" accessibilityLabel="Who can access this template?">
+          <FormSection>
+            <Button label="Template visibility" accessibilityLabel={`Template visibility, ${visibility}`}
+              icon={showVisibility ? 'chevron-up' : 'chevron-down'} variant="secondary" disabled={saving}
+              onPress={() => setShowVisibility(!showVisibility)} />
+            {showVisibility ? <View accessibilityRole="radiogroup" accessibilityLabel="Template visibility">
               <RowGroup>{destinations.map(d =>
                 <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
                   detail={d.detail}
@@ -87,7 +92,7 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
                     if (draft.destination === 'LISTED' && hasDetails) setShowDetails(true);
                     setDraft({ ...draft, destination: d.key });
                   }} />)}</RowGroup>
-            </View>
+            </View> : <Text style={styles.count}>{visibility}</Text>}
             {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
           </FormSection>
           <FormSection title={showTemplateDetails ? 'Description and tags' : undefined}>

@@ -12,6 +12,7 @@ import { overlayColors, radius, spacing, themedStyles, typography } from '../tok
 type DialogProps = PropsWithChildren<{
   title: string;
   titleAction?: ReactNode;
+  primaryAction?: ReactNode;
   message?: string;
   onClose: () => void;
   onDismiss?: () => void;
@@ -26,7 +27,7 @@ export function Dialog(props: DialogProps) {
   return <AppDialog {...props} visible={focused && (props.visible ?? true)} onDismiss={focused ? props.onDismiss : undefined} />;
 }
 
-export function AppDialog({ title, titleAction, message, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, fixedHeader = false, children }: DialogProps) {
+export function AppDialog({ title, titleAction, primaryAction, message, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, fixedHeader = false, children }: DialogProps) {
   const styles = useStyles();
   const heading = useRef<ComponentRef<typeof Text>>(null);
   const announcedTitle = useRef<string>(undefined);
@@ -63,7 +64,7 @@ export function AppDialog({ title, titleAction, message, onClose, onDismiss, vis
                   {!fixedHeader && header}
                   {children}
                 </Content>
-                {fixedHeader ? <ActionFooter>{close}</ActionFooter> : close}
+                {fixedHeader || primaryAction ? <ActionFooter>{primaryAction}{close}</ActionFooter> : close}
               </View>
             </KeyboardLayout>
           </FeedbackScope>

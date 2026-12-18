@@ -13,7 +13,7 @@ const shortcuts = [
 ] as const;
 
 const sections = [
-  { label: 'Your people', rows: [
+  { label: 'Friends and groups', rows: [
     { label: 'Friends', icon: 'people-outline', href: '/friends' },
     { label: 'Groups', icon: 'group-outline', href: '/groups' },
   ] },
@@ -29,7 +29,7 @@ export default function Profile() {
   const colors = useColors();
   const { width, fontScale } = useWindowDimensions();
   const stack = (width - 2 * spacing.md) / fontScale < 220;
-  const starSize = stack ? 44 : Math.min(105, (width - 2 * spacing.md) * 0.29);
+  const starSize = Math.min(105, (width - 2 * spacing.md) * 0.29);
   const { user, sessionId } = useSession();
   if (!user?.username) return <AccountLoadingScreen />;
   const name = user.displayName;
@@ -42,7 +42,7 @@ export default function Profile() {
         <View pointerEvents="none" style={styles.shadow} />
         <View style={styles.poster}>
           <PosterHalftone />
-          <Sticker kind="star" size={starSize} style={[styles.star, stack && styles.compactStar]} />
+          {!stack && <Sticker kind="star" size={starSize} style={styles.star} />}
           <View style={styles.identityTop}>
             {user.avatarId && sessionId ? <ProfileAvatar label={name} assetId={user.avatarId} sessionId={sessionId} size={42} /> :
               <View style={styles.avatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -98,13 +98,12 @@ const useStyles = themedStyles(colors => ({
   },
   identityTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm },
   star: { position: 'absolute', right: '8%', bottom: 13, transform: [{ rotate: '11deg' }] },
-  compactStar: { right: 54, top: 11, bottom: undefined },
   avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: profileCardColors.avatarSurface, borderWidth: 1, borderColor: profileCardColors.avatarLine,
     alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   initials: { color: profileCardColors.avatarInk, fontSize: 16, fontWeight: '800' },
   profileCopy: { width: '68%', marginTop: 7 },
   stackedCopy: { width: '100%' },
-  name: { color: bannerInk, fontSize: 38, fontWeight: '900', letterSpacing: -2.5 },
+  name: { color: bannerInk, fontSize: 38, fontWeight: '800', letterSpacing: -0.5 },
   username: { ...typography.body, color: bannerInk },
   editButton: { flexDirection: 'row', gap: spacing.xs, marginTop: -12, marginRight: -3, minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   edit: { ...typography.button, color: profileCardColors.editInk, fontWeight: '700' },

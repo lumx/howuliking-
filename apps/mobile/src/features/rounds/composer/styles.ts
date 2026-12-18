@@ -23,7 +23,6 @@ export const useStyles = themedStyles((colors) => ({
   audiencePhoto: { marginBottom: spacing.md },
   audienceLayout: { flex: 1 },
   measuredFooter: { flexShrink: 0 },
-  audienceHeading: { ...typography.body, color: colors.ink, marginTop: spacing.sm },
   caption: { ...typography.caption, color: colors.muted },
   note: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
   question: { ...typography.body, color: colors.ink },

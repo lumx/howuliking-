@@ -45,8 +45,8 @@ export function MomentFields({ title, image, photoEditor, uploaded, photoFeedbac
         </ButtonRow></View>}
         {photoRequiredError && <FieldError message={photoRequiredError} />}
       </View>
-      <TextField ref={titleRef} onFocus={onTitleFocus} testID={testIds.draft.title} label="What are we rating?" required value={title} onChangeText={setTitle}
-        placeholder="Friday pizza night" maxLength={80} editable={!busy} error={titleFeedback} spaceAfter={false} />
+      <TextField ref={titleRef} onFocus={onTitleFocus} testID={testIds.draft.title} label="Round title" required value={title} onChangeText={setTitle}
+        placeholder="e.g. Pizza night" maxLength={80} editable={!busy} error={titleFeedback} spaceAfter={false} />
     </>
   );
 }

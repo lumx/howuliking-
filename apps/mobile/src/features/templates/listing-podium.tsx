@@ -2,7 +2,7 @@ import { recordedRounds } from './recorded-rounds';
 import { Pressable, Text, View } from 'react-native';
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import { PosterHalftone, Sticker } from '@/design-system/art';
-import { GalleryIcon, iconButtonSize, OptionsButton, useContentWidth } from '@/design-system/ui';
+import { GalleryIcon, OptionsButton, useContentWidth } from '@/design-system/ui';
 import { TemplateThumbnail } from '@/features/templates/template-art';
 import { templateColors, radius, spacing, themedStyles, typography } from '@/design-system/tokens';
 
@@ -44,10 +44,9 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   const options = preview?.options;
   const trailingAction = preview?.trailingAction;
   const libraryPreview = Boolean(preview && expanded === undefined);
-  const cornerAction = Boolean(trailingAction);
-  const edgeChevron = Boolean(preview && (discovery || cornerAction));
+  const libraryChevron = libraryPreview && !options;
   const inlineChevron = compact && !discovery && !preview;
-  const trailingChevron = !libraryPreview && !inlineChevron && !edgeChevron;
+  const trailingChevron = !preview && !discovery && !inlineChevron;
   const medal = showMedal && position && useCount ? medals[position] : undefined;
   const palette = medal ?? libraryPaper;
   const rowStyle = !position ? styles.personal : position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
@@ -57,7 +56,7 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   const content = <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     onLayout={preview ? onLayout : undefined}
     style={[styles.content, position === 3 ? styles.thirdPadding : styles.bannerPadding,
-      libraryPreview && styles.previewContent, edgeChevron && styles.withEdgeChevron]}>
+      libraryPreview && styles.previewContent]}>
     <View style={styles.copy}>
       {position && useCount !== undefined && <View style={styles.labelRow}>
         {medal && <Sticker kind={medal.sticker} size={28} />}
@@ -80,16 +79,16 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
 
   return <View onLayout={preview ? undefined : onLayout} style={[styles.row, rowStyle,
     styles.poster, { backgroundColor: palette.paper, borderColor: palette.edge },
-    cornerAction && position !== 1 && styles.rowWithCornerAction, libraryPreview && styles.libraryRow]}>
+    libraryPreview && styles.libraryRow]}>
     <PosterHalftone />
     {preview ? <Pressable accessibilityRole="button" accessibilityLabel={preview.label}
       accessibilityHint={expanded ? 'Close preview' : 'Preview questions'} accessibilityState={{ expanded, disabled: preview.disabled }}
       onPress={preview.onPress} disabled={preview.disabled}
       style={({ pressed }) => [styles.preview, pressed && styles.pressed]}>
       {content}
-      {(edgeChevron || libraryPreview) && <View pointerEvents="none" style={[styles.previewIndicator, libraryPreview && styles.libraryChevron]}>{chevron}</View>}
+      {libraryChevron && <View pointerEvents="none" style={styles.libraryChevron}>{chevron}</View>}
     </Pressable> : content}
-    {cornerAction && <View style={styles.cornerAction}>{trailingAction}</View>}
+    {trailingAction}
     {options && <View style={styles.options}>
       <View pointerEvents="none" style={styles.optionsBacking} />
       <OptionsButton {...options} color={posterInk} />
@@ -97,25 +96,11 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   </View>;
 }
 
-export function TemplatePreviewChevron({ expanded, color, onPress, disabled }: {
-  expanded?: boolean; color: string; onPress: () => void; disabled?: boolean;
-}) {
-  const styles = useStyles();
-  return <Pressable accessible={false} focusable={false} importantForAccessibility="no-hide-descendants"
-    disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.edgeChevron, pressed && styles.pressed]}>
-    <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'} size={chevronSize} color={color} />
-  </Pressable>;
-}
-
 const useStyles = themedStyles(() => ({
   row: { width: '100%', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
   content: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   preview: { flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center' },
-  previewIndicator: { width: iconButtonSize, alignItems: 'center' },
-  libraryChevron: { width: 24 },
-  edgeChevron: { width: iconButtonSize, alignSelf: 'stretch', minHeight: iconButtonSize, alignItems: 'center', justifyContent: 'center' },
-  rowWithCornerAction: { minHeight: iconButtonSize * 2 + chevronSize },
-  cornerAction: { position: 'absolute', top: 0, end: 0, zIndex: 1 },
+  libraryChevron: { width: 24, alignItems: 'center' },
   pressed: { backgroundColor: 'rgba(33,30,40,0.10)' },
   options: { alignItems: 'center', justifyContent: 'center' },
   optionsBacking: { position: 'absolute', width: 32, height: 32, borderRadius: 16, backgroundColor: libraryPaper.thumbnail },
@@ -123,7 +108,6 @@ const useStyles = themedStyles(() => ({
   bannerPadding: { padding: 12 },
   thirdPadding: { paddingVertical: spacing.xs, paddingHorizontal: spacing.sm },
   previewContent: { paddingEnd: 0 },
-  withEdgeChevron: { paddingEnd: spacing.xs },
   poster: { borderRadius: radius.surface, borderWidth: 1 },
   personal: { minHeight: 80 },
   first: { minHeight: 128 },

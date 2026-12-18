@@ -3,12 +3,12 @@ import { BackHandler, FlatList, Text, View, type TextInput } from 'react-native'
 import type { GroupSummary } from '@howuliking/api-client';
 import {
   ActionFooter, Button, ChoiceRow, Dialog, Divider, FormSection, KeyboardLayout, EmptyState, LoadingState, Notice, Screen,
-  ScreenHeader, SearchEmpty, SearchField, TextField, useFooterLayout,
+  IconButton, ScreenHeader, SearchEmpty, SearchField, TextField, useFooterLayout,
 } from '@/design-system/ui';
 import { PageControls, useDirectory } from '@/use-directory';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api } from '@/api';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { pendingGroupAttempts, type GroupAttempt } from '@/group-attempt';
 import { useData, useSession } from '@/state';
@@ -22,6 +22,7 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
 }) {
   const { sessionId, sessionAccountId } = useSession();
   const styles = useStyles();
+  const router = useRouter();
   const { addGroup, editGroup, deleteGroup } = useData();
   const [search, setSearch] = useState('');
   const page = useDirectory('friends', search, true, group?.id);
@@ -214,7 +215,9 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
             keyboardShouldPersistTaps="handled"
             ListHeaderComponent={
               <>
-                <ScreenHeader banner="groups" title={group ? 'Edit group' : 'New group'} back={{ onPress: close, disabled: Boolean(pending) }} />
+                <ScreenHeader banner="groups" title={group ? 'Edit group' : 'New group'}
+                  actions={group && <IconButton icon="trash-outline" label="Delete group" onPress={confirmDelete}
+                    disabled={Boolean(pending) || deleteUnconfirmed} />} back={{ onPress: close, disabled: Boolean(pending) }} />
                 <TextField ref={nameField} label="Group name" required error={saveAttempted && !name.trim() ? 'Enter a group name.' : undefined} value={name} onChangeText={setName} placeholder="Friday crew" maxLength={80}
                   editable={!pending && !retryOriginal} spaceAfter={false} />
                 <View style={styles.memberSection}>
@@ -235,12 +238,14 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
               ? <LoadingState message="Loading friends" />
               : page.error ? undefined
               : search.trim() ? <SearchEmpty message="No matching friends." onClear={() => setSearch('')} />
-              : <EmptyState message="Add friends before choosing group members." />}
+              : <>
+                <EmptyState message="Add friends to start this group." />
+                <Button label="Add friends" variant="secondary" disabled={Boolean(pending)}
+                  onPress={() => router.push({ pathname: '/friends', params: { view: 'add' } })} />
+              </>}
             ListFooterComponent={
               <>
                 <PageControls page={page} placement="footer" section />
-                {group && <Button label="Delete group" busy={pending === 'delete'} variant="danger"
-                  onPress={confirmDelete} disabled={Boolean(pending) || deleteUnconfirmed} />}
                 {scrollFooter && actions}
               </>
             }

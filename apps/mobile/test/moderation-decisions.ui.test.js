@@ -22,7 +22,7 @@ jest.doMock('@/settings-action', () => ({
 }));
 jest.doMock('@/design-system/ui', () => ({
   ActionRow: props => { fixture.row = props; return null; },
-  Notice: ({ message }) => { fixture.text.push(message); return null; },
+  Notice: props => { fixture.notice = props; fixture.text.push(props.message); return null; },
   RowGroup: ({ children }) => children,
   ScrollScreen: ({ children }) => children, ScreenHeader: () => null,
   TextField: props => { fixture.field = props; return null; },
@@ -115,6 +115,7 @@ test('policy warnings appear on the list and clear when the app leaves the foreg
   const page = await mountProvider(Screen, () => undefined);
   try {
     assert.ok(fixture.text.some(line => line.includes('Please ask permission first.')));
+    assert.equal(fixture.notice.persistent, true);
     fixture.text = [];
     await act(async () => fixture.appState('background'));
     assert.equal(fixture.text.length, 0);

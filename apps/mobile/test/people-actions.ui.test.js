@@ -16,7 +16,10 @@ jest.doMock("react-native", () => {
   return { AccessibilityInfo: { announceForAccessibilityWithOptions() {} }, ActivityIndicator: () => null, Platform: { OS: 'android' }, Text: ({ children }) => { if (typeof children === 'string') people.text.push(children); return null; }, View: container, Pressable: container, SectionList: ({ sections, renderItem, ListHeaderComponent, ListFooterComponent }) =>
       createElement(Fragment, null, ListHeaderComponent,
         sections.flatMap(({ data }) => data.map(item => createElement(Fragment, { key: item.request?.id ?? item.person?.id }, renderItem({ item })))),
-        ListFooterComponent), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() { ++people.keyboardDismissed; } }, BackHandler: { addEventListener: (_event, callback) => {
+        ListFooterComponent), AppState: { get currentState() { return people.appState; }, addEventListener: (_event, callback) => {
+      people.appStateListeners.add(callback);
+      return { remove() { people.appStateListeners.delete(callback); } };
+    } }, Keyboard: { dismiss() { ++people.keyboardDismissed; } }, BackHandler: { addEventListener: (_event, callback) => {
       people.back = callback;
       return { remove() { if (people.back === callback) people.back = undefined; } };
     } }, useWindowDimensions: () => ({ width: 400, fontScale: 1 }), Share: { share: ({ message }) => { people.shared.push(message); } } };
@@ -31,7 +34,8 @@ jest.doMock("@/use-directory", () => ({ PageControls: () => null, useDirectory: 
     }) }));
 jest.doMock("@/api", () => ({ api: {
       createFriendLink: async () => { ++people.creates; if (people.shareFailure) throw people.shareFailure; return people.link; },
-      getFriendLink: () => { ++people.reads; },
+      getFriendLink: async () => { ++people.reads; return people.linkPreview(); },
+      acceptFriendLink: async () => { ++people.acceptances; return people.acceptLink(); },
       sendFriendRequest: async () => { if (people.relationshipFailure) throw people.relationshipFailure; return people.request; },
       decideFriendRequest: async (...args) => { people.decisions.push(args); return people.request; }
     }, isApiSessionCurrent: session => session === people.currentSession }));
@@ -69,6 +73,9 @@ function screen() {
     buttonLabels: new Map(),
     creates: 0,
     reads: 0,
+    acceptances: 0,
+    appState: 'active',
+    appStateListeners: new Set(),
     refreshes: 0,
     decisions: [],
     shared: [],
@@ -87,7 +94,7 @@ test('the friend row opens its actions from the shared options control', async (
   people.params.view = 'friends';
   people.friends = [{ id: 'friend', displayName: 'Sam', username: 'sam' }];
   await mountProvider(Friends, () => {});
-  await act(async () => people.buttons.get('Options for Sam')());
+  await act(async () => people.buttons.get('Options for Sam, @sam')());
   assert.equal(people.confirmation.title, 'Sam');
   assert.ok(people.buttons.get('Remove friend'));
   assert.ok(people.buttons.get('Block'));
@@ -263,4 +270,58 @@ test('a friend link retries profile loading without opening the invitation under
   assert.match(people.error.message, /load your account/);
   await act(async () => { people.error.action.onPress(); });
   assert.equal(retried, 1);
+});
+
+const linkSender = { id: 'river', displayName: 'River', username: 'river' };
+
+function setAppState(state) {
+  people.appState = state;
+  for (const listener of people.appStateListeners) listener(state);
+}
+
+test('reopening an accepted friend link shows the friendship and has no accept action', async () => {
+  screen();
+  people.params = { token: 'private' };
+  people.linkPreview = () => ({ ...linkSender, accepted: true });
+  await mountProvider(FriendLink, () => {});
+  assert.ok(people.text.includes('Added River to your friends.'));
+  assert.ok(people.buttons.has('View friends'));
+  assert.equal(people.buttons.has('Accept friend request'), false);
+});
+
+test.each(['current', 'older'])('foreground refresh waits for acceptance with a %s server', async server => {
+  screen();
+  people.params = { token: 'private' };
+  const acceptance = Promise.withResolvers();
+  let accepted = false;
+  people.linkPreview = () => server === 'current' ? { ...linkSender, accepted } : linkSender;
+  people.acceptLink = () => acceptance.promise;
+  await mountProvider(FriendLink, () => {});
+  await act(async () => { void people.buttons.get('Accept friend request')(); });
+  people.buttons.clear();
+  await act(async () => setAppState('background'));
+  await act(async () => setAppState('active'));
+  assert.equal(people.buttons.has('Accept friend request'), false);
+  accepted = true;
+  await act(async () => acceptance.resolve(linkSender));
+  assert.equal(people.reads, 2);
+  assert.equal(people.acceptances, 1);
+  assert.ok(people.text.includes('Added River to your friends.'));
+  assert.ok(people.buttons.has('View friends'));
+});
+
+test('revocation on foreground refresh clears an accepted friend link', async () => {
+  screen();
+  people.params = { token: 'private' };
+  people.linkPreview = () => ({ ...linkSender, accepted: true });
+  await mountProvider(FriendLink, () => {});
+  assert.ok(people.buttons.has('View friends'));
+  people.buttons.clear();
+  people.text = [];
+  people.linkPreview = () => { throw { problem: { status: 404 } }; };
+  await act(async () => setAppState('background'));
+  await act(async () => setAppState('active'));
+  assert.equal(people.error.message, 'This friend link is no longer available.');
+  assert.equal(people.buttons.has('View friends'), false);
+  assert.equal(people.text.includes(linkSender.displayName), false);
 });

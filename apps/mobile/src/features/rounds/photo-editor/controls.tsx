@@ -1,5 +1,5 @@
 import { Pressable, View } from 'react-native';
-import { useSelectionColors } from '@/design-system/ui';
+import { GalleryIcon, useSelectionColors } from '@/design-system/ui';
 import { inkColors, inkTools, type InkTool } from '@/photo-ink';
 import { photoTextColors } from '@/photo-overlays';
 import { useStyles } from './styles';
@@ -29,12 +29,14 @@ export function Palette<Key extends string>({ colors, value, onChange, disabled 
 }) {
   const styles = useStyles();
   const selection = useSelectionColors();
-  return <View style={styles.palette}>
+  return <View style={styles.colorRow}>
     {(Object.keys(colors) as Key[]).map(key => <Pressable key={key} accessibilityRole="radio"
       accessibilityLabel={colors[key].name} accessibilityState={{ checked: key === value, disabled }}
       disabled={disabled} onPress={() => onChange(key)} style={styles.swatchTouch}>
       <View style={[styles.swatchRing, key === value && { borderColor: selection.ink, backgroundColor: selection.fill }]}>
-        <View style={[styles.swatch, { backgroundColor: colors[key].color }]} />
+        <View style={[styles.swatch, { backgroundColor: colors[key].color }]}>
+          {key === value && <GalleryIcon name="checkmark" size={18} color={key === 'black' ? inkColors.white : inkColors.black} />}
+        </View>
       </View>
     </Pressable>)}
   </View>;

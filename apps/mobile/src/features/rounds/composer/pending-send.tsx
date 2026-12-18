@@ -44,7 +44,7 @@ export function PendingSend({ draft, state, review, finishBackgroundDraft }: {
             ? <Button label={progress.cancelling ? 'Check cancellation' : progress.recovery === 'resume-upload' ? 'Resume upload'
                 : progress.recovery === 'prepare' ? 'Try again' : 'Check delivery'}
                 testID={testIds.draft.send} onPress={background.retry} /> : null}
-          {!progress?.cancelling && <Button label={reviewRequired ? 'Review audience' : replayRequired ? 'Check delivery'
+          {!progress?.cancelling && <Button label={reviewRequired ? 'Review friends' : replayRequired ? 'Check delivery'
             : progress?.code === 'ROUND_DEADLINE_PASSED' ? 'Edit closing time'
             : progress?.terminal ? 'Return to draft' : 'Cancel send'}
             variant="secondary" onPress={finishBackgroundDraft} />}

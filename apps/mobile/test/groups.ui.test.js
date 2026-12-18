@@ -20,9 +20,10 @@ jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => n
 jest.doMock("@/design-system/ui", () => {
   const Notice = props => { if (props.message) fixture.notices.push(props); return null; };
   const ActionFooter = ({ children }) => children, KeyboardLayout = ActionFooter, Screen = ActionFooter;
-  const Header = () => null, ScreenHeader = Header, SearchField = Header, SearchEmpty = Header,
+  const Header = () => null, ScreenHeader = ({ actions }) => actions ?? null, SearchField = Header, SearchEmpty = Header,
       SearchToggleButton = Header, TextField = Header;
   return {
+    IconButton: props => { fixture.buttons.set(props.label, props); return null; },
     GalleryIcon: () => null,
     ChoiceRow: () => null,
     Dialog: ({ children }) => children,

@@ -1,7 +1,8 @@
-import { type ComponentRef, type Ref, useEffect, useImperativeHandle, useMemo, useState } from 'react';
-import { Keyboard, Pressable, Text, type TextInput, View } from 'react-native';
+import { type ComponentRef, type Ref, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { Keyboard, Platform, Pressable, Text, type TextInput, useWindowDimensions, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { GestureDetector } from 'react-native-gesture-handler';
+import { PhotoToolScreen } from './photo-editor/tool-screen';
 import { usePhotoHistory } from './photo-editor/use-photo-history';
 import { usePhotoGestures } from './photo-editor/use-photo-gestures';
 import { drawingTools, inkPalette, Palette, penWidths, textLooks, textPalette, typeOptions, widthOptions } from './photo-editor/controls';
@@ -12,7 +13,7 @@ import {
 } from '@/design-system/ui';
 import { CropPreview, usePhotoSize } from '@/features/photos/crop-preview';
 import { maxPhotoStrokes, type InkColor, type InkTool } from '@/photo-ink';
-import { centeredPhotoFrame, frameRectangles, homePosterCrop, photoSizeAfterRotation, rotatePhotoFrame, type PhotoFrame } from '@/photo-framing';
+import { centeredPhotoFrame, frameRectangles, homePosterCrop, homePosterHeight, photoSizeAfterRotation, rotatePhotoFrame, type PhotoFrame } from '@/photo-framing';
 import { layerLabel, maxOverlayText, maxPhotoOverlays, photoEmojis,
   type PhotoOverlay, type PhotoTextAppearance } from '@/photo-overlays';
 import { testIds } from '@/test-ids';
@@ -31,29 +32,38 @@ type Props = {
   onInteracting: (interacting: boolean) => void;
   onChangePhoto: () => void;
   onTakePhoto: () => void;
-  onToolChange?: (active: boolean) => void;
   onRestorePhoto?: () => void;
-  captionRef?: Ref<ComponentRef<typeof TextInput>>;
 };
 type TextLayer = Extract<PhotoOverlay, { kind: 'text' }>;
 const defaultLayers: PhotoOverlay[] = [];
 export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initialFrame, initialOverlays = defaultLayers, disabled,
-  onChange, onInteracting, onChangePhoto, onTakePhoto, onToolChange, onRestorePhoto, captionRef }: Props) {
+  onChange, onInteracting, onChangePhoto, onTakePhoto, onRestorePhoto }: Props) {
   const styles = useStyles();
   const { dimensions, imageError } = usePhotoSize(uri);
   const { onLayout, availableWidth, textWidth } = useContentWidth();
-  const { edits, setEdits, current, textBefore, canUndo, record, publish, beginTextEdit, endTextEdit, undoLast } =
+  const { height, fontScale } = useWindowDimensions();
+  const { beginTool, closeTool, edits, setEdits, current, textBefore, canUndo, record, publish, beginTextEdit, endTextEdit, undoLast } =
     usePhotoHistory({ frame: initialFrame, layers: initialOverlays }, onChange);
   const [collapsed, setCollapsed] = useState(initiallyCollapsed);
   const typing = useKeyboardVisible(collapsed && initiallyCollapsed);
   const [mode, setMode] = useState<'draw' | 'text'>();
-  const [menu, setMenu] = useState<'tools' | 'emoji' | 'Thumbnail' | 'Home poster'>();
-  useEffect(() => {
-    onToolChange?.(Boolean(mode));
-    return () => onToolChange?.(false);
-  }, [mode, onToolChange]);
+  const pendingPicker = useRef<() => void>(undefined);
+  function openPicker() {
+    const pick = pendingPicker.current;
+    pendingPicker.current = undefined;
+    pick?.();
+  }
+  function replacePhoto(pick: () => void) {
+    pendingPicker.current = pick;
+    setMenu(undefined);
+    if (Platform.OS !== 'ios') requestAnimationFrame(openPicker);
+  }
+  const [menu, setMenu] = useState<'replace' | 'tools' | 'emoji' | 'Thumbnail' | 'Home preview'>();
+  const [interacting, setInteracting] = useState(false);
+  const [cropOnly, setCropOnly] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [text, setText] = useState<TextLayer>();
+  const caption = useRef<ComponentRef<typeof TextInput>>(null);
   const [focusText, setFocusText] = useState(false);
   const [tool, setTool] = useState<InkTool>('pen');
   const [color, setColor] = useState<InkColor>('yellow');
@@ -63,7 +73,8 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   const crops = useMemo(() => oriented && frameRectangles(oriented.width, oriented.height, frame), [frame, oriented]);
   const openingWidth = crops ? Math.min(availableWidth, 270 * crops.detail.width / crops.detail.height) : 0;
   const openingHeight = crops && openingWidth ? openingWidth * crops.detail.height / crops.detail.width : 0;
-  const poster = useMemo(() => crops && availableWidth > 2 ? homePosterCrop(crops.detail, availableWidth - 2) : undefined, [availableWidth, crops]);
+  const posterHeight = homePosterHeight(height, fontScale);
+  const poster = useMemo(() => crops && availableWidth > 2 ? homePosterCrop(crops.detail, availableWidth - 2, posterHeight) : undefined, [availableWidth, crops, posterHeight]);
   const ready = Boolean(dimensions && oriented && crops && openingWidth && openingHeight && !imageError && !disabled);
   const compactPreviews = textWidth < 270;
   const atDrawingLimit = (frame.ink?.length ?? 0) >= maxPhotoStrokes;
@@ -81,12 +92,14 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   function finishText() {
     endTextEdit();
     setText(undefined);
-    if (mode === 'text') setMode(undefined);
+    if (mode === 'text') { closeTool(true); setMode(undefined); }
   }
 
   function openText(layer?: TextLayer) {
     if (layer && text?.id === layer.id) return;
     finishText();
+    setCropOnly(false);
+    beginTool();
     beginTextEdit();
     const shift = (current.current.layers.length % 4) * 0.06;
     const next = layer ?? { id: randomUUID(), kind: 'text', text: '', x: 0.5 + shift, y: 0.42 - shift,
@@ -109,6 +122,7 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   }
 
   function editLayer(layer?: PhotoOverlay) {
+    setCropOnly(!layer);
     setSelected(layer?.id);
     if (layer?.kind === 'text') openText(layer);
     else finishText();
@@ -123,31 +137,46 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   }
 
   function undo() {
-    finishText();
     undoLast();
     setSelected(undefined);
   }
 
   const { gestures, active, previewStroke, adjustFromAccessibility } = usePhotoGestures({
-    current, textBefore, ready, hasLayers: layers.length > 0, mode, dimensions, oriented, crops, openingWidth, openingHeight,
-    atDrawingLimit, tool, color, penWidth: penWidths[weight], selected, setSelected, setEdits, onInteracting, editLayer, record, publish,
+    current, textBefore, ready: ready && (mode !== 'text' || !!text?.text.trim()), hasLayers: layers.length > 0, cropOnly, mode, dimensions, oriented, crops, openingWidth, openingHeight,
+    atDrawingLimit, tool, color, penWidth: penWidths[weight], selected, setSelected, setEdits, editLayer, record, publish,
+    onInteracting(value) {
+      setInteracting(value);
+      onInteracting(value);
+    },
   });
   const namedLayer = layers.find(layer => layer.id === selected);
   const hint = mode === 'draw' ? 'Draw on the photo'
-    : namedLayer || mode === 'text' ? 'Drag to move · Pinch to resize · Twist to rotate' : 'Drag to move · Pinch to zoom';
+    : namedLayer || mode === 'text' ? 'Drag to move · Pinch to resize · Twist to rotate' : cropOnly && layers.length ? 'Drag to crop · Tap an item to edit it' : 'Drag to move · Pinch to zoom';
 
   function finishTool() {
+    if (active.current.size) return;
     if (mode === 'text') {
       Keyboard.dismiss();
       finishText();
-    } else setMode(undefined);
+    } else {
+      closeTool(true);
+      setMode(undefined);
+    }
+  }
+
+  function cancelTool() {
+    if (active.current.size) return;
+    Keyboard.dismiss();
+    closeTool(false);
+    setText(undefined);
+    setSelected(undefined);
+    setMode(undefined);
   }
 
   useImperativeHandle(ref, () => ({
     collapse() {
       if (!ready || collapsed || active.current.size) return;
-      finishText();
-      setMode(undefined);
+      if (mode) finishTool();
       setSelected(undefined);
       setCollapsed(true);
     },
@@ -157,113 +186,160 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
     const compact = typing || !initiallyCollapsed || textWidth < 300 || !poster;
     const openEditor = () => { Keyboard.dismiss(); setCollapsed(false); };
     return <View onLayout={onLayout} style={compact ? styles.compact : styles.draftPreview}>
-      <Pressable accessible={false} disabled={disabled} onPress={openEditor}>
+      <Pressable style={styles.previewFrame} accessible={false} disabled={disabled} onPress={openEditor}>
         <CropPreview uri={uri} dimensions={dimensions} crop={compact ? crops.thumb : poster} detail={crops.detail} frame={frame}
           overlays={layers} width={compact ? 76 : availableWidth - 2} cornerRadius={radius.control} label="Selected round photo" />
       </Pressable>
-      <View style={!compact && styles.editAction}>
-        <Button label="Edit photo" variant="secondary" icon="pencil-outline" disabled={disabled}
+      <View style={compact ? styles.compactAction : styles.editAction}>
+        <Button label="Edit photo" variant="secondary" icon={textWidth < 200 ? undefined : "pencil-outline"} disabled={disabled}
           onPress={openEditor} />
       </View>
     </View>;
   }
 
+  const undoAction = mode !== 'text' && canUndo && <Button label="Undo" accessibilityLabel="Undo photo edit" variant="ghost"
+    disabled={!ready || interacting} onPress={undo} />;
+  const canvas = dimensions && crops && openingWidth > 0 ? (
+    <GestureDetector gesture={gestures} touchAction="none">
+      <View style={[styles.stage, { width: openingWidth }]} collapsable={false} accessible accessibilityRole="image"
+        accessibilityLabel={namedLayer ? layerLabel(namedLayer) : 'Round photo crop'}
+        accessibilityHint={hint}
+        accessibilityActions={!ready || mode === 'draw' ? [] : [
+          { name: 'left', label: 'Move left' }, { name: 'right', label: 'Move right' },
+          { name: 'up', label: 'Move up' }, { name: 'down', label: 'Move down' },
+          { name: 'larger', label: 'Increase size' }, { name: 'smaller', label: 'Decrease size' }, { name: 'rotate', label: 'Rotate clockwise' },
+        ]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (ready && mode !== 'draw') adjustFromAccessibility(nativeEvent.actionName);
+        }}>
+        <CropPreview uri={uri} dimensions={dimensions} crop={crops.detail} frame={frame} overlays={layers}
+          width={openingWidth} selected={mode === 'draw' ? undefined : selected} stroke={previewStroke} />
+      </View>
+    </GestureDetector>
+  ) : null;
+
+  if (mode) return <PhotoToolScreen title={mode === 'draw' ? 'Draw on photo' : 'Text on photo'}
+    undo={undoAction} interacting={interacting} disabled={disabled} onCancel={cancelTool} onDone={finishTool}
+    caption={caption} onShow={() => {
+      // Android needs the modal window to own keyboard focus before opening the IME.
+      const input = caption.current;
+      if (input && focusText) setTimeout(() => {
+        if (caption.current === input) input.focus();
+      }, 120);
+    }}>
+    {canvas}
+    {mode === 'text' && text && <View style={styles.panel}>
+      <Input ref={caption} key={text.id} accessibilityLabel="Text on photo" placeholder="Write on your photo" value={text.text}
+        maxLength={maxOverlayText} editable={ready}
+        onChangeText={value => changeText({ text: value })} returnKeyType="done"
+        onSubmitEditing={finishTool} />
+      {!!text.text.trim() && <Text style={styles.hint}>{hint}</Text>}
+      <View style={styles.segmentRow}><Segments options={text.look === 'italic' ? textLooks : typeOptions} value={text.look ?? 'label'}
+        onChange={look => changeText({ look })} disabled={!ready} minOptionWidth={68} /></View>
+      <View style={styles.heading}>
+        <Palette colors={textPalette} value={text.color ?? 'cream'} onChange={next => changeText({ color: next })} disabled={!ready} />
+        {!!text.text.trim() && <IconButton label="Remove text" icon="trash-outline" disabled={!ready} onPress={() => removeLayer(text.id)} />}
+      </View>
+    </View>}
+    {mode === 'draw' && <View style={styles.panel}>
+      <View style={styles.segmentRow}><Segments options={drawingTools} value={tool} onChange={setTool} disabled={!ready} minOptionWidth={78} /></View>
+      <Palette colors={inkPalette} value={color} onChange={setColor} disabled={!ready} />
+      <View style={styles.segmentRow}><Segments options={widthOptions} value={weight} onChange={setWeight} disabled={!ready} minOptionWidth={74} /></View>
+      {atDrawingLimit && (canUndo ? <Text style={styles.hint}>Undo a stroke to make room for more drawing.</Text>
+        : <Button label="Remove last stroke" variant="secondary" disabled={!ready || interacting} onPress={() => {
+          const next = { layers, frame: { ...frame, ink: frame.ink?.slice(0, -1) } };
+          record(current.current, next);
+          publish(next);
+        }} />)}
+    </View>}
+  </PhotoToolScreen>;
+
+  const replacement = <ButtonRow>
+    <Button testID={testIds.draft.choosePhoto} label="Change photo" icon="images-outline" variant="secondary"
+      disabled={disabled} onPress={onChangePhoto} />
+    <Button label="Take photo" icon="camera-outline" variant="ghost" disabled={disabled} onPress={onTakePhoto} />
+  </ButtonRow>;
   return <View style={styles.editor} onLayout={onLayout}>
-    <View style={styles.heading}>
-      <Text style={styles.title}>{mode === 'draw' ? 'Draw on photo' : mode === 'text' ? 'Text on photo' : 'Round photo'}</Text>
-      <View style={styles.actions}>
-        {canUndo &&
-          <Button label="Undo" accessibilityLabel="Undo photo edit" variant="ghost" disabled={!ready} onPress={undo} />}
-        {mode ? <Button label="Done" variant="secondary" disabled={disabled} onPress={finishTool} /> : <>
+    {imageError ? <>
+      <Text style={styles.hint}>Couldn’t open this photo. Choose a different photo.</Text>
+      {replacement}
+    </>
+      : dimensions && crops && canvas ? <>
+        {canvas}
+        <View style={styles.actions}>
           <Button label="Text" accessibilityLabel="Add text to photo" variant="ghost" disabled={!ready || layers.length >= maxPhotoOverlays}
             onPress={() => openText()} />
           <Button label="Draw" accessibilityLabel="Draw on photo" variant="ghost" disabled={!ready} onPress={() => {
             Keyboard.dismiss();
             setSelected(undefined);
+            beginTool();
             setMode('draw');
           }} />
-          <IconButton label="More photo tools" icon="ellipsis-horizontal" disabled={!ready} onPress={() => setMenu('tools')} />
-        </>}
-      </View>
-    </View>
-    {imageError ? <Text style={styles.hint}>Couldn’t open this photo. Choose a different photo.</Text>
-      : dimensions && crops && openingWidth > 0 ? <>
-        <GestureDetector gesture={gestures} touchAction="none">
-          <View style={[styles.stage, { width: openingWidth }]} collapsable={false} accessible accessibilityRole="image"
-            accessibilityLabel={namedLayer ? layerLabel(namedLayer) : 'Round photo crop'}
-            accessibilityHint={hint}
-            accessibilityActions={!ready || mode === 'draw' ? [] : [
-              { name: 'left', label: 'Move left' }, { name: 'right', label: 'Move right' },
-              { name: 'up', label: 'Move up' }, { name: 'down', label: 'Move down' },
-              { name: 'larger', label: 'Increase size' }, { name: 'smaller', label: 'Decrease size' }, { name: 'rotate', label: 'Rotate clockwise' },
-            ]}
-            onAccessibilityAction={({ nativeEvent }) => {
-              if (ready && mode !== 'draw') adjustFromAccessibility(nativeEvent.actionName);
-            }}>
-            <CropPreview uri={uri} dimensions={dimensions} crop={crops.detail} frame={frame} overlays={layers}
-              width={openingWidth} selected={mode === 'draw' ? undefined : selected} stroke={previewStroke} />
+          <View style={styles.trailingTools}>
+            {undoAction}
+            <IconButton label="More photo tools" icon="ellipsis-horizontal" disabled={!ready} onPress={() => setMenu('tools')} />
           </View>
-        </GestureDetector>
-        {mode !== 'draw' && <Text style={styles.hint}>{hint}</Text>}
-        {mode === 'text' && text && <View style={styles.panel}>
-          <Input ref={captionRef} key={text.id} accessibilityLabel="Text on photo" placeholder="Write on your photo" value={text.text}
-            autoFocus={focusText} maxLength={maxOverlayText} editable={ready}
-            onChangeText={value => changeText({ text: value })} returnKeyType="done"
-            onSubmitEditing={finishTool} />
-          <Segments options={text.look === 'italic' ? textLooks : typeOptions} value={text.look ?? 'label'}
-            onChange={look => changeText({ look })} disabled={!ready} minOptionWidth={68} />
-          <View style={styles.heading}>
-            <Palette colors={textPalette} value={text.color ?? 'cream'} onChange={next => changeText({ color: next })} disabled={!ready} />
-            {!!text.text.trim() && <IconButton label="Remove text" icon="trash-outline" disabled={!ready} onPress={() => removeLayer(text.id)} />}
-          </View>
-        </View>}
-        {mode === 'draw' && <View style={styles.panel}>
-          <Segments options={drawingTools} value={tool} onChange={setTool} disabled={!ready} minOptionWidth={78} />
-          <Palette colors={inkPalette} value={color} onChange={setColor} disabled={!ready} />
-          <Segments options={widthOptions} value={weight} onChange={setWeight} disabled={!ready} minOptionWidth={74} />
-          {atDrawingLimit && <Text style={styles.hint}>Undo a stroke to make room for more drawing.</Text>}
-        </View>}
+        </View>
+        {namedLayer ? <View style={styles.heading}>
+          <Text style={[styles.hint, styles.layerHint]}>{hint}</Text>
+          <Button compact variant="secondary" label="Edit crop" disabled={!ready} onPress={() => editLayer()} />
+        </View> : <Text style={styles.hint}>{hint}</Text>}
+        {layers.length >= maxPhotoOverlays && <Text style={styles.hint}>Remove text or an emoji to add another.</Text>}
         <View style={styles.previews}>
           <Pressable accessibilityRole="button" accessibilityLabel="Preview thumbnail" onPress={() => setMenu('Thumbnail')}
             style={[styles.preview, compactPreviews && styles.previewStack]}>
-            <CropPreview uri={uri} dimensions={dimensions} crop={crops.thumb} detail={crops.detail} frame={frame}
-              overlays={layers} width={36} cornerRadius={radius.control} stroke={previewStroke} />
+            <View style={styles.previewSlot}>
+              <View style={styles.previewFrame}>
+                <CropPreview uri={uri} dimensions={dimensions} crop={crops.thumb} detail={crops.detail} frame={frame}
+                  overlays={layers} width={36} cornerRadius={radius.control} />
+              </View>
+            </View>
             <Text style={styles.previewLabel}>Thumbnail</Text>
           </Pressable>
-          {poster && <Pressable accessibilityRole="button" accessibilityLabel="Preview Home poster" onPress={() => setMenu('Home poster')}
+          {poster && <Pressable accessibilityRole="button" accessibilityLabel="Preview on Home" onPress={() => setMenu('Home preview')}
             style={[styles.preview, compactPreviews && styles.previewStack]}>
-            <CropPreview uri={uri} dimensions={dimensions} crop={poster} detail={crops.detail} frame={frame}
-              overlays={layers} width={66} cornerRadius={radius.control} stroke={previewStroke} />
-            <Text style={styles.previewLabel}>Home poster</Text>
+            <View style={styles.previewSlot}>
+              <View style={styles.previewFrame}>
+                <CropPreview uri={uri} dimensions={dimensions} crop={poster} detail={crops.detail} frame={frame}
+                  overlays={layers} width={66} cornerRadius={radius.control} />
+              </View>
+            </View>
+            <Text style={styles.previewLabel}>{compactPreviews ? 'Home' : 'Home preview'}</Text>
           </Pressable>}
         </View>
+        <ButtonRow>
+          <Button label="Change photo" icon="images-outline" variant="ghost" disabled={disabled} onPress={() => setMenu('replace')} />
+          <Button label="Done editing" variant="secondary" disabled={!ready || interacting}
+            onPress={() => { setSelected(undefined); setCollapsed(true); }} />
+        </ButtonRow>
       </> : <Text style={styles.hint}>Opening photo…</Text>}
-    {!mode && <ButtonRow>
-      <Button testID={testIds.draft.choosePhoto} label="Change photo" icon="images-outline" variant="secondary"
-        disabled={disabled} onPress={onChangePhoto} />
-      <Button label="Take photo" icon="camera-outline" variant="ghost" disabled={disabled} onPress={onTakePhoto} />
-    </ButtonRow>}
-    {(menu === 'Thumbnail' || menu === 'Home poster') && crops && dimensions && poster &&
-      <Dialog title={menu} onClose={() => setMenu(undefined)}>
+    {(menu === 'Thumbnail' || menu === 'Home preview') && crops && dimensions && poster &&
+      <Dialog title={menu} closeLabel="Close" onClose={() => setMenu(undefined)}>
         <CropPreview uri={uri} dimensions={dimensions} crop={menu === 'Thumbnail' ? crops.thumb : poster}
           detail={crops.detail} frame={frame} overlays={layers} width={Math.min(availableWidth - 48, 280)} cornerRadius={radius.control} />
       </Dialog>}
-    {menu === 'tools' && <Dialog title="Photo tools" onClose={() => setMenu(undefined)}>
+    <Dialog visible={menu === 'replace'} title="Change photo" onDismiss={openPicker} onClose={() => setMenu(undefined)}>
+      <Button testID={testIds.draft.choosePhoto} label="Choose photo" icon="images-outline" variant="secondary"
+        disabled={disabled} onPress={() => replacePhoto(onChangePhoto)} />
+      <Button label="Take photo" icon="camera-outline" variant="secondary" disabled={disabled} onPress={() => replacePhoto(onTakePhoto)} />
+      {onRestorePhoto && <Button label="Undo photo replacement" variant="ghost" disabled={disabled}
+        onPress={() => { setMenu(undefined); onRestorePhoto(); }} />}
+    </Dialog>
+    <Dialog visible={menu === 'tools'} title="Photo tools" onClose={() => setMenu(undefined)}>
       {layers.length > 0 && <RowGroup>
-        <ChoiceRow label="Frame photo" checked={!selected} role="radio" onPress={() => { editLayer(); setMenu(undefined); }} />
+        <ChoiceRow label="Edit crop" checked={!selected} role="radio" onPress={() => { editLayer(); setMenu(undefined); }} />
         {layers.map(layer => <ChoiceRow key={layer.id} label={layerLabel(layer)} checked={selected === layer.id} role="radio"
           onPress={() => { editLayer(layer); setMenu(undefined); }} />)}
       </RowGroup>}
       <ActionFooter>
         <Button label="Rotate photo 90°" variant="ghost" onPress={() => reframe(true)} />
         <Button label="Reset framing" variant="ghost" onPress={() => reframe(false)} />
-        {onRestorePhoto && <Button label="Undo photo replacement" variant="ghost"
-          onPress={() => { setMenu(undefined); onRestorePhoto(); }} />}
         <Button label="Add emoji" variant="ghost" disabled={layers.length >= maxPhotoOverlays} onPress={() => setMenu('emoji')} />
-        {namedLayer && namedLayer.kind !== 'text' && <Button label="Remove selected layer" variant="ghost"
+        {layers.length >= maxPhotoOverlays && <Text style={styles.hint}>Remove text or an emoji to add another.</Text>}
+        {namedLayer && namedLayer.kind !== 'text' && <Button label="Remove selected item" variant="ghost"
           onPress={() => { removeLayer(namedLayer.id); setMenu(undefined); }} />}
       </ActionFooter>
-    </Dialog>}
+    </Dialog>
     {menu === 'emoji' && <Dialog title="Choose an emoji" onClose={() => setMenu(undefined)}>
       <View style={styles.palette}>
         {(Object.keys(photoEmojis) as (keyof typeof photoEmojis)[]).map(emoji =>
@@ -276,6 +352,7 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
             record(before, next);
             publish(next);
             setMode(undefined);
+            setCropOnly(false);
             setSelected(layer.id);
             setMenu(undefined);
           }} />)}

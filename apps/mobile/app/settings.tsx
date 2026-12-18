@@ -86,7 +86,7 @@ function SettingsContent() {
         <View style={layout.sectionBreak}><Divider /></View>
         <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Data sharing</Text>
         <RowGroup>
-          {showDiagnostics ? <ActionRow icon="pulse-outline" label="Diagnostic sharing" onPress={() => open('/settings/diagnostics')} /> : null}
+          {showDiagnostics ? <ActionRow icon="pulse-outline" label="Share diagnostics" onPress={() => open('/settings/diagnostics')} /> : null}
           {showAnalytics ? <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} /> : null}
         </RowGroup>
       </> : null}

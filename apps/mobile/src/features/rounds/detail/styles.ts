@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { mediaColors, radius, themedStyles, spacing, typography } from '@/design-system/tokens';
 
 export const useStyles = themedStyles((colors) => ({
+  viewport: { flex: 1 },
   content: { gap: spacing.lg, paddingBottom: spacing.lg },
   roundIntro: { gap: spacing.sm },
   ballotIntro: { gap: spacing.md },

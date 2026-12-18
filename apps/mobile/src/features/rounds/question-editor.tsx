@@ -174,7 +174,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
                 </FormField>
                 <Button label="Add question" icon="add-outline" variant="secondary" onPress={finishPending} disabled={disabled} />
               </> : <>
-                <Button label={pinFooter && questions.length ? 'Add another question' : 'Add a question'} icon="add-outline" variant={pinFooter && !templateMode ? 'ghost' : 'secondary'} onPress={addQuestion} disabled={disabled || questions.length >= maxQuestions} />
+                <Button label={pinFooter ? 'Add question' : 'Add a question'} icon="add-outline" variant={pinFooter && !templateMode ? 'ghost' : 'secondary'} onPress={addQuestion} disabled={disabled || questions.length >= maxQuestions} />
                 {addError && <FieldError message={addError} />}
               </>}
               {!addError && questions.length >= maxQuestions

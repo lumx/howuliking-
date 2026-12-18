@@ -106,7 +106,7 @@ function templateHighlight(pack,position,action,detail,attrs="",ranking){
    (ranking?.uses?'<small class="highlight-rank"><span class="visually-hidden">Rank '+position+', </span>'+sticker(templateMedals[position-1])+
     '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong>'+(ranking?.metadata??'<small>'+esc(metadata)+'</small>')+
    (ranking?.rateCue??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
-   (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':icon('chev'))+'</button>';
+   (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':position?icon('chev'):'')+'</button>';
 }
 const directoryExamples=[
  {...directoryPack,author:'mika',art:'dice',uses:42,score:49/11,ratingCount:11,tags:['Games','Friends']},

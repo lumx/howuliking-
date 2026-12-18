@@ -23,10 +23,6 @@ jest.doMock("react-native", () => {
         ?? summary?.props?.children?.[0]?.props?.onPress;
       const mergedStyle = Object.assign({}, ...[style].flat().filter(Boolean));
       if (onPress && mergedStyle.paddingVertical !== undefined) fixture.cardStyles?.set(onPress, mergedStyle);
-      const author = summary?.props?.children;
-      if (mergedStyle.flexDirection === 'row' && typeof author === 'string' && author.startsWith('@')) {
-        fixture.byline?.set(author, children);
-      }
       return children;
     }
   function Text({ accessibilityRole, dynamicTypeRamp, children }) {
@@ -80,15 +76,19 @@ jest.doMock("@/features/templates/phone-templates", () => ({
   syncReceipt: (...args) => fixture.syncReceipt(...args),
 }));
 jest.doMock("@/use-directory", () => ({ templateRow: row => row }));
-jest.doMock("@/features/templates/save-template", () => ({ copyOrRetryTemplate: () => {} }));
+jest.doMock("@/features/templates/save-template", () => ({
+  copyOrRetryTemplate: (_client, owner, shareId) => fixture.saveOnline?.(owner, shareId),
+}));
 jest.doMock("../src/design-system/ui", () => {
   const { createElement } = require('react');
   const ButtonRow = ({ children }) => children, KeyboardLayout = ButtonRow, RowGroup = ButtonRow;
   return {
-    Dialog: ({children, onClose, titleAction}) => {
+    Dialog: ({children, onClose, titleAction, primaryAction}) => {
+    if (!primaryAction) return children;
+    fixture.cancelFilters = onClose;
     fixture.resetFilters = titleAction?.props;
-    fixture.done = onClose;
-    fixture.filterControls = children;
+    fixture.done = primaryAction.props.onPress;
+    fixture.filterControls = children.props.children;
     fixture.sorts?.clear();
     return children;
   },
@@ -114,13 +114,13 @@ jest.doMock("../src/design-system/ui", () => {
     return null;
     }, Divider: () => null, SectionHeading: ({ title }) => createElement(require('react-native').Text,
       { accessibilityRole: 'header', dynamicTypeRamp: 'title3' }, title), ErrorState: () => null, LoadingState: () => null, Button: props => {
-      if (props.label === 'Set as my default') fixture.saveDefault = props;
+      if (props.label === 'Advanced filters') fixture.advanced = props.onPress;
       if (props.label.startsWith('Show all ')) fixture.showAll = props;
       if (props.label === 'Opening…') fixture.opening = props;
-      if (props.label === 'Use in a round') fixture.useTemplate = props.onPress;
-      if (props.label === 'Save to phone') fixture.saveToPhone = props.onPress;
-      if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;
-      if (props.label === 'Save or customize') fixture.copyOptions = props.onPress;
+      if (props.label === 'Use in a round') { fixture.useTemplate = props.onPress; fixture.useButton = props; }
+      if (props.label === 'Save on this phone') fixture.saveToPhone = props.onPress;
+      if (props.label === 'Save privately to my account') fixture.saveToAccount = props.onPress;
+      if (props.label === 'Save a copy') fixture.saveCopy = props.onPress;
       if (props.label === 'Customize a copy') fixture.customize = props.onPress;
       if (props.label === 'Remove rating') fixture.removeRating = props.onPress;
       if (props.label.startsWith('@') || props.label === 'More by this creator') fixture.authorLink = props;
@@ -139,7 +139,8 @@ jest.doMock("../src/design-system/ui", () => {
     ScreenHeader: () => null, ActionFooter: ({ children, pinned }) => { fixture.pinned = pinned; return children; },
     ScrollScreen: ({ children, footer }) => createElement(Fragment, null, children, footer),
     ButtonRow, KeyboardLayout, RowGroup, FormSection: ({ title, children }) => { fixture.sections?.add(title); return children; }, IconButton: props => {
-      fixture.hearts?.set(props.label, props);
+      if (props.label.startsWith('More options for ')) fixture.copyOptions = props.onPress;
+      else fixture.hearts?.set(props.label, props);
       return null;
     }, useSelectionColors: () => ({}) };
 });
@@ -163,7 +164,7 @@ jest.doMock("../src/features/templates/listing-podium", () => {
       }, [template.id, position, expanded, useCount, discovery]);
       return createElement(Fragment, null, typeof detail === 'string' ? null : detail, children, preview?.trailingAction);
     }
-  return { templatePositions: [1, 2, 3], TemplatePreviewChevron: () => null, TemplateHighlight,
+  return { templatePositions: [1, 2, 3], TemplateHighlight,
     templatePosterInk: position => position ? '#211E28' : undefined };
 });
 jest.doMock("@/design-system/tokens", () => {
@@ -198,7 +199,8 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
     assert.deepEqual([...fixture.sections], ['Questions', 'Your rating']);
     assert.ok(fixture.text.has('Save this template to leave a rating.'));
     assert.equal(fixture.rateTemplate, undefined);
-    await act(async () => fixture.saveToRate());
+    await act(async () => fixture.saveCopy());
+    await act(async () => fixture.saveToPhone());
     await act(async () => fixture.rateTemplate(3));
     assert.equal(fixture.myRating, 3);
     assert.equal(fixture.notice.message, 'Rating submitted.');
@@ -215,15 +217,20 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
   }
 });
 
-test('Save or customize offers a phone copy before the first rating without submitting a vote', async () => {
-  let current = { ...listing, saved: false };
+test('listing options offer a phone copy and an account alternative without submitting a vote', async () => {
+  let current = { ...listing, saved: true };
   let saves = 0;
+  const accountCopies = [];
   const fixture = globalThis.fixture = {
     read: () => ({ ...template, listing: current }),
     savePhoneCopy() {
       saves++;
       current = { ...current, saved: true };
       return 'phone-a';
+    },
+    saveOnline(owner, shareId) {
+      accountCopies.push([owner, shareId]);
+      current = { ...current, privateCopyId: 'private-a' };
     },
     rate: () => assert.fail('Saving a copy must not rate the listing'),
   };
@@ -232,11 +239,25 @@ test('Save or customize offers a phone copy before the first rating without subm
     signal: new AbortController().signal, onUse() {}, onUnavailable() {},
   });
   try {
+    assert.equal(fixture.useButton.variant, undefined, 'Use in a round uses the primary button');
+    assert.equal(fixture.saveToPhone, undefined);
+    assert.equal(fixture.saveToAccount, undefined);
     await act(async () => fixture.copyOptions());
+    await act(async () => fixture.saveCopy());
+    assert.equal(typeof fixture.saveToAccount, 'function');
     await act(async () => fixture.saveToPhone());
     assert.equal(saves, 1);
     assert.equal(fixture.notice.message, 'Saved in My templates.');
     assert.equal(typeof fixture.rateTemplate, 'function');
+    await act(async () => fixture.copyOptions());
+    await act(async () => fixture.saveCopy());
+    await act(async () => fixture.saveToAccount());
+    assert.deepEqual(accountCopies, [['viewer', listing.shareId]]);
+    fixture.saveToAccount = undefined;
+    await act(async () => fixture.copyOptions());
+    await act(async () => fixture.saveCopy());
+    assert.equal(fixture.saveToAccount, undefined);
+    assert.equal(saves, 1);
   } finally { await screen.close(); delete globalThis.fixture; }
 });
 
@@ -264,7 +285,8 @@ test.each([false, true])('a phone copy survives a failed receipt acknowledgement
     signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {},
   });
   try {
-    await act(async () => fixture.saveToRate());
+    await act(async () => fixture.saveCopy());
+    await act(async () => fixture.saveToPhone());
     assert.ok(fixture.notices.some(({ message }) => message === 'Couldn’t sync the saved template.'));
     assert.ok(!fixture.notices.some(({ tone }) => tone === 'success'));
     const pending = fixture.notices.findLast(({ action }) => action?.label === 'Retry sync');
@@ -294,7 +316,7 @@ test('a collapsed podium card lets owners add and remove their listed template f
     },
   };
   const screen = await mountProvider(ListingCard, () => null, {
-    summary: current, position: 1, podiumList: true, discovery: true,
+    summary: current, position: 1, podiumList: true, discovery: true, showUses: true,
     sessionId: 'session', owner: 'viewer', signal: new AbortController().signal,
     onUse() {}, onAuthor() {}, onUnavailable() {},
   });
@@ -387,13 +409,18 @@ test('a committed rating updates the stars before retrying a failed detail refre
   }
 });
 
-test('a collapsed template card opens a report for its public share ID and hides the action for its author', async () => {
+test('only the expanded options offer to report another author’s public edition', async () => {
   for (const owned of [false, true]) {
-    const fixture = globalThis.fixture = {};
-    const screen = await mountProvider(ListingCard, () => null, { summary: { ...listing, shareId: 'public-edition', owned },
+    const summary = { ...listing, shareId: 'public-edition', owned };
+    const fixture = globalThis.fixture = { current: summary };
+    const screen = await mountProvider(ListingCard, () => null, { summary,
       sessionId: 'session', owner: 'viewer', signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {} });
     try {
       assert.equal(fixture.useTemplate, undefined);
+      assert.equal(fixture.report, undefined);
+      await act(async () => fixture.expand());
+      assert.equal(fixture.report, undefined);
+      await act(async () => fixture.copyOptions());
       if (owned) assert.equal(fixture.report, undefined);
       else {
         assert.equal(fixture.report.accessibilityLabel, 'Report template Karaoke');
@@ -632,25 +659,23 @@ test('Discover defaults to Most used, restores saved browse sorts and starts tex
     assert.equal(requests.at(-1).sort, 'used');
     assert.equal(fixture.storage.has('hul-discover-sort:viewer'), false);
     await act(async () => fixture.filter());
-    assert.equal(fixture.saveDefault.disabled, true);
+    assert.equal(fixture.sorts.has('Use this sort by default'), false);
     assert.equal(fixture.sortAvailability.get('Best match'), false);
     const description = () => {
       const helpIndex = fixture.filterControls.findIndex(child => child?.props?.accessibilityLiveRegion === 'polite');
-      assert.equal(fixture.filterControls[helpIndex + 1].props.label, 'Set as my default');
       return fixture.filterControls[helpIndex].props.children;
     };
     assert.match(description(), /measurement is enabled/);
     await act(async () => fixture.sorts.get('Newest')());
     assert.match(description(), /recently listed/);
-    assert.equal(fixture.saveDefault.disabled, false);
+    assert.ok(fixture.sorts.has('Use this sort by default'));
     fixture.saveFailure = true;
-    await act(async () => fixture.saveDefault.onPress());
+    await act(async () => fixture.sorts.get('Use this sort by default')());
+    assert.equal(fixture.storage.has('hul-discover-sort:viewer'), false);
+    await act(async () => fixture.done());
     assert.match(fixture.notice.message, /Couldn’t save/);
     assert.equal(fixture.storage.has('hul-discover-sort:viewer'), false);
     fixture.saveFailure = false;
-    await act(async () => fixture.saveDefault.onPress());
-    assert.equal(fixture.notice.message, 'Default sort saved.');
-    assert.ok(fixture.sorts.has('Newest · Default'));
     await act(async () => fixture.done());
     assert.equal(fixture.storage.get('hul-discover-sort:viewer'), 'newest');
     await screen.close();
@@ -661,20 +686,22 @@ test('Discover defaults to Most used, restores saved browse sorts and starts tex
     await settleSearch();
     assert.equal(requests.at(-1).sort, 'match');
     await act(async () => fixture.filter());
-    assert.equal(fixture.saveDefault.disabled, true);
+    assert.equal(fixture.sorts.has('Use this sort by default'), false);
     assert.equal(fixture.sortAvailability.get('Best match'), true);
     assert.match(description(), /Exact title matches/);
     await act(async () => fixture.sorts.get('Newest · Default')());
-    assert.equal(fixture.saveDefault.disabled, true);
-    await act(async () => fixture.changeTags(['games']));
+    assert.equal(fixture.sorts.has('Use this sort by default'), false);
+    assert.equal(fixture.changeTags, undefined);
+    await act(async () => fixture.advanced());
+    await act(async () => fixture.changeTags(() => ['games']));
     assert.equal(fixture.resetFilters.disabled, false);
     await act(async () => fixture.resetFilters.onPress());
     await settleSearch();
     assert.equal(requests.at(-1).q, 'Games');
     assert.equal(requests.at(-1).sort, 'match');
     assert.equal(requests.at(-1).tags, '');
-    assert.equal(fixture.resetFilters.disabled, true);
-    await act(async () => fixture.done());
+    await act(async () => fixture.cancelFilters());
+    assert.equal(fixture.filterSummary, 'Best match');
     await act(async () => fixture.query(''));
     await settleSearch();
     assert.equal(requests.at(-1).sort, 'newest');
@@ -687,7 +714,7 @@ test('Discover defaults to Most used, restores saved browse sorts and starts tex
     await act(async () => fixture.filter());
     assert.equal(fixture.sortAvailability.get('Best match'), false);
     await act(async () => fixture.sorts.get('Most used')());
-    await act(async () => fixture.saveDefault.onPress());
+    await act(async () => fixture.sorts.get('Use this sort by default')());
     await act(async () => fixture.done());
     await act(async () => fixture.query(''));
     await settleSearch();
@@ -705,6 +732,22 @@ test('Discover defaults to Most used, restores saved browse sorts and starts tex
   } finally {
     await screen.close();
     delete globalThis.fixture;
+  }
+});
+
+test('a genuinely empty Discover picker hides search while rated-only results retain it', async () => {
+  const { SearchField } = require('@/design-system/ui');
+  for (const [defaultSort, hasSearch] of [['used', false], ['rated', true]]) {
+    const fixture = globalThis.fixture = {
+      storage: new Map([['hul-discover-sort:viewer', defaultSort]]), search: () => ({ items: [] }),
+    };
+    const screen = await mountProvider(DirectoryBrowser, () => null, {
+      sessionId: 'session', owner: 'viewer', favourites: false, picker: '1', onUse() {},
+    });
+    try {
+      await settleSearch();
+      assert.equal(fixture.list.ListHeaderComponent.props.children.some(child => child?.type === SearchField), hasSearch);
+    } finally { await screen.close(); delete globalThis.fixture; }
   }
 });
 
@@ -726,15 +769,15 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     assert.deepEqual(fixture.list.data, []);
 
     await act(async () => browse.resolve({ items: [unusedListing] }));
-    assert.equal(fixture.resultsHeading, 'Templates');
+    assert.equal(fixture.resultsHeading, undefined);
     assert.deepEqual(fixture.list.data, [unusedListing]);
     assert.deepEqual(fixture.podium.get(unusedListing.id), { position: 1, useCount: 0, discovery: true, expanded: false });
-    assert.ok(fixture.text.has('@singer'));
+    assert.ok(!fixture.text.has('@singer'));
     assert.ok(fixture.text.has('1 question'));
     assert.ok(fixture.text.has('Unrated'));
     assert.ok(!fixture.listingLabel.includes('Rank'));
     assert.equal(fixture.icons.has('star'), false);
-    assert.ok(fixture.text.has('View questions'));
+    assert.ok(!fixture.text.has('View questions'));
     assert.ok([...fixture.previews.keys()].some(label => label.includes('No recorded rounds yet')));
 
     await act(async () => fixture.query('Karaoke'));
@@ -759,7 +802,7 @@ test('Favourites open the full creator directory without inheriting filters and 
   const current = { ...listing, name: 'Template 2', author: 'lumx', owned: false, favourited: true };
   const queries = [];
   const fixture = globalThis.fixture = {
-    router: { push: route => { fixture.destination = route; } }, byline: new Map(), podium: new Map(), current,
+    router: { push: route => { fixture.destination = route; } }, text: new Set(), podium: new Map(), current,
     search(_cursor, params) {
       queries.push(params.q);
       return { items: [current] };
@@ -768,20 +811,17 @@ test('Favourites open the full creator directory without inheriting filters and 
   const screen = await mountProvider(DirectoryBrowser, () => null, {
     sessionId: 'session', owner: 'viewer', favourites: true, picker: '1', initialAuthor: 'other', onUse() {},
   });
-  const assertByline = () => {
-    const [author, questions, rating] = fixture.byline.get('@lumx');
-    assert.equal(author.props.children, '@lumx');
-    assert.equal(questions.props.children, '1 question');
-    assert.equal(rating.props.children, 'Unrated');
-  };
   try {
     await settleSearch();
     assert.equal(fixture.podium.get(current.id).position, 1);
-    assertByline();
-    assert.match(fixture.listingLabel, /@lumx · 1 question/);
+    assert.ok(!fixture.text.has('@lumx'));
+    assert.match(fixture.listingLabel, /1 question, No template ratings yet/);
     assert.equal(fixture.authorLink, undefined);
 
     await act(async () => fixture.expand());
+    assert.ok(fixture.text.has('@lumx'));
+    assert.equal(fixture.authorLink, undefined);
+    await act(async () => fixture.copyOptions());
     assert.equal(fixture.authorLink.label, 'More by this creator');
     assert.equal(fixture.report.accessibilityLabel, 'Report template Template 2');
     assert.equal(queries.at(-1), '');
@@ -813,10 +853,12 @@ test('a minimum rating filters favourites across pages and reacts when a rating 
   });
   try {
     await settleSearch();
-    assert.ok(fixture.text.has('View questions'));
+    assert.ok(!fixture.text.has('View questions'));
     assert.ok(fixture.text.has('4.5'));
-    assert.match(fixture.listingLabel, /View questions/);
+    assert.match(fixture.listingLabel, /1 question, Template rating/);
     await act(async () => fixture.filter());
+    assert.equal(fixture.ratingChoices.size, 0);
+    await act(async () => fixture.advanced());
     assert.equal(fixture.ratingChoices.get('Any rating').checked, true);
     const halfRating = fixture.ratingChoices.get('4.5+ stars');
     assert.equal(halfRating.iconOnly, true);
@@ -827,9 +869,11 @@ test('a minimum rating filters favourites across pages and reacts when a rating 
     await act(async () => fixture.ratingChoices.get('4.5+ stars').onPress());
     await settleSearch();
     assert.equal(fixture.ratingChoices.get('4.5+ stars').checked, true);
+    assert.equal(fixture.filterSummary, 'Newest');
+    await act(async () => fixture.done());
+    await settleSearch();
     assert.equal(fixture.filterSummary, 'Newest · 4.5+ stars');
     assert.equal(fixture.filterButton.active, true);
-    await act(async () => fixture.done());
     await act(async () => fixture.list.onEndReached());
     assert.deepEqual(requests.slice(-2).map(({ minRating, cursor }) => [minRating, cursor]), [[4.5, undefined], [4.5, 'next']]);
     await act(async () => fixture.expand());
@@ -888,7 +932,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
   try {
     await settleSearch();
     assert.equal(requests.at(-1).sort, 'used');
-    assert.equal(fixture.resultsHeading, 'Templates');
+    assert.equal(fixture.resultsHeading, undefined);
 
     const ranks = () => fixture.list.data.map(item => fixture.podium.get(item.id)?.position);
     assert.deepEqual(ranks(), [1, 2]);
@@ -902,7 +946,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.deepEqual([...fixture.podium.values()].map(item => item.useCount), [9, 9, 3]);
     assert.ok([...fixture.podium.values()].every(item => item.discovery));
     assert.ok(fixture.thumbnails.has(fourth.id));
-    assert.ok(fixture.headings.has('Templates'));
+    assert.equal(fixture.headings.has('Templates'), false);
     assert.ok(fixture.text.has('2 recorded rounds'));
     assert.ok(fixture.text.has('4.5'));
     assert.ok(fixture.text.has('No recorded rounds yet'));
@@ -919,10 +963,11 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.equal(fixture.podium.get('z').expanded, true);
     await act(async () => fixture.useTemplate());
     assert.deepEqual(drafts, ['phone-z']);
+    await act(async () => fixture.copyOptions());
     await act(async () => fixture.reports.get('Report template Karaoke')());
     assert.equal(fixture.reportDialog.target, 'z');
     await act(async () => fixture.reportDialog.onClose());
-    await act(async () => fixture.previews.get(winner.replace(', View questions', ''))());
+    await act(async () => fixture.previews.get(winner)());
     assert.equal(fixture.podium.get('z').expanded, false);
 
     const fourthReport = 'Report template Brunch';
@@ -931,10 +976,12 @@ test('Discover ranks follow the server order across pages and open a usable temp
     const fourthLabel = [...fixture.previews.keys()].find(label => label.includes('Brunch'));
     await act(async () => fixture.previews.get(fourthLabel)());
     assert.ok(fixture.text.has(fourth.description));
+    assert.equal(fixture.reports.has(fourthReport), false);
+    await act(async () => fixture.copyOptions());
     assert.ok(fixture.reports.has(fourthReport));
     await act(async () => fixture.useTemplate());
     assert.deepEqual(drafts, ['phone-z', 'phone-c']);
-    await act(async () => fixture.previews.get(fourthLabel.replace(', View questions', ''))());
+    await act(async () => fixture.previews.get(fourthLabel)());
 
     fixture.previews.clear();
     fixture.reports.clear();
@@ -944,7 +991,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.equal(requests.at(-1).q, 'Brunch');
     assert.deepEqual(fixture.list.data.map(item => item.id), [fourth.id]);
     assert.deepEqual(ranks(), [1]);
-    assert.equal(fixture.resultsHeading, 'Templates');
+    assert.equal(fixture.resultsHeading, 'Search results');
     assert.ok(fixture.text.has('4.5'));
     assert.equal(fixture.text.has(fourth.description), false);
     assert.equal(requests.at(-1).sort, 'match');
@@ -953,6 +1000,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.ok(brunch);
     await act(async () => fixture.previews.get(brunch)());
     assert.ok(fixture.text.has(fourth.description));
+    await act(async () => fixture.copyOptions());
     await act(async () => fixture.reports.get(fourthReport)());
     assert.equal(fixture.reportDialog.target, fourth.shareId);
     await act(async () => fixture.query('Unknown template'));
@@ -976,16 +1024,17 @@ test('Discover ranks follow the server order across pages and open a usable temp
     await act(async () => pendingUsedPage.resolve({ items: entries.slice(2) }));
     assert.deepEqual(fixture.list.data.map(item => item.id), entries.toReversed().map(item => item.id));
     assert.deepEqual(ranks(), [1, 2, 3, undefined, undefined]);
-    assert.equal(fixture.podium.get('d').useCount, 0);
+    assert.equal(fixture.podium.get('d').useCount, undefined);
     assert.equal(fixture.filterButton.active, true);
 
     await chooseSort(fixture, 'Top rated');
     assert.equal(requests.at(-1).sort, 'rated');
     assert.deepEqual(fixture.list.data.map(item => item.id), ['a', 'b', 'z', 'c']);
     assert.deepEqual(ranks(), [1, 2, 3, undefined]);
-    assert.equal(fixture.podium.get('a').useCount, 3);
+    assert.equal(fixture.podium.get('a').useCount, undefined);
     await act(async () => fixture.filter());
-    await act(async () => fixture.changeTags(['food']));
+    await act(async () => fixture.advanced());
+    await act(async () => fixture.changeTags(() => ['food']));
     await act(async () => fixture.done());
     await settleSearch();
     assert.equal(requests.at(-1).sort, 'rated');

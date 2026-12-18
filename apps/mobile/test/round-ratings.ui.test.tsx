@@ -14,9 +14,9 @@ test('a voter can select zero and see it separately from an unanswered question 
 
   const user = userEvent.setup();
   const view = await render(<Ballot reviewing={false} />);
-  expect(screen.getAllByText('Unanswered')).toHaveLength(2);
+  expect(screen.getAllByText('Not rated')).toHaveLength(2);
   await user.press(screen.getByRole('radio', { name: '0 out of 5 for Flavor' }));
-  expect(screen.getAllByText('Unanswered')).toHaveLength(1);
+  expect(screen.getAllByText('Not rated')).toHaveLength(1);
   expect(screen.getByText('0 / 5')).toBeTruthy();
   await user.press(screen.getByRole('radio', { name: '4 out of 5 for Flavor' }));
   expect(screen.getByText('4 / 5')).toBeTruthy();
@@ -24,7 +24,7 @@ test('a voter can select zero and see it separately from an unanswered question 
   await user.press(screen.getByRole('radio', { name: '0 out of 5 for Flavor' }));
   await view.rerender(<Ballot reviewing />);
   expect(screen.getByLabelText('Your rating for Flavor, 0 out of 5 stars')).toBeTruthy();
-  expect(screen.getAllByText('Unanswered')).toHaveLength(1);
+  expect(screen.getAllByText('Not rated')).toHaveLength(1);
 });
 
 test.each([
@@ -36,6 +36,6 @@ test.each([
     summary={{ invitedCount: 1, votedCount, average: null, questions: [] }} />);
 
   expect(screen.getByText(expected)).toBeTruthy();
-  if (!isHost) expect(screen.getByText('Your ballot · Saved')).toBeTruthy();
+  if (!isHost) expect(screen.getByText('Ratings saved')).toBeTruthy();
   if (!isHost && votedCount === 0) expect(screen.queryByText('0 of 1 voted')).toBeNull();
 });

@@ -45,6 +45,7 @@ function Library() {
   } = libraryActions(library);
 
   const picker = params.picker || params.fromDraft;
+  const emptyLibrary = !selecting && !items.length && !search.trim() && !loading && !loadError && !page.restoring && !page.hasMore;
   const [views] = useState(() => ({
     mine: createListPosition(),
     selection: createListPosition(),
@@ -54,11 +55,14 @@ function Library() {
   const scroll = useTemplateListScroll<TemplateRow>(selecting ? views.selection : views.mine, search.trim(),
     tab === 'mine' && !draft && rowsReady && !page.restoring && (!loading || items.length > 0));
   const copiesOnly = selected.length > 0 && selected.every(item => item.alsoOnline);
-  const selectionLabel = !copiesOnly ? 'Delete selected' : selected.length === 1 ? 'Remove phone copy' : 'Remove phone copies';
+  const selectionLabel = !selected.length ? 'Delete selected' : copiesOnly
+    ? `Remove ${selected.length} phone ${selected.length === 1 ? 'copy' : 'copies'}`
+    : `Delete ${selected.length} ${selected.length === 1 ? 'template' : 'templates'}`;
   const closeLibrary = () => exitScreen(router, '/(tabs)/profile');
-  const selectAction = tab === 'mine' && items.length > 0 && !picker ? <View style={styles.toolbarAction}>
-    <Button label="Select" accessibilityLabel="Select templates for deletion"
-      variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
+  const selectAction = tab === 'mine' && !emptyLibrary && (picker || items.length > 0) ? <View style={styles.toolbarAction}>
+    {picker ? <Button label="New template" variant="ghost" onPress={startNew} /> :
+    <Button label="Select to delete" accessibilityLabel="Select templates for deletion"
+      variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />}
   </View> : undefined;
   const latestPreview = previewState?.mode === 'latest';
   const previewModal = previewState && (preview || previewState.mode !== 'library') && <TemplatePreview
@@ -82,7 +86,7 @@ function Library() {
         onChange={value => { Keyboard.dismiss(); setTab(value); setManagedId(undefined); setError(undefined); }} />
     </View>
   </> : undefined;
-  const header = selecting ? <ScreenHeader banner="templates" title="Select templates"
+  const header = selecting ? <ScreenHeader banner="templates" title="Select templates to delete"
     back={{ label: 'Cancel selection', onPress: endSelection, disabled: saving }} />
     : tabBar ? <Header mainBanner={!picker} banner="templates" title="Templates" />
     : <ScreenHeader mainBanner={!picker} banner="templates" title="Templates" back={{ onPress: closeLibrary }} actions={selectAction} />;
@@ -121,11 +125,14 @@ function Library() {
                 } }} />
                 <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
               </>}
-              {picker && !selecting && <Text style={styles.pickerHint}>Tap a template to preview its questions. You can edit them before sending.</Text>}
-              {!selecting && <SearchField wrapLabel label="Search names or questions" value={search} onChangeText={setSearch} />}
+              {picker && !selecting && items.length > 0 && <Text style={styles.pickerHint}>Tap a template to preview its questions.</Text>}
+              {!selecting && !emptyLibrary && <SearchField wrapLabel label="Search names or questions" value={search} onChangeText={setSearch} />}
               {selecting && !!search.trim() && <Text style={styles.pickerHint}>Matching “{search.trim()}”</Text>}
               {!selecting && owner && !search.trim() && <UnfinishedTemplates owner={owner} resume={library.resume} />}
-              {!selecting && <Button label="New template" onPress={startNew} />}
+              {emptyLibrary && <Text style={styles.pickerHint}>No saved templates yet. Create one to reuse questions across rounds.</Text>}
+              {!selecting && !search.trim() && (!picker || emptyLibrary) && <View style={!emptyLibrary && styles.createAction}>
+                <Button label="New template" icon="add-outline" onPress={startNew} />
+              </View>}
               <PageControls page={page} placement="header" />
               {!managed && notice && <Notice {...notice} />}
             </>
@@ -136,7 +143,7 @@ function Library() {
             onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
             : <TemplateCard item={item} search={search}
                 onPreview={() => { Keyboard.dismiss(); setPreviewState({ mode: 'library', id: item.id }); }}
-                onManage={() => {
+                onManage={picker ? undefined : () => {
                   Keyboard.dismiss();
                   setError(undefined);
                   setNotice(undefined);
@@ -144,14 +151,14 @@ function Library() {
                   setManagedId(item.id);
                 }} />}
           ListEmptyComponent={loading ? <LoadingState message="Loading templates" />
-            : loadError ? undefined
+            : loadError || emptyLibrary || page.restoring ? undefined
             : search.trim() && !selecting ? <SearchEmpty message="No matching templates." onClear={() => setSearch('')} />
-            : <EmptyState message={selecting ? 'No templates to select.' : 'Create a template to reuse questions in future rounds.'} />}
+            : selecting ? <EmptyState message="No templates to select." /> : undefined}
         />
       </KeyboardLayout>
       {selecting && <ActionFooter pinned>
         <Notice message={error ?? ''} />
-        <Button label={saving ? 'Removing…' : `${selectionLabel} (${selected.length})`} icon="trash-outline" variant="danger"
+        <Button label={saving ? 'Removing…' : selectionLabel} icon="trash-outline" variant="danger"
           busy={saving} disabled={saving || !selected.length} onPress={confirmSelection} />
       </ActionFooter>}
       {previewModal}
@@ -188,7 +195,7 @@ function Library() {
             if (deleteItem.current()) void manage(managed, 'delete');
           }} /> : <>
             <Button label="Edit template" icon="pencil-outline" onPress={() => { setManagedId(undefined); startEdit(managed); }} disabled={saving} />
-            {managed.phone && managed.borrowed && managed.sourceShareId && !managed.alsoOnline && <Button label="Save privately online" variant="secondary"
+            {managed.phone && managed.borrowed && managed.sourceShareId && !managed.alsoOnline && <Button label="Save to my account" variant="secondary"
               disabled={saving} onPress={() => void manage(managed, 'online')} />}
             {managed.sourceId && sessionId && <SourceCredit key={`${sessionId}:${managed.sourceId}`} sourceId={managed.sourceId} sessionId={sessionId}
               onOpen={id => { setManagedId(undefined); router.push({ pathname: '/t/[id]', params: { id, picker } }); }} />}

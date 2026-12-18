@@ -25,7 +25,7 @@ export default function AnalyticsSettings() {
           : !analytics.error ? <ActivityIndicator accessibilityLabel="Checking analytics preference" /> : null}
         <AnalyticsNotice />
         {analytics.pending ? <ActionFooter>
-          <Button label="Retry withdrawal" variant="secondary" disabled={analytics.busy} onPress={analytics.refresh} />
+          <Button label="Try turning off analytics again" variant="secondary" disabled={analytics.busy} onPress={analytics.refresh} />
         </ActionFooter> : available ? <ActionFooter>
           <Button label={analytics.choice?.enabled ? 'Turn off and erase analytics' : 'Allow analytics'}
             variant="secondary" disabled={analytics.busy} onPress={() => analytics.decide(!analytics.choice?.enabled)} />

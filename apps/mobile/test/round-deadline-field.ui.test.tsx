@@ -6,53 +6,57 @@ import { RoundDeadlineField } from '@/features/rounds/round-deadline-field';
 test('the default timer can be kept without saving an invalid zero duration', async () => {
   const onChange = jest.fn();
   await renderRouter({ index: () => <RoundDeadlineField onChange={onChange} /> });
-  await fireEvent.press(screen.getByRole('button', { name: 'Voting closes, 1 hour after publication' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Keep 1 hour' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voting deadline, 1 hour after publication' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Save timer · 1h' }));
   expect(screen.queryByLabelText('Minutes')).toBeNull();
   expect(onChange).not.toHaveBeenCalled();
 });
 
-test('timer shortcuts start at zero on a new draft and add up across repeated taps', async () => {
+test('custom timer fields edit the default duration before saving', async () => {
   const onChange = jest.fn();
   await renderRouter({ index: () => <RoundDeadlineField onChange={onChange} /> });
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Voting closes, 1 hour after publication' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voting deadline, 1 hour after publication' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Custom timer' }));
   expect(screen.getByLabelText('Minutes').props.value).toBe('0');
   expect(screen.queryByText('14 days')).toBeNull();
 
-  for (const amount of ['5 min', '5 min', '15 min', '1 hour', '3 hours']) {
-    await fireEvent.press(screen.getByRole('button', { name: `Add ${amount}` }));
-  }
-  expect(screen.getByLabelText('Hours').props.value).toBe('4');
+  await fireEvent.changeText(screen.getByLabelText('Hours'), '5');
+  await fireEvent.changeText(screen.getByLabelText('Minutes'), '25');
+  expect(screen.getByLabelText('Hours').props.value).toBe('5');
   expect(screen.getByLabelText('Minutes').props.value).toBe('25');
   expect(onChange).not.toHaveBeenCalled();
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Set timer · 4h 25m' }));
-  expect(onChange).toHaveBeenCalledWith(undefined, 265);
+  await fireEvent.press(screen.getByRole('button', { name: 'Save timer · 5h 25m' }));
+  expect(onChange).toHaveBeenCalledWith(undefined, 325);
 });
 
-test('timer shortcuts add to a saved timer and roll minutes into hours', async () => {
+test('a saved custom timer opens with editable hours and minutes', async () => {
   const onChange = jest.fn();
   await renderRouter({ index: () => <RoundDeadlineField durationMinutes={59} onChange={onChange} /> });
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Voting closes, 59 minutes after publication' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Add 5 min' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voting deadline, 59 minutes after publication' }));
+  expect(screen.getByLabelText('Minutes').props.value).toBe('59');
+  await fireEvent.changeText(screen.getByLabelText('Hours'), '1');
+  await fireEvent.changeText(screen.getByLabelText('Minutes'), '4');
   expect(screen.getByLabelText('Hours').props.value).toBe('1');
   expect(screen.getByLabelText('Minutes').props.value).toBe('4');
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Set timer · 1h 4m' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Save timer · 1h 4m' }));
   expect(onChange).toHaveBeenCalledWith(undefined, 64);
 });
 
-test('an addition past the timer limit leaves the editable duration intact', async () => {
+test('an invalid timer stays editable until corrected', async () => {
   const onChange = jest.fn();
   await renderRouter({ index: () => <RoundDeadlineField durationMinutes={20156} onChange={onChange} /> });
 
-  await fireEvent.press(screen.getByRole('button', { name: /^Voting closes,/ }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Add 5 min' }));
-  expect(screen.getByText(/^Choose a timer from 1 minute to 14 days/)).toBeTruthy();
-
-  await fireEvent.press(screen.getByRole('button', { name: /^Set timer · / }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Voting deadline,/ }));
+  await fireEvent.changeText(screen.getByLabelText('Days'), '14');
+  await fireEvent.press(screen.getByRole('button', { name: 'Save timer' }));
+  expect(screen.getByText(/^Choose 1 minute to 14 days/)).toBeTruthy();
+  expect(onChange).not.toHaveBeenCalled();
+  await fireEvent.changeText(screen.getByLabelText('Days'), '13');
+  await fireEvent.press(screen.getByRole('button', { name: /^Save timer · / }));
   expect(onChange).toHaveBeenCalledWith(undefined, 20156);
 });
 
@@ -66,10 +70,22 @@ test.each([
   await renderRouter({ index: () => <RoundDeadlineField onChange={onChange} /> });
   jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-27T23:57:30Z'));
 
-  await fireEvent.press(screen.getByRole('button', { name: /^Voting closes,/ }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Voting deadline,/ }));
   await fireEvent.press(screen.getByRole('tab', { name: 'Date and time' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Set closing time 7 days from now' }));
   await fireEvent.press(screen.getByRole('button', { name: `Set closing time ${amount} from now` }));
-  await fireEvent.press(screen.getByRole('button', { name: /^Set closing time · / }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Set closing time' }));
   expect(onChange).toHaveBeenCalledWith(expected);
+});
+
+test('adding five minutes extends the default hour', async () => {
+  const onChange = jest.fn();
+  await renderRouter({ index: () => <RoundDeadlineField onChange={onChange} /> });
+  await fireEvent.press(screen.getByRole('button', { name: /^Voting deadline,/ }));
+  expect(screen.queryByLabelText('Hours')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Custom timer' }));
+  expect(screen.getByLabelText('Hours').props.value).toBe('1');
+  await fireEvent.changeText(screen.getByLabelText('Minutes'), '5');
+  await fireEvent.press(screen.getByRole('button', { name: 'Save timer · 1h 5m' }));
+  expect(onChange).toHaveBeenCalledWith(undefined, 65);
 });

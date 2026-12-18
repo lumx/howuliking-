@@ -94,7 +94,7 @@ function libraryItems(v){
    }
    const personal=v.personalTemplate;
    const own=personal?card(personal,'openSavedTemplate',personal.storage,
-    button(icon('down'),'openTemplateOptions','template-heart','aria-label="Options for '+esc(personal.title)+'"')):'';
+    button(icon('more'),'openTemplateOptions','template-heart','aria-label="Options for '+esc(personal.title)+'"')):'';
    const saved=directoryExamples.filter(p=>v.directorySaves.has(p.id))
     .map(p=>card(p,'openDirectoryCopy-'+p.id,'Saved copy · On this phone')).join('');
    return own+saved||(q?'<p class="sub">No matching templates.</p>'+button('Clear search','clearLibrarySearch','secondary'):notice('No templates yet.'));
@@ -114,7 +114,8 @@ function libraryItems(v){
 function templates(v){
  const label=v.tab===0?'Search names or questions':'Search by title or @username';
  const filter=v.gallery&&v.tab!==0;
- return (v.gallery?glyphBanner('Templates','sheets'):title('Templates'))+switcher(['My templates','Discover','Favourites'],v.tab,'lib-')+
+ const tabs=switcher(['My templates','Discover','Favourites'],v.tab,'lib-');
+ return (v.gallery?tabs+glyphBanner('Templates','sheets'):title('Templates')+tabs)+
   searchControls(label,'library',v.query,'',filter?button(icon('settings')+'Filter and sort · <span data-filter-summary>'+esc(directoryFilterSummary(v))+'</span>',
    'openDirectorySort','ghost','aria-pressed="'+directoryFilterActive(v)+'"'):'')+
   (v.gallery&&v.tab===0?button('New template','newTemplate','primary new-template'):'')+

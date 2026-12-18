@@ -1,16 +1,22 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ResponseError } from '@howuliking/api-client';
 import { createElement } from 'react';
+import { Linking } from 'react-native';
 import DataDownload from '../app/data-download';
+import { profileReturnPath } from '../src/auth-return';
+import { ActivityRow } from '../src/features/feed/cards/activity-row';
 
 const mockReadStatus = jest.fn();
 const mockIsAvailable = jest.fn();
 const mockShare = jest.fn();
 const mockDownload = jest.fn();
 const mockPush = jest.fn();
+const mockMarkRead = jest.fn();
 let mockFocused;
 let mockParams;
+let mockSession;
 const requestId = 'c610d159-4b13-46a2-920b-256761a80be3';
+const notificationId = 'c610d159-4b13-46a2-920b-256761a80be4';
 
 jest.mock('expo-router', () => ({
   useFocusEffect: callback => require('react').useEffect(() => mockFocused ? callback() : undefined, [callback, mockFocused]),
@@ -22,6 +28,7 @@ jest.mock('expo-sharing', () => ({
   shareAsync: (...args) => mockShare(...args),
 }));
 jest.mock('@/api', () => ({
+  apiBaseUrl: 'https://example.test',
   api: {
     dataExport: (...args) => mockReadStatus(...args),
     downloadDataExport: (...args) => mockDownload(...args),
@@ -30,25 +37,37 @@ jest.mock('@/api', () => ({
   isApiSessionCurrent: () => true,
 }));
 jest.mock('@/state', () => ({
-  useSession: () => ({ sessionId: 'session', email: 'test@example.test', user: { id: 'account', username: 'test' } }),
+  useSession: () => mockSession,
+  AuthError: class AuthError extends Error {},
+  CodeVerificationError: class CodeVerificationError extends Error {},
 }));
-jest.mock('@/settings-action', () => ({
-  useSettingsAction: () => ({ busy: false, perform: action => action() }),
-  useSettingsStyles: () => ({ detail: {} }),
+jest.mock('@/activity-read', () => ({
+  useActivityRead: () => ({ markRead: mockMarkRead }),
+  useMarkActivityAfterLoad: (id, loaded) => {
+    require('react').useEffect(() => { if (id && loaded) mockMarkRead(id); }, [id, loaded]);
+  },
 }));
-jest.mock('@/design-system/tokens', () => ({ useColors: () => ({}) }));
+jest.mock('@/design-system/tokens', () => ({ useColors: () => ({}), themedStyles: () => () => ({}) }));
 jest.mock('@/data-export-cache', () => ({
   withDataExportFile: callback => callback({ uri: 'cache://data.zip', writableStream: () => ({}) }),
 }));
 jest.mock('@/features/navigation/done-button', () => ({}));
+jest.mock('../src/features/feed/cards/styles', () => ({ useStyles: () => ({}) }));
+jest.mock('../src/features/feed/cards/thumbnail', () => ({ Thumbnail: () => null }));
 jest.mock('@/design-system/ui', () => {
-  const { createElement } = require('react');
+  const { createElement, Fragment } = require('react');
   const { Pressable, Text } = require('react-native');
+  const Button = ({ label, onPress, disabled }) => createElement(Pressable, {
+    accessibilityRole: 'button', accessibilityState: { disabled }, onPress, disabled,
+  }, createElement(Text, null, label));
   return {
-    Button: ({ label, onPress, disabled }) => createElement(Pressable, {
-      accessibilityRole: 'button', accessibilityState: { disabled }, onPress, disabled,
-    }, createElement(Text, null, label)),
-    Notice: ({ message }) => message ? createElement(Text, null, message) : null,
+    Button,
+    GalleryIcon: () => null,
+    IconButton: () => null,
+    ErrorState: ({ message, action }) => createElement(Fragment, null,
+      createElement(Text, null, message), createElement(Button, action)),
+    Notice: ({ message, action }) => message ? createElement(Fragment, null,
+      createElement(Text, null, message), action && createElement(Button, action)) : null,
     ScreenHeader: () => null,
     ScrollScreen: ({ children }) => children,
   };
@@ -60,8 +79,74 @@ beforeEach(() => {
   mockShare.mockReset();
   mockDownload.mockReset();
   mockPush.mockReset();
+  mockMarkRead.mockReset();
   mockParams = {};
   mockFocused = true;
+  mockSession = { sessionId: 'session', email: 'test@example.test', user: { id: 'account', username: 'test' } };
+});
+
+test('an initial status failure offers retry and only a matching loaded request marks the inbox item', async () => {
+  mockParams = { request: requestId, readNotificationId: notificationId };
+  mockReadStatus.mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce({ id: requestId, state: 'READY', deliveryState: 'ACCEPTED' });
+  await render(createElement(DataDownload));
+
+  expect(mockMarkRead).not.toHaveBeenCalled();
+  expect(await screen.findByText('Couldn’t check your download. Try again.')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText(/Open the download link/)).toBeOnTheScreen();
+  expect(mockMarkRead).toHaveBeenCalledWith(notificationId);
+});
+
+test('opening a download notification passes the unread item to its destination without marking it', async () => {
+  const item = { id: notificationId, entityId: requestId, kind: 'DATA_EXPORT_READY', unread: true, createdAt: new Date() };
+  await render(createElement(ActivityRow, { item, view: 'notifications' }));
+  await fireEvent.press(screen.getByRole('button', { name: /Unread, Your data download is ready/ }));
+
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/data-download', params: { request: requestId, readNotificationId: notificationId } });
+  expect(mockMarkRead).not.toHaveBeenCalled();
+});
+
+test('opening an older download leaves its notification unread', async () => {
+  mockParams = { request: requestId, readNotificationId: notificationId };
+  mockReadStatus.mockResolvedValueOnce({ id: notificationId, state: 'READY', deliveryState: 'ACCEPTED' });
+  await render(createElement(DataDownload));
+
+  expect(await screen.findByText(/This link belongs to an older request/)).toBeOnTheScreen();
+  expect(mockMarkRead).not.toHaveBeenCalled();
+});
+
+test('the return route accepts a canonical download notification without adding metadata to secret links', () => {
+  const inbox = `/data-download?request=${requestId}&readNotificationId=${notificationId}`;
+  const secret = 'A'.repeat(43);
+  expect(profileReturnPath(inbox)).toBe(inbox);
+  expect(profileReturnPath(`${inbox}#${secret}`)).toBeUndefined();
+  expect(profileReturnPath(`${inbox}&readNotificationId=${notificationId}`)).toBeUndefined();
+  expect(profileReturnPath('/settings/email?verify=1&fromDownload=1')).toBe('/settings/email?verify=1&fromDownload=1');
+});
+
+test('the email verification navigation preserves a download link on its original screen', async () => {
+  mockParams = { request: requestId, '#': 'A'.repeat(43) };
+  mockReadStatus.mockResolvedValueOnce({ id: requestId, state: 'READY', deliveryState: 'UNVERIFIED_EMAIL' });
+  await render(createElement(DataDownload));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Verify email' }));
+  expect(mockPush).toHaveBeenCalledWith('/settings/email?verify=1&fromDownload=1');
+});
+
+test('a store review support error stays visible and the action can be retried', async () => {
+  mockSession.email = 'host-123456789abc@review.howuliking.test';
+  const open = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('OS error')).mockResolvedValueOnce(true);
+  try {
+    await render(createElement(DataDownload));
+    const support = screen.getByRole('button', { name: 'Contact support' });
+    await fireEvent.press(support);
+    expect(await screen.findByText('Couldn’t open support. Try again.')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Contact support' }));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Couldn’t open support. Try again.')).toBeNull();
+  } finally {
+    open.mockRestore();
+  }
 });
 
 test('checking the same request shows progress and confirms the completed check', async () => {
@@ -96,7 +181,7 @@ test('a failed refresh leaves the last known download available and offers anoth
   await fireEvent.press(await screen.findByRole('button', { name: 'Check status' }));
   expect(await screen.findByText('Couldn’t check your download. Try again.')).toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'Resend download email' })).toBeEnabled();
-  await fireEvent.press(screen.getByRole('button', { name: 'Check status' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText(/^Last checked at/)).toBeOnTheScreen();
   expect(screen.queryByText('Couldn’t check your download. Try again.')).toBeNull();
 });

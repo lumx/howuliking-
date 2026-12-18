@@ -67,14 +67,6 @@ export const QuestionRow = memo(function QuestionRow({ templateMode, selectStart
     });
   }
 
-  function changePrompt(prompt: string) {
-    actions.update(question.id, prompt);
-    if (!templateMode && !selectStarter && length && !prompt.trim()) {
-      Keyboard.dismiss();
-      setDialog('remove');
-    }
-  }
-
   return (
     <>
       <FormField label={label} error={error} spaceAfter={index < count - 1}>
@@ -84,7 +76,7 @@ export const QuestionRow = memo(function QuestionRow({ templateMode, selectStart
             accessibilityLabel={label} accessibilityHint={error} invalid={Boolean(error)}
             value={question.prompt}
             editable={!disabled}
-            onChangeText={changePrompt}
+            onChangeText={prompt => actions.update(question.id, prompt)}
             multiline
             scrollEnabled={false}
             style={styles.input}
@@ -93,7 +85,7 @@ export const QuestionRow = memo(function QuestionRow({ templateMode, selectStart
           />
           {canReorder && !length ? <IconButton icon="trash-outline" label={`Remove empty question ${index + 1}`}
             disabled={disabled} onPress={() => { Keyboard.dismiss(); setDialog('remove'); }} />
-            : canReorder && <IconButton ref={dragHandle} icon={templateMode ? 'ellipsis-horizontal' : 'swap-vertical-outline'} iconSize={templateMode ? 22 : 18}
+            : canReorder && <IconButton ref={dragHandle} icon="swap-vertical-outline" iconSize={22}
             label={templateMode ? `Options for question ${index + 1}` : `Reorder question ${index + 1}`} accessibilityHint="Opens move and remove actions. Touch and hold to drag."
             disabled={disabled} onPress={() => setDialog('move')} onLongPress={drag} />}
         </View>

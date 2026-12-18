@@ -825,7 +825,7 @@ paths:
           content:
             "application/json":
               schema:
-                "$ref": "#/components/schemas/Person"
+                "$ref": "#/components/schemas/FriendLinkPreview"
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/friend-links/{token}/accept":
@@ -2250,6 +2250,14 @@ components:
       required:
         - "url"
         - "expiresAt"
+    FriendLinkPreview:
+      allOf:
+        - $ref: "#/components/schemas/Person"
+        - type: object
+          properties:
+            accepted:
+              type: boolean
+              description: Whether the invitation link has been accepted.
     Group:
       type: "object"
       properties:

@@ -10,7 +10,7 @@ jest.doMock("react-native", () => {
   const AccessibilityInfo = { announceForAccessibility(message) { fixture.announcements.push(message); }, sendAccessibilityEvent() {} },
       AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) },
       BackHandler = AppState, Platform = { OS: 'android' }, Share = {},
-      View = ({children}) => children, ScrollView = View, Pressable = View, Text = ({ children }) => { if (typeof children === 'string') fixture.copy?.add(children); return null; }, Image = Text,
+      View = ({children, ref}) => { if (ref) ref.current = {}; return children; }, ScrollView = ({children}) => children, Pressable = View, Text = ({ children }) => { if (typeof children === 'string') fixture.copy?.add(children); return null; }, Image = Text,
       useWindowDimensions = () => fixture.dimensions ?? {height: 800, width: 390, fontScale: 1};
   return { AccessibilityInfo, AppState, BackHandler, Platform, Share, View, ScrollView, Pressable, Text, Image, useWindowDimensions };
 });
@@ -105,7 +105,7 @@ jest.doMock("@/design-system/ui", () => {
     GalleryIcon: () => null,
     maxScore: 5,
     Dialog: ({children}) => children,
-    LoadingState: () => null, Screen: container, ScrollScreen: container, KeyboardLayout: container, ActionFooter: container, Divider: empty, IconButton: empty, FieldError: empty, Header: empty, ScreenHeader: empty, ScreenToolbar: ({actions}) => actions, OptionsButton: props => { fixture.buttons.set(props.label, props); return null; }, ErrorState: props => { fixture.errorState = props; return null; }, Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice: ({message, action}) => { if (message) fixture.notices.set(message, action); return null; } };
+    useFooterLayout: () => ({ scrollFooter: false }), LoadingState: () => null, Screen: container, ScrollScreen: container, KeyboardLayout: container, ActionFooter: container, Divider: empty, IconButton: empty, FieldError: empty, Header: empty, ScreenHeader: empty, ScreenToolbar: ({actions}) => actions, OptionsButton: props => { fixture.buttons.set(props.label, props); return null; }, ErrorState: props => { fixture.errorState = props; return null; }, Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice: ({message, action}) => { if (message) fixture.notices.set(message, action); return null; } };
 });
 
 const { default: RoundScreen } = require('../app/round/[id].tsx');
@@ -127,6 +127,27 @@ function prepareRemoteBallot(overrides = {}) {
     ...overrides,
   });
 }
+
+test('reviewing an incomplete ballot targets the first missing rating and respects zero', async () => {
+  prepareRemoteBallot();
+  fixture.round.questions.push({ id: 'missing', label: 'Second' }, { id: 'later', label: 'Third' });
+  const app = await mountProvider(RoundScreen, () => undefined);
+  try {
+    await act(async () => fixture.ballot.onScore('question', 0));
+    const measured = [];
+    for (const { id } of fixture.round.questions) {
+      fixture.ballot.register(id, { measureLayout: () => measured.push(id) });
+    }
+    await act(async () => {
+      fixture.buttons.get('Next unanswered question').onPress();
+      await new Promise(resolve => setImmediate(resolve));
+    });
+    assert.deepEqual(measured, ['missing']);
+    assert.equal(fixture.ballot.showErrors, true);
+    assert.equal(fixture.ballot.reviewing, false);
+    assert.equal(fixture.buttons.has('Submit ratings'), false);
+  } finally { await app.close(); }
+});
 
 test('Android announces each changed ballot rating once, including zero', async () => {
   prepareRemoteBallot();

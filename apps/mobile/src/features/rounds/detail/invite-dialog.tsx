@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Text } from 'react-native';
 import { ActionFooter, Button, Dialog, FieldError, Notice } from '@/design-system/ui';
 import { AudienceCount, RecipientPicker } from '@/features/rounds/recipient-picker';
@@ -10,26 +11,28 @@ export function InviteDialog({ state, cancelInvites, sendInvites }: {
   sendInvites: () => void;
 }) {
   const styles = useStyles();
+  const [reviewing, setReviewing] = useState(false);
   const {
     showInviteError, friendIds, setFriendIds, groupIds, setGroupIds, audience, remaining,
     audienceState, audienceIssue, checkAudience, inviteAttempt, busy, actionError,
   } = state;
 
   return (
-    <Dialog title="Invite more friends" scroll={false} closeLabel="Done" onClose={cancelInvites}>
+    <Dialog title="Invite more friends" scroll={false} closeLabel="Cancel" onClose={cancelInvites}>
       {inviteAttempt ? <Text style={styles.note}>Check delivery for the original {inviteAttempt.friendIds.length === 1
         ? 'friend' : `${inviteAttempt.friendIds.length} friends`}.</Text> : (
-        <RecipientPicker audience={inviteAttempt ? undefined : audience} friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
+        <RecipientPicker onReview={() => setReviewing(true)} reviewing={reviewing} audience={audience} friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
+          chooseIndividually={ids => { setFriendIds(ids); setGroupIds([]); }}
           disabled={busy} header={audienceIssue ? <Notice message={audienceIssue}
-            action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} /> : undefined} />
+            action={audienceState === 'failed' ? { label: 'Check friends again', onPress: checkAudience } : undefined} /> : undefined} />
       )}
       <ActionFooter>
-        {!inviteAttempt && (audience ? <AudienceCount count={audience.length} remaining={remaining} />
-          : audienceState === 'checking' ? <Text style={styles.note} accessibilityLiveRegion="polite">Checking audience…</Text> : null)}
+        {!inviteAttempt && <AudienceCount checking={audienceState === 'checking'} count={audience?.length} remaining={remaining} reviewing={reviewing} disabled={busy}
+          onToggle={friendIds.length || groupIds.length || reviewing ? () => setReviewing(!reviewing) : undefined} />}
         <Notice message={actionError} />
         {showInviteError && !inviteAttempt && !audienceIssue && !audience?.length && <FieldError message="Choose at least one friend." />}
         <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
-          disabled={busy || (!inviteAttempt && (audienceState === 'checking' || Boolean(audienceIssue)))} onPress={sendInvites} />
+          disabled={busy || (!inviteAttempt && (!audience?.length || Boolean(audienceIssue)))} onPress={sendInvites} />
       </ActionFooter>
     </Dialog>
   );

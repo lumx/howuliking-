@@ -2,7 +2,7 @@ import { FetchError, ResponseError } from '@howuliking/api-client';
 import { ApiSessionError, ApiTimeoutError } from './api-transport';
 
 const messages: Record<string, string> = {
-  AUDIENCE_LIMIT: 'There are too many recipients for this round. Check the audience and choose fewer friends.',
+  AUDIENCE_LIMIT: 'Too many friends selected. Remove a friend or group and try again.',
   BALLOT_ALREADY_SUBMITTED: 'Your ratings were already saved. Check the recorded ratings below.',
   BALLOT_UNAVAILABLE: 'You can no longer rate this round.',
   DATA_EXPORT_LIMIT: 'You’ve reached the download limit. Contact support if you need your data sooner.',

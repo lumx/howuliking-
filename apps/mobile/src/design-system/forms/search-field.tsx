@@ -12,11 +12,11 @@ export function SearchField({ label, wrapLabel, filter, style, ...props }: TextI
   const colors = useColors();
   const { textWidth, onLayout } = useContentWidth();
   const separateLabel = wrapLabel && textWidth < 290;
-  return <View style={styles.searchControls} onLayout={wrapLabel ? onLayout : undefined}>
+  return <View style={styles.searchControls} onLayout={wrapLabel || filter ? onLayout : undefined}>
     {separateLabel && <Text accessible={false} importantForAccessibility="no" style={styles.searchSummary}>{label}</Text>}
     <View style={styles.searchRow}>
       <View style={styles.search}>
-        <Input accessibilityLabel={label} placeholder={separateLabel ? 'Search' : label} returnKeyType="search" autoCapitalize="none"
+        <Input accessibilityLabel={label} placeholder={separateLabel || (filter && textWidth < 220) ? 'Search' : label} returnKeyType="search" autoCapitalize="none"
           autoCorrect={false} maxLength={120} clearButtonMode="while-editing" style={[styles.searchInput, style]} {...props} />
         <View pointerEvents="none" style={styles.searchGlyph}>
           <GalleryIcon name="search-outline" size={controlIconSize} color={colors.muted} />

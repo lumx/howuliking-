@@ -9,7 +9,7 @@ jest.doMock("expo-router", () => {
 });
 jest.doMock("react-native", () => ({ Text: () => null, TextInput: null }));
 jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({ children }) => children }));
-jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: (_router, fallback) => { fixture.backFallback = fallback; } }));
 jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null }));
 jest.doMock("@/design-system/ui", () => ({
     StepList: props => { fixture.progress = props; return null; },
@@ -21,6 +21,28 @@ jest.doMock("@/state", () => {
   class AuthError extends Error {}
   ;
   return { useSession: () => fixture.session, CodeVerificationError, AuthError };
+});
+
+test('verification opened from a download returns through the existing navigation stack', async () => {
+  const fixture = globalThis.fixture = {
+    params: { verify: '1', fromDownload: '1' }, actions: new Map(),
+    session: {
+      email: 'current@example.test', needsEmailVerification: true,
+      async resendEmailVerification() {},
+      async verifyEmailChange() { return 'verified'; },
+    },
+  };
+  const app = await mountProvider(EmailSettings, () => null);
+  try {
+    await act(async () => fixture.actions.get('Send a code')());
+    await act(async () => fixture.code.onChangeText('246810'));
+    await act(async () => fixture.actions.get('Verify email')());
+    assert.equal(fixture.backFallback, '/data-download');
+    assert.equal(fixture.destination, undefined);
+  } finally {
+    await app.close();
+    delete globalThis.fixture;
+  }
 });
 jest.doMock("@/design-system/tokens", () => ({ spacing: {}, typography: {}, themedStyles: () => () => ({}) }));
 

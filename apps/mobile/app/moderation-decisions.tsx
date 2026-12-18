@@ -150,7 +150,7 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
 
   return <ScrollScreen keyboard accent="moderation">
     <ScreenHeader banner="moderation" title={item?.roundTitle || (id ? 'Moderation decision' : 'Moderation decisions')} back={{ onPress: () => exitScreen(router, '/settings') }} />
-    {warnings.map(warning => <Notice key={warning.id}
+    {warnings.map(warning => <Notice key={warning.id} persistent
       message={`Policy warning · ${warning.issuedAt.toLocaleDateString()}\n${warning.message}`} />)}
     {failed ? <ErrorState message="Couldn’t load your moderation decisions." action={{ label: 'Try again', onPress: refresh }} />
       : !items ? <ActivityIndicator /> : item ? <>

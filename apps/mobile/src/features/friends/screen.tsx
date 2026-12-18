@@ -127,7 +127,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
               </View>
               {!requestId && searching && <SearchField autoFocus label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
               <View style={styles.addAction}>
-                <Button label={view === 'friends' && search.trim() ? 'Search all people' : 'Add friends'} icon="person-add-outline" onPress={openAddFriends} />
+                <Button label={view === 'friends' && search.trim() ? 'Find new friends' : 'Add friends'} icon="person-add-outline" onPress={openAddFriends} />
               </View>
               {!!visibleNotice && <Text style={styles.status} accessibilityLiveRegion="polite">{visibleNotice}</Text>}
               <Notice message={noticeError} />
@@ -144,14 +144,13 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
               working={working} onDecision={(decision) => state.chooseDecision(item.request.id, decision)} />
           ) : (
             <View style={styles.friend}>
-              <OptionsButton disabled={!sessionId || working} label={item.person.id === state.recentFriendId
-                ? `Options for ${item.person.displayName}, @${item.person.username}` : `Options for ${item.person.displayName}`}
+              <OptionsButton disabled={!sessionId || working} label={`Options for ${item.person.displayName}, @${item.person.username}`}
                 onPress={() => {
                   Keyboard.dismiss();
                   state.setFriendError('');
                   setFriendDialog({ person: item.person, action: 'options', current: state.capture() });
                 }}>
-                <FriendRow {...item.person} sessionId={sessionId} showHandle={item.person.id === state.recentFriendId} />
+                <FriendRow {...item.person} sessionId={sessionId} showHandle />
               </OptionsButton>
             </View>
           )}

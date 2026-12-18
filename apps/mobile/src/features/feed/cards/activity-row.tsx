@@ -80,12 +80,11 @@ export function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPho
       router.push({ pathname: '/moderation-decisions', params: { id: item.entityId, readNotificationId } });
     }
     else if (item.kind === 'DATA_EXPORT_READY') {
-      if (readNotificationId) markRead(readNotificationId);
-      router.push({ pathname: '/data-download', params: { request: item.entityId } });
+      router.push({ pathname: '/data-download', params: { request: item.entityId, readNotificationId } });
     }
     else router.push({ pathname: '/round/[id]', params: { id: item.entityId, readNotificationId,
       ...(inbox && { source: 'notification' }) } });
-  }, [friend, inbox, item, markRead, readNotificationId, router]);
+  }, [friend, inbox, item, readNotificationId, router]);
 
   return (
     <View style={styles.eventContainer}>

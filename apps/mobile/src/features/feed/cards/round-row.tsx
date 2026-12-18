@@ -3,7 +3,7 @@ import { Pressable, Text, View, useWindowDimensions, type ImageSourcePropType } 
 import { useRouter, useFocusEffect } from 'expo-router';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { RoundCard } from '@howuliking/api-client';
-import { Button, Dialog, GalleryIcon, Notice, OptionsButton } from '@/design-system/ui';
+import { Button, Dialog, GalleryIcon, Notice, IconButton } from '@/design-system/ui';
 import { averageFormat } from '@/score-format';
 import type { DemoRoundCard } from '@/demo-data';
 import { votingTimeLeft } from '@/features/rounds/round-deadline';
@@ -18,7 +18,8 @@ export function RoundRow({ round, sessionId, onChangeVisibility, updatePending, 
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
+  const compact = width / fontScale < 280;
   const [showOptions, setShowOptions] = useState(false);
   const [now, setNow] = useState(Date.now);
   useFocusEffect(useCallback(() => () => setShowOptions(false), []));
@@ -43,7 +44,7 @@ export function RoundRow({ round, sessionId, onChangeVisibility, updatePending, 
   const timeLeft = stillOpen && round.closesAt ? votingTimeLeft(round.closesAt, now) : undefined;
   const participation = `${round.votedCount} of ${round.invitedCount} voted`;
   const label = round.hidden ? 'Unhide' : 'Hide';
-  const average = round.average == null ? 'No ratings yet' : `Average ${averageFormat.format(round.average)} / 5`;
+  const average = round.average == null ? 'No ratings yet' : `Average ${averageFormat.format(round.average)}\u00a0/\u00a05`;
   const status = round.hidden ? 'Hidden' : stillOpen ? 'Open' : 'Closed';
 
   const confirmLabel = `${label} round`;
@@ -59,7 +60,7 @@ export function RoundRow({ round, sessionId, onChangeVisibility, updatePending, 
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           disabled={updatePending}
-          onPress={() => { methods.close(); void onChangeVisibility(); }}
+          onPress={() => { methods.close(); setShowOptions(true); }}
           style={styles.swipe}
         >
           <GalleryIcon name={round.hidden ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.action} />
@@ -76,7 +77,7 @@ export function RoundRow({ round, sessionId, onChangeVisibility, updatePending, 
         />
         <View style={styles.copy} pointerEvents="none"
           accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <View style={styles.roundHeading}>
+          <View style={[styles.roundHeading, compact && styles.compactHeading]}>
             <Text numberOfLines={fontScale <= 1 ? 2 : undefined} style={styles.title}>{round.title}</Text>
             <Text style={[styles.badge, !round.hidden && stillOpen && styles.open]}>{status}</Text>
           </View>
@@ -89,8 +90,8 @@ export function RoundRow({ round, sessionId, onChangeVisibility, updatePending, 
           </Text>
           <Text style={styles.average}>{average}</Text>
         </View>
-        <OptionsButton label={`Options for ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
-        <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" demoPhoto={demoPhoto} />
+        <IconButton icon={round.hidden ? 'eye-outline' : 'eye-off-outline'} label={`${label} ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
+        {!compact && <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" demoPhoto={demoPhoto} />}
       </View>
     </Swipeable>
     {updateError ? <Notice message={updateError} action={updatePending ? undefined : {

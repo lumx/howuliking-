@@ -7,6 +7,7 @@ export function usePhotoHistory(initial: Edits, onChange: (frame: Edits['frame']
   const [edits, setEdits] = useState(initial);
   const current = useRef(edits);
   const history = useRef<Edits[]>([]);
+  const session = useRef<{ before: Edits; history: Edits[] }>(undefined);
   const [canUndo, setCanUndo] = useState(false);
   const textBefore = useRef<Edits>(undefined);
 
@@ -22,7 +23,29 @@ export function usePhotoHistory(initial: Edits, onChange: (frame: Edits['frame']
     if (textBefore.current && textBefore.current !== next) setCanUndo(true);
     current.current = next;
     setEdits(next);
-    onChange(next.frame, next.layers);
+    if (!session.current) onChange(next.frame, next.layers);
+  }
+
+  function beginTool() {
+    session.current = { before: current.current, history: history.current };
+    history.current = [];
+    setCanUndo(false);
+  }
+
+  function closeTool(commit: boolean) {
+    const saved = session.current;
+    if (!saved) return;
+    session.current = undefined;
+    textBefore.current = undefined;
+    if (commit) {
+      history.current = [...saved.history, ...history.current].slice(-undoLimit);
+      if (current.current !== saved.before) onChange(current.current.frame, current.current.layers);
+    } else {
+      history.current = saved.history;
+      current.current = saved.before;
+      setEdits(saved.before);
+    }
+    setCanUndo(history.current.length > 0);
   }
 
   function beginTextEdit() {
@@ -40,5 +63,5 @@ export function usePhotoHistory(initial: Edits, onChange: (frame: Edits['frame']
     setCanUndo(history.current.length > 0);
   }
 
-  return { edits, setEdits, current, textBefore, canUndo, record, publish, beginTextEdit, endTextEdit, undoLast };
+  return { beginTool, closeTool, edits, setEdits, current, textBefore, canUndo, record, publish, beginTextEdit, endTextEdit, undoLast };
 }

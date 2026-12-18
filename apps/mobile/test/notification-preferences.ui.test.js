@@ -60,8 +60,11 @@ test('lost preference response reconciles with GET and an offline retry never re
   await act(async () => fixture.toggle.onChange(false));
   assert.match(fixture.banner.message, /couldn’t confirm/i);
   assert.equal(fixture.banner.action.label, 'Check saved settings');
-  assert.equal(fixture.toggle, undefined);
+  assert.equal(fixture.toggle.value, true);
+  assert.equal(fixture.toggle.disabled, true);
+  assert.match(fixture.toggle.detail, /Last confirmed: on/);
   assert.equal(fixture['Friend activity'].value, true);
+  assert.equal(fixture['Friend activity'].disabled, false);
   assert.equal(reads, 2);
   online = true;
   await act(async () => fixture.banner.action.onPress());
@@ -70,6 +73,33 @@ test('lost preference response reconciles with GET and an offline retry never re
   assert.equal(fixture.toggle.value, false);
   assert.equal(fixture.banner, undefined);
   assert.equal(fixture.inline, undefined);
+});
+
+test('an unrelated switch can save while another change still needs confirmation', async () => {
+  const saved = { ...defaults };
+  const patches = [];
+  let online = true;
+  globalThis.fixture = {
+    read: async () => { if (!online) throw new TypeError(); return { ...saved }; },
+    patch: async (key, value) => {
+      patches.push(key);
+      if (key === 'roundInvites') { online = false; throw new TypeError(); }
+      saved[key] = value;
+      return { ...saved };
+    },
+  };
+  const mounted = await mountProvider(Notifications, () => null);
+  try {
+    await act(async () => fixture.toggle.onChange(false));
+    assert.equal(fixture.toggle.disabled, true);
+    assert.equal(fixture['Friend activity'].disabled, false);
+    await act(async () => fixture['Friend activity'].onChange(false));
+    assert.equal(fixture['Friend activity'].value, false);
+    assert.equal(fixture.toggle.value, true);
+    assert.deepEqual(patches, ['roundInvites', 'friendActivity']);
+  } finally {
+    await mounted.close();
+  }
 });
 
 test('a rejected write keeps its saved value and shows a notice', async () => {
@@ -142,9 +172,14 @@ test('the beta switch explains the Home bell and permission denial offers phone 
     globalThis.fixture = { phoneState, buttons: new Map(), text: [], read: async () => ({}) };
     const mounted = await mountProvider(Notifications, () => null);
     try {
-      assert.equal(fixture.phone.disabled, true);
-      assert.match(fixture.phone.detail, copy);
-      assert.ok(fixture.text.some(text => typeof text === 'string' && /bell on Home.*friend requests, acceptances/.test(text)));
+      if (phoneState === 'unavailable') {
+        assert.equal(fixture.phone, undefined);
+        assert.ok(fixture.text.some(text => copy.test(text)));
+      } else {
+        assert.equal(fixture.phone.disabled, true);
+        assert.match(fixture.phone.detail, copy);
+      }
+      assert.ok(fixture.text.some(text => typeof text === 'string' && /bell on Home.*alerts are off/.test(text)));
       assert.equal(fixture.buttons.has('Open phone settings'), settingsAvailable);
     } finally { await mounted.close(); }
   }

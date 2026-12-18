@@ -1,6 +1,7 @@
 package app.howuliking.people;
 
 import app.howuliking.generated.model.FriendDecision;
+import app.howuliking.generated.model.FriendLinkPreview;
 import app.howuliking.generated.model.FriendRequest;
 import app.howuliking.generated.model.Group;
 import app.howuliking.generated.model.GroupChanges;
@@ -16,6 +17,13 @@ interface PeopleMapper {
     @Mapping(target = "avatarId", ignore = true)
     @Mapping(target = "groupMember", ignore = true)
     Person person(PersonView person);
+
+    @Mapping(target = "id", source = "creator.id")
+    @Mapping(target = "displayName", source = "creator.displayName")
+    @Mapping(target = "username", source = "creator.username")
+    @Mapping(target = "avatarId", ignore = true)
+    @Mapping(target = "groupMember", ignore = true)
+    FriendLinkPreview friendLinkPreview(FriendLinkInfo link);
 
     FriendRequest friendRequest(FriendRequestView request);
     FriendAction action(FriendDecision.DecisionEnum decision);

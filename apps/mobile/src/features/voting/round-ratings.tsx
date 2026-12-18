@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type ComponentRef } from 'react';
 import { Platform, Text, View, useWindowDimensions } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
 import { Divider, maxScore, RowGroup, StarPicker } from '@/design-system/ui';
@@ -9,7 +9,11 @@ import { averageFormat } from '@/score-format';
 type Questions = Round['questions'];
 type Summary = NonNullable<RoundResults['summary']>;
 
-export function RoundBallot({ questions, scores, reviewing, disabled, onScore }: {
+type QuestionAnchor = (id: string, node: ComponentRef<typeof Text> | null) => void;
+
+export function RoundBallot({ questions, scores, reviewing, disabled, onScore, register, showErrors }: {
+  register?: QuestionAnchor;
+  showErrors?: boolean;
   questions: Questions;
   scores: Record<string, number>;
   reviewing: boolean;
@@ -20,13 +24,16 @@ export function RoundBallot({ questions, scores, reviewing, disabled, onScore }:
   if (reviewing) return <RowGroup>
     {questions.map(({ id, label }) => <RatingRow key={id} question={label} score={scores[id]} />)}
   </RowGroup>;
+  const firstMissing = showErrors ? questions.findIndex(({ id }) => scores[id] === undefined) : -1;
   return <View style={styles.ballotQuestions}>
     {questions.map(({ id, label }, index) => <BallotQuestion key={id} id={id} label={label}
-      index={index} score={scores[id]} disabled={disabled} onScore={onScore} />)}
+      index={index} register={register} invalid={index === firstMissing} score={scores[id]} disabled={disabled} onScore={onScore} />)}
   </View>;
 }
 
-const BallotQuestion = memo(function BallotQuestion({ id, label, index, score, disabled, onScore }: {
+const BallotQuestion = memo(function BallotQuestion({ id, label, index, score, disabled, onScore, register, invalid }: {
+  register?: QuestionAnchor;
+  invalid?: boolean;
   id: string;
   label: string;
   index: number;
@@ -35,12 +42,16 @@ const BallotQuestion = memo(function BallotQuestion({ id, label, index, score, d
   onScore: (id: string, score: number) => void;
 }) {
   const styles = useStyles();
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = (width - 2 * spacing.md) / fontScale < 250;
   return <>
     {index > 0 && <Divider />}
     <View style={styles.questionControls}>
-      <View style={styles.questionHeading}>
-        <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
-        {score === undefined ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text>
+      <View style={[styles.questionHeading, stacked && styles.stackedRow]}>
+        <Text ref={node => register?.(id, node)} accessible accessibilityRole="header" style={[styles.label, !stacked && styles.flex]}>{label}</Text>
+        {score === undefined ? <Text style={[styles.selection, !stacked && styles.selectionColumn, invalid && styles.required]}>
+          {invalid ? 'Rating required' : 'Not rated'}
+        </Text>
           : <RatingValue score={score} label={`Your rating for ${label}`} />}
       </View>
       <StarPicker label={label} allowZero testID={value => testIds.ballot.score(index + 1, value)}
@@ -79,7 +90,7 @@ export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary
   if (summary.average == null) return <View style={styles.pendingSummary}>
     <Divider />
     <View style={styles.pendingRow}>
-      <Text style={styles.summaryTitle}>{isHost ? 'No ratings yet' : 'Your ballot · Saved'}</Text>
+      <Text style={styles.summaryTitle}>{isHost ? 'No ratings yet' : 'Ratings saved'}</Text>
       {countPending ? <Text style={styles.note}>Updating count…</Text> :
         <Text style={styles.metricLabel}>{summary.votedCount} of {summary.invitedCount} voted</Text>}
     </View>
@@ -139,7 +150,7 @@ function RatingRow({ question, score, average, testID, author }: {
   const stacked = (width - 2 * spacing.md) / fontScale < 250;
   return <View style={[styles.ratingReadRow, stacked && styles.stackedRow]}>
     <Text accessibilityRole="header" style={[styles.label, !stacked && styles.flex]}>{question}</Text>
-    {score == null ? <Text style={[styles.selection, !stacked && styles.selectionColumn]}>{average ? 'No average yet' : 'Unanswered'}</Text>
+    {score == null ? <Text style={[styles.selection, !stacked && styles.selectionColumn]}>{average ? 'No average yet' : 'Not rated'}</Text>
       : <RatingValue score={score} label={average ? `Average for ${question}` : author ? `${author}’s rating for ${question}` : `Your rating for ${question}`}
           average={average} testID={testID} />}
   </View>;
@@ -197,6 +208,7 @@ const useStyles = themedStyles((colors) => ({
   questionHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
   label: { ...typography.item, fontSize: 16, lineHeight: 20, fontWeight: '700', color: colors.ink },
   selection: { ...typography.caption, color: colors.muted },
+  required: { ...typography.item, color: colors.ink, fontWeight: '700' },
   selectionColumn: { maxWidth: '45%', textAlign: 'right' },
   ratingValue: { ...typography.caption, color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
   pendingSummary: { gap: spacing.sm },

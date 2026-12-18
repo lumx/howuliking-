@@ -33,12 +33,12 @@ export function useRoundComposer(accountId: string) {
   const [showMomentErrors, setShowMomentErrors] = useState(false);
   const [deadlineError, setDeadlineError] = useState<string>();
   const [showQuestionErrors, setShowQuestionErrors] = useState(false);
-  const [showAudienceError, setShowAudienceError] = useState(false);
+  const [reviewingFriends, setReviewingFriends] = useState(false);
   const editor = useRef<QuestionEditorFocus>(null);
   const titleField = useRef<ComponentRef<typeof TextInput>>(null);
-  const captionField = useRef<ComponentRef<typeof TextInput>>(null);
+  const pendingIds = draft?.publishPending ? draft.publishRecipientIds : undefined;
   const { audience, state: audienceState, issue: audienceIssue, remaining, retry: checkAudience } = useAudience(
-    { friendIds: draft?.friendIds ?? noRecipients, groupIds: draft?.groupIds ?? noRecipients }, undefined, choosingAudience);
+    { friendIds: pendingIds ?? draft?.friendIds ?? noRecipients, groupIds: pendingIds ? noRecipients : draft?.groupIds ?? noRecipients }, undefined, choosingAudience);
   const [stage, setStage] = useState<RoundDeliveryStage>();
   const [sendError, setSendError] = useState<SendError>();
   const [sent, setSent] = useState(false);
@@ -88,8 +88,9 @@ export function useRoundComposer(accountId: string) {
   }, [editableDraft, saveEdits]);
 
   const closeAudience = useCallback(() => {
-    setChoosingAudience(false);
-  }, []);
+    if (reviewingFriends) setReviewingFriends(false);
+    else setChoosingAudience(false);
+  }, [reviewingFriends]);
 
   useFocusEffect(useCallback(() => {
     if (!choosingAudience) return;
@@ -107,8 +108,8 @@ export function useRoundComposer(accountId: string) {
     router, selection, publishDemoRound, sessionId, demoMode, background, record,
     currentGrant, draft, choosingAudience, setChoosingAudience,
     audienceFooterLayout, showMomentErrors, setShowMomentErrors, deadlineError,
-    setDeadlineError, showQuestionErrors, setShowQuestionErrors, showAudienceError,
-    setShowAudienceError, editor, titleField, captionField, audience, audienceState,
+    setDeadlineError, showQuestionErrors, setShowQuestionErrors, reviewingFriends,
+    setReviewingFriends, editor, titleField, audience, audienceState,
     audienceIssue, remaining, checkAudience, loadFailed, retryLoad, retrySave,
     saveFailed, setSaveFailed, stage, setStage, sendError, setSendError, sent, setSent, observedUpload,
     ...photo, photoEditor, collapsePhoto,

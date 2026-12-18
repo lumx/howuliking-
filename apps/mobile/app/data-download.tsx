@@ -3,8 +3,9 @@ import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useS
 import { ActivityIndicator, Linking, Text, type TextInput } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { downloadExport } from '@/features/account/download-export';
+import { useMarkActivityAfterLoad } from '@/activity-read';
 import { api, apiBaseUrl, isApiSessionCurrent } from '@/api';
-import { dataExportLink } from '@/auth-return';
+import { dataExportLink, verifyEmailForDownload } from '@/auth-return';
 import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
 import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, VerificationCodeField } from '@/design-system/ui';
 import { exitScreen } from '@/features/navigation/done-button';
@@ -30,8 +31,10 @@ function DownloadLayout({ children, onBack, busy, keyboard }: {
 export default function DataDownload() {
   const session = useSession();
   const router = useRouter();
-  const { request, '#': fragment } = useLocalSearchParams<{ request?: string; '#'?: string }>();
-  const { requestId, token, redirect } = dataExportLink(request, fragment);
+  const { request, '#': fragment, readNotificationId: notification } = useLocalSearchParams<{
+    request?: string; '#'?: string; readNotificationId?: string;
+  }>();
+  const { requestId, token, readNotificationId, redirect } = dataExportLink(request, fragment, notification);
   const back = () => exitScreen(router, session.user?.username ? '/settings' : '/(auth)/sign-in');
 
   if (session.sessionError) return (
@@ -43,14 +46,19 @@ export default function DataDownload() {
   if (session.loading) return <DownloadLayout onBack={back}><ActivityIndicator /></DownloadLayout>;
   if (!session.user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
   if (!session.user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
-  return <ExportScreen key={session.sessionId ?? session.user.id} requestId={requestId} token={token} onBack={back} />;
+  return <ExportScreen key={session.sessionId ?? session.user.id}
+    requestId={requestId} token={token} readNotificationId={readNotificationId} onBack={back} />;
 }
 
-function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?: string; onBack: () => void }) {
+function ExportScreen({ requestId, token, readNotificationId, onBack }: {
+  requestId?: string; token?: string; readNotificationId?: string; onBack: () => void;
+}) {
   const router = useRouter();
   const session = useSession();
   const { sessionId } = session;
-  const { status, failed, refresh, setStatus } = useDataExport(session.demoMode ? undefined : sessionId, true);
+  const review = isReviewAddress(session.email);
+  const { status, failed, refresh, setStatus } = useDataExport(session.demoMode || review ? undefined : sessionId, true);
+  useMarkActivityAfterLoad(readNotificationId, Boolean(requestId && requestId === status?.id && !failed));
   const { busy, error, setError, perform } = useSettingsAction();
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState('');
@@ -71,7 +79,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
   const exportFailed = state === 'EXPIRED' && !!status?.failureReason;
 
   function contactSupport() {
-    void perform(() => Linking.openURL(`${apiBaseUrl}/privacy`));
+    void perform(() => Linking.openURL(`${apiBaseUrl}/privacy`), () => setError('Couldn’t open support. Try again.'));
   }
 
   function checkStatus() {
@@ -169,15 +177,18 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     </DownloadLayout>
   );
 
-  if (isReviewAddress(session.email)) return (
+  if (review) return (
     <DownloadLayout onBack={onBack}>
       <Text style={styles.detail}>Store review accounts use synthetic addresses and cannot receive email downloads.</Text>
-      <Button label="Contact support" onPress={contactSupport} />
+      <Button label="Contact support" onPress={contactSupport} disabled={busy} />
+      {error && <Notice message={error} persistent />}
     </DownloadLayout>
   );
 
-  const statusButton = <Button label={checking ? 'Checking status…' : 'Check status'} variant="secondary"
+  const statusButton = !failed && <Button label={checking ? 'Checking status…' : 'Check status'} variant="secondary"
     onPress={checkStatus} disabled={checking || busy} />;
+  const retryStatus = { label: checking ? 'Checking status…' : 'Try again', onPress: checkStatus, disabled: checking || busy };
+  const statusError = 'Couldn’t check your download. Try again.';
 
   return (
     <DownloadLayout keyboard onBack={onBack} busy={busy}>
@@ -191,7 +202,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
         {token && <Button label={downloading ? 'Downloading…' : 'Download ZIP'} onPress={download} disabled={busy} />}
         {verifyDeliveryEmail ? <>
             <Text style={styles.detail}>Verify your current email so we can send your download link.</Text>
-            <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
+            <Button label="Verify email" onPress={() => router.push(verifyEmailForDownload)} />
           </> : <>
             {!token && !status?.deliveryState && <Text style={styles.detail}>
               Open the download link we send to your verified email address.
@@ -224,7 +235,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
             'Verify your email to request a ZIP file with selected account records and photos you uploaded.'}</Text>}
         {session.needsEmailVerification ? <>
           <Text style={styles.detail}>Verify your email address first.</Text>
-          <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
+          <Button label="Verify email" onPress={() => router.push(verifyEmailForDownload)} />
         </> : codeSent ? <>
           <Text style={styles.detail}>Enter the download code sent to {session.email}.</Text>
           <VerificationCodeField ref={codeRef} value={code} error={codeError} autoFocus editable={!busy && !verified}
@@ -234,11 +245,12 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
           <Button label="Resend code" variant="secondary" onPress={sendCode} disabled={busy} />
         </> : <Button label={state === 'EXPIRED' ? 'Request a new download' : 'Request download'} onPress={sendCode} disabled={busy} />}
         <Button label="Request other records or get help" variant="ghost" onPress={contactSupport} />
-      </> : failed ? statusButton : <ActivityIndicator accessibilityLabel="Checking your download" color={colors.action} />}
+      </> : failed ? <ErrorState message={statusError} action={retryStatus} />
+        : <ActivityIndicator accessibilityLabel="Checking your download" color={colors.action} />}
       {lastCheck && lastCheck.state === state && !failed && <Text accessibilityLiveRegion="polite" style={styles.detail}>
         Last checked at {checkTime.format(lastCheck.at)}.
       </Text>}
-      {failed && <Notice message="Couldn’t check your download. Try again." />}
+      {failed && status && <Notice message={statusError} action={retryStatus} />}
       {!oldLink && status?.id && state !== 'UNAVAILABLE' && (
         <Text selectable style={styles.detail}>Request reference {status.id}</Text>
       )}

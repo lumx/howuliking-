@@ -46,7 +46,6 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const [defaultSort, setDefaultSort] = useState<{ owner: string; sort: DefaultSort }>();
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultError, setDefaultError] = useState('');
-  const [defaultNotice, setDefaultNotice] = useState('');
   const preferenceKey = 'hul-discover-sort:' + owner;
   const query = q.trim();
   const hasSearch = Boolean(query);
@@ -71,33 +70,37 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     void AsyncStorage.getItem(preferenceKey).then(apply, () => apply(null));
     return () => { active = false; };
   }, [favourites, owner, preferenceKey]);
-  async function saveDefault(next: DefaultSort) {
-    setSavingDefault(true);
-    setDefaultError('');
-    setDefaultNotice('');
-    try {
-      await AsyncStorage.setItem(preferenceKey, next);
-      setDefaultSort({ owner, sort: next });
-      setBrowseSort(current => current === browseSort ? undefined : current);
-      setDefaultNotice('Default sort saved.');
-    } catch {
-      setDefaultError('Couldn’t save your default sort. Try again.');
-    } finally {
-      setSavingDefault(false);
-    }
-  }
-  const [filters, setFilters] = useState(false);
+  const [filters, setFilters] = useState<{
+    sort: TemplateSort; tags: string[]; minRating?: number; makeDefault?: boolean;
+  }>();
+  const [advancedFilters, setAdvancedFilters] = useState(false);
   function openFilters() {
     setDefaultError('');
-    setDefaultNotice('');
-    setFilters(true);
+    setAdvancedFilters(tags.length > 0 || minRating !== undefined);
+    setFilters({ sort, tags, minRating });
   }
-  function selectSort(next: TemplateSort) {
-    if (next === 'match' && !hasTitleSearch) return;
-    setDefaultError('');
-    setDefaultNotice('');
-    if (hasSearch) setSearchSort(next);
-    else if (isDefaultSort(next)) setBrowseSort(next);
+
+  async function applyFilters() {
+    if (!filters || savingDefault) return;
+    const next = filters.sort;
+    if (filters.makeDefault && isDefaultSort(next)) {
+      setSavingDefault(true);
+      try {
+        await AsyncStorage.setItem(preferenceKey, next);
+        setDefaultSort({ owner, sort: next });
+        setBrowseSort(undefined);
+      } catch {
+        setDefaultError('Couldn’t save your default sort. Try again or uncheck the default option.');
+        return;
+      } finally {
+        setSavingDefault(false);
+      }
+    }
+    if (hasSearch) setSearchSort(next === baseSort ? undefined : next);
+    else if (isDefaultSort(next)) setBrowseSort(filters.makeDefault || next === baseSort ? undefined : next);
+    setTags(filters.tags);
+    setMinRating(filters.minRating);
+    setFilters(undefined);
   }
   const queryKey = JSON.stringify([sessionId, owner, query, tags, sort, favourites, minRating]);
   const [page, setPage] = useState<ListingPage & { queryKey: string; signal: AbortSignal }>();
@@ -192,17 +195,19 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const signal = currentPage?.signal;
   const next = () => { if (active.current && currentPage?.nextCursor) void read(active.current.signal, currentPage.nextCursor); };
   const filtersApplied = sort !== baseSort || tags.length > 0 || minRating !== undefined;
+  const emptyPicker = picker && currentPage && !currentPage.items.length && !currentPage.nextCursor
+    && !loading && !currentError && !portfolioError && !hasSearch && !filtersApplied && sort !== 'rated';
   function resetFilters() {
     setTags([]);
     setMinRating(undefined);
     setBrowseSort(undefined);
     setSearchSort(undefined);
     setDefaultError('');
-    setDefaultNotice('');
   }
   const filterSummary = [sortLabels[sort], minRating === undefined ? undefined : `${minRating}+ stars`, ...tags.map(templateTagLabel)]
     .filter(Boolean).join(' · ');
-  const heading = favourites ? (rankedFavourites ? 'Most-used templates' : 'Favourited listings') : 'Templates';
+  const heading = favourites ? (rankedFavourites ? 'Most-used templates' : 'Favourited listings')
+    : hasSearch ? 'Search results' : undefined;
   const emptyMessage = sort === 'rated'
     ? (favourites ? 'No rated favourites match.' : 'No rated templates match.')
     : filtersApplied || hasSearch ? (favourites ? 'No matching favourites.' : 'No matching templates.')
@@ -214,16 +219,16 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
       <FlatList {...scroll} data={currentPage?.items ?? []} keyExtractor={item => item.id}
         ItemSeparatorComponent={highlightList ? undefined : Divider} contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled" onEndReached={currentError ? undefined : next} ListHeaderComponent={<>{header}
-          <SearchField wrapLabel label="Search by title or @username" value={q} onChangeText={changeQuery}
+          {!emptyPicker && <SearchField wrapLabel label="Search by title or @username" value={q} onChangeText={changeQuery}
             filter={{ label: `Filter and sort · ${filterSummary}`, summary: filterSummary, interactiveSummary: true,
-              active: filtersApplied, onPress: openFilters }} />
+              active: filtersApplied, onPress: openFilters }} />}
           {currentPage?.authorTemplateCount !== undefined && <Text style={styles.body}>
             {`@${author} · ${currentPage.authorTemplateCount} ${currentPage.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', currentPage.authorStarSum ?? 0, currentPage.authorRatingCount ?? 0)}`}
           </Text>}
           {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
             if (page) void refreshPortfolio(); else retry();
           } }} />}
-          {Boolean(currentPage?.items.length) && <SectionHeading title={heading} divided />}
+          {heading && Boolean(currentPage?.items.length) && <SectionHeading title={heading} divided />}
         </>}
         renderItem={({ item, index }) => {
           if (!signal) return null;
@@ -237,7 +242,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
             {highlightList && !position && index > 0 && followsPlainRow && <Divider />}
             <ListingCard summary={item} owner={owner} sessionId={sessionId} picker={picker} signal={signal}
               podiumList={podiumList} showUses={sort === 'used'} position={position}
-              discovery={!favourites} favourites={favourites}
+              discovery={!favourites}
               onUse={onUse} onAuthor={!favourites && author?.toLowerCase() === item.author?.toLowerCase()
                 ? undefined : name => router.push({ pathname: '/templates', params: { author: name, picker } })}
               onPortfolioChanged={() => void refreshPortfolio()}
@@ -271,41 +276,56 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         } }} /> : loading && currentPage ? (favourites ? <LoadingState message="Loading templates" /> : <DirectorySkeleton more />)
           : !currentError && currentPage?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />
     </KeyboardLayout>
-    {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}
+    {filters && <Dialog title="Filter and sort" fixedHeader onClose={() => { if (!savingDefault) setFilters(undefined); }}
+      primaryAction={<Button label="Apply filters" disabled={savingDefault} busy={savingDefault} onPress={() => void applyFilters()} />}
       titleAction={<Button label="Reset" accessibilityLabel="Reset filters and sort"
-        variant="ghost" disabled={!filtersApplied || savingDefault} onPress={resetFilters} />}>
-      <Text accessibilityRole="header" style={styles.heading}>Sort by</Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
-        <RowGroup>{sorts.map(option => <ChoiceRow key={option} role="radio"
-          label={!favourites && option === savedSort ? sortLabels[option] + ' · Default' : sortLabels[option]}
-          detail={option === 'match' ? 'Available for title searches.' : undefined}
-          checked={sort === option} disabled={option === 'match' && !hasTitleSearch} onPress={() => selectSort(option)} />)}</RowGroup>
+        variant="ghost" disabled={savingDefault} onPress={() => {
+          setFilters({ sort: baseSort, tags: [] });
+          setDefaultError('');
+        }} />}>
+      <View pointerEvents={savingDefault ? 'none' : 'auto'}>
+        <Text accessibilityRole="header" style={styles.heading}>Sort by</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
+          <RowGroup>{sorts.map(option => <ChoiceRow key={option} role="radio"
+            label={!favourites && option === savedSort ? sortLabels[option] + ' · Default' : sortLabels[option]}
+            detail={option === 'match' ? 'Available for title searches.' : undefined}
+            checked={filters.sort === option} disabled={option === 'match' && !hasTitleSearch} onPress={() => {
+              setDefaultError('');
+              setFilters({ ...filters, sort: option, makeDefault: false });
+            }} />)}</RowGroup>
+        </View>
+        <Text accessibilityLiveRegion="polite" style={styles.sortDescription}>{sortDescriptions[filters.sort]}</Text>
+        {!favourites && preferenceReady && filters.sort !== savedSort && isDefaultSort(filters.sort) &&
+          <ChoiceRow label="Use this sort by default" checked={!!filters.makeDefault} onPress={() => {
+            setDefaultError('');
+            setFilters({ ...filters, makeDefault: !filters.makeDefault });
+          }} />}
+        {defaultError && <Notice transient message={defaultError} />}
+        <Button label={advancedFilters ? 'Hide advanced filters' : 'Advanced filters'}
+          icon={advancedFilters ? 'chevron-up' : 'chevron-down'} variant="ghost"
+          onPress={() => setAdvancedFilters(!advancedFilters)} />
+        {advancedFilters && <>
+          <FormSection>
+            <FilterChipGroup label="Minimum rating" inline={
+              <FilterChip label="Any rating" checked={filters.minRating === undefined} onPress={() => setFilters({ ...filters, minRating: undefined })} />
+            }>
+              {minimumRatings.map(value => <FilterChip equalWidth iconOnly key={value} label={`${value}+ stars`} checked={filters.minRating === value}
+                icon={(_size, color) => <View style={styles.filterStars}>
+                  {Array.from({ length: Math.ceil(value) }, (_, index) => index + 1 <= value
+                    ? <GalleryIcon key={index} name="star" size={filterStarSize} color={color} />
+                    : <View key={index}>
+                      <GalleryIcon name="star-outline" size={filterStarSize} color={color} />
+                      <View style={styles.halfStar}>
+                        <GalleryIcon name="star" size={filterStarSize} color={color} />
+                      </View>
+                    </View>)}
+                </View>}
+                onPress={() => setFilters({ ...filters, minRating: value })} />)}
+            </FilterChipGroup>
+          </FormSection>
+          <TagPicker inline sessionId={sessionId} value={filters.tags} onChange={update => setFilters(current => current && ({ ...current, tags: update(current.tags) }))} />
+        </>}
       </View>
-      <Text accessibilityLiveRegion="polite" style={styles.sortDescription}>{sortDescriptions[sort]}</Text>
-      {!favourites && <Button label="Set as my default" variant="secondary" busy={savingDefault}
-        disabled={!preferenceReady || savingDefault || sort === savedSort || !isDefaultSort(sort)}
-        onPress={() => { if (isDefaultSort(sort)) void saveDefault(sort); }} />}
-      {defaultError && <Notice transient message={defaultError} />}
-      {defaultNotice && <Notice message={defaultNotice} tone="success" />}
-      <FormSection>
-        <FilterChipGroup label="Minimum rating" inline={
-          <FilterChip label="Any rating" checked={minRating === undefined} onPress={() => setMinRating(undefined)} />
-        }>
-          {minimumRatings.map(value => <FilterChip equalWidth iconOnly key={value} label={`${value}+ stars`} checked={minRating === value}
-            icon={(_size, color) => <View style={styles.filterStars}>
-              {Array.from({ length: Math.ceil(value) }, (_, index) => index + 1 <= value
-                ? <GalleryIcon key={index} name="star" size={filterStarSize} color={color} />
-                : <View key={index}>
-                  <GalleryIcon name="star-outline" size={filterStarSize} color={color} />
-                  <View style={styles.halfStar}>
-                    <GalleryIcon name="star" size={filterStarSize} color={color} />
-                  </View>
-                </View>)}
-            </View>}
-            onPress={() => setMinRating(value)} />)}
-        </FilterChipGroup>
-      </FormSection>
-      <TagPicker inline sessionId={sessionId} value={tags} onChange={setTags} />
     </Dialog>}
   </>;
 }

@@ -14,7 +14,7 @@ export function roundActions(draft: RoundDraft, state: ComposerState, review: Dr
   const {
     router, publishDemoRound, sessionId, demoMode, background, record, currentGrant,
     setChoosingAudience, setShowMomentErrors, deadlineError, setDeadlineError,
-    setShowQuestionErrors, setShowAudienceError, editor, titleField, audience, checkAudience,
+    setShowQuestionErrors, setReviewingFriends, editor, titleField, audience, checkAudience,
     setSaveFailed, setStage, setSendError, setSent, getCurrentDraft, finished,
     publishingNow, pickingPhoto, returnFromQuestions, photoBusy, templateUnresolved,
     saveEdits, commitDraft, update, accountId,
@@ -79,7 +79,8 @@ export function roundActions(draft: RoundDraft, state: ComposerState, review: Dr
   }
 
   function openAudience() {
-    setShowAudienceError(false);
+    const current = getCurrentDraft() ?? draft;
+    setReviewingFriends(!current.publishPending && Boolean(current.audienceReviewRequired || current.friendIds.length || current.groupIds.length));
     checkAudience();
     setChoosingAudience(true);
   }

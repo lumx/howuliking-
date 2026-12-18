@@ -1,6 +1,7 @@
 import { type ComponentRef, useRef, useState } from 'react';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Text, TextInput } from 'react-native';
+import { verifyEmailForDownload } from '@/auth-return';
 import { AccountScreen } from '@/features/account/account-screen';
 import { exitScreen } from '@/features/navigation/done-button';
 import {
@@ -12,18 +13,20 @@ import { CodeVerificationError, useSession } from '@/state';
 type EmailStep = 'address' | 'currentCode' | 'newCode';
 
 export default function EmailSettings() {
-  const { verify, sent } = useLocalSearchParams<{ verify?: string; sent?: string }>();
+  const { verify, sent, fromDownload } = useLocalSearchParams<{ verify?: string; sent?: string; fromDownload?: string }>();
   const verifyCurrent = verify === '1';
+  const returnToDownload = verifyCurrent && fromDownload === '1';
   const title = verifyCurrent ? 'Verify current email' : 'Change email';
+  const destination = returnToDownload ? verifyEmailForDownload : verifyCurrent ? '/settings/email?verify=1' : '/settings/email';
   return (
-    <AccountScreen banner="email" destination={verifyCurrent ? '/settings/email?verify=1' : '/settings/email'} title={title} signInMessage="Sign in to manage your email address."
-      exitLabel="Back" exitFallback="/settings">
-      <EmailForm key={title} verifyCurrent={verifyCurrent} codeSent={sent === '1'} />
+    <AccountScreen banner="email" destination={destination} title={title} signInMessage="Sign in to manage your email address."
+      exitLabel="Back" exitFallback={returnToDownload ? '/data-download' : '/settings'}>
+      <EmailForm key={destination} verifyCurrent={verifyCurrent} codeSent={sent === '1'} returnToDownload={returnToDownload} />
     </AccountScreen>
   );
 }
 
-function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSent: boolean }) {
+function EmailForm({ verifyCurrent, codeSent, returnToDownload }: { verifyCurrent: boolean; codeSent: boolean; returnToDownload: boolean }) {
   const router = useRouter();
   const navigation = useNavigation();
   const session = useSession();
@@ -46,6 +49,8 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
     { id: 'currentCode', label: 'Verify current email' },
     { id: 'newCode', label: 'Verify new email' },
   ];
+
+  const goBack = () => exitScreen(router, returnToDownload ? '/data-download' : '/settings');
 
   function showFieldError(message: string) {
     setFieldError(message);
@@ -89,7 +94,8 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
         setAccepted(false);
         setNeedsCode(true);
       } else if (navigation.isFocused()) {
-        router.dismissTo({ pathname: '/settings', params: { emailStatus: verifyCurrent ? 'verified' : 'changed' } });
+        if (returnToDownload) goBack();
+        else router.dismissTo({ pathname: '/settings', params: { emailStatus: verifyCurrent ? 'verified' : 'changed' } });
       }
     }, (message, cause) => {
       setAccepted(cause instanceof CodeVerificationError && cause.codeVerified);
@@ -115,10 +121,11 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
     <ScrollScreen keyboard accent="email">
       <ScreenHeader banner="email" title={screenTitle}
         subtitle={step === 'address' && !verifyCurrent && session.email ? 'You’ll need access to both inboxes.' : undefined}
-        back={{ disabled: busy, onPress: () => exitScreen(router, '/settings') }} />
-      {alreadyVerified ? <Notice message="Your email is verified." tone="success" transient={false} />
+        back={{ disabled: busy, onPress: goBack }} />
+      {alreadyVerified ? <Notice message="Your email is verified." tone="success" persistent
+        action={returnToDownload ? { label: 'Back to downloads', onPress: goBack } : undefined} />
         : !session.email ? <Notice persistent tone="info" message="There’s no email address available for this account."
-          action={{ label: 'Back to Settings', onPress: () => exitScreen(router, '/settings') }} />
+          action={{ label: returnToDownload ? 'Back to downloads' : 'Back to Settings', onPress: goBack }} />
         : <>
           {step === 'address' ? (
             <TextField ref={fieldRef} error={fieldError} label="New email address" value={nextEmail}

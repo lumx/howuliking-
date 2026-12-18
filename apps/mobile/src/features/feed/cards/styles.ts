@@ -31,6 +31,7 @@ export const useStyles = themedStyles((colors) => ({
   roundForeground: { flexDirection: 'row', alignItems: 'center', ...listRowInsets,
     paddingVertical: spacing.sm, backgroundColor: colors.canvas },
   roundLink: { ...StyleSheet.absoluteFill, borderRadius: radius.control },
+  compactHeading: { flexDirection: 'column', alignItems: 'flex-start' },
   roundHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
   badge: { ...typography.caption, fontWeight: '600', color: colors.muted, backgroundColor: colors.inset,
     marginStart: 'auto', overflow: 'hidden', borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 2 },

@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react';
 import { Redirect, useRouter, type Href } from 'expo-router';
 import { Text } from 'react-native';
+import type { verifyEmailForDownload } from '@/auth-return';
 import type { BannerSection } from '@/design-system/art';
 import { exitScreen } from '@/features/navigation/done-button';
 import { Button, ErrorState, LoadingState, ScreenHeader, ScrollScreen } from '@/design-system/ui';
@@ -10,7 +11,7 @@ import { spacing, themedStyles, typography } from '@/design-system/tokens';
 export function AccountScreen({ children, destination, title, banner, mainBanner, signInMessage, exitLabel, exitFallback }: PropsWithChildren<{
   destination: '/friends' | `/friends?${string}` |
     '/groups' | '/templates' | '/notifications' | '/edit-profile' | '/settings' | '/settings/blocked' | '/settings/email' | '/settings/email?verify=1' |
-    '/settings/analytics';
+    '/settings/analytics' | typeof verifyEmailForDownload;
   title: string;
   banner: BannerSection;
   mainBanner?: boolean;

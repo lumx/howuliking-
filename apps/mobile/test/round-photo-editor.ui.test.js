@@ -5,8 +5,13 @@ import { centeredPhotoFrame } from '../src/photo-framing.ts';
 import { isPhotoInk } from '../src/photo-ink.ts';
 import { mountProvider } from './mount-provider';
 
-jest.doMock("react-native", () => ({ View: ({children}) => children, Text: () => null, StyleSheet: {hairlineWidth:1}, Pressable: ({children, onPress}) => { fixture.pressPreview = onPress; return children; }, Keyboard: {dismiss() {}} }));
-jest.doMock("react-native-gesture-handler", () => ({ GestureDetector: ({children}) => children, usePanGesture: handlers => { fixture.pan = handlers; }, usePinchGesture: handlers => { fixture.pinch = handlers; }, useRotationGesture: handlers => { fixture.twist = handlers; }, useTapGesture: handlers => { fixture.tap = handlers; }, useExclusiveGestures: () => ({}), useSimultaneousGestures: () => ({}) }));
+jest.doMock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 24 }) }));
+jest.doMock("react-native", () => ({ useWindowDimensions: () => ({ height: 800, fontScale: 1 }), Platform: { OS: "android" }, ScrollView: ({children, ref, onLayout}) => {
+  fixture.resize = height => onLayout({ nativeEvent: { layout: { height } } });
+  ref.current = { scrollTo: value => { fixture.scrolled = value; } };
+  return children;
+}, View: ({children, ref}) => { if (ref) ref.current = fixture.content; return children; }, Text: () => null, StyleSheet: {hairlineWidth:1}, Pressable: ({children, onPress}) => { fixture.pressPreview = onPress; return children; }, Keyboard: {dismiss() {}} }));
+jest.doMock("react-native-gesture-handler", () => ({ GestureHandlerRootView: ({children}) => children, GestureDetector: ({children}) => children, usePanGesture: handlers => { fixture.pan = handlers; }, usePinchGesture: handlers => { fixture.pinch = handlers; }, useRotationGesture: handlers => { fixture.twist = handlers; }, useTapGesture: handlers => { fixture.tap = handlers; }, useExclusiveGestures: () => ({}), useSimultaneousGestures: () => ({}) }));
 jest.doMock("@/design-system/ui", () => {
   const Button = props => { fixture.buttons.set(props.accessibilityLabel ?? props.label, props); return null; },
       IconButton = Button, Input = props => { fixture.input = props; return null; },
@@ -14,7 +19,13 @@ jest.doMock("@/design-system/ui", () => {
       Segments = ({options,onChange}) => { fixture.segments.set(options[0].key, onChange); return null; },
       useSelectionColors = () => ({}), useContentWidth = () => ({availableWidth:360,textWidth:360});
   return {
-    ButtonRow: RowGroup, ActionFooter: RowGroup, Dialog: ({children}) => children,
+    GalleryIcon: () => null, Screen: RowGroup,
+    ScreenModal: ({children, onRequestClose}) => { fixture.closeTool = onRequestClose; return children; },
+    KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; },
+    ButtonRow: RowGroup, ActionFooter: ({children, pinned}) => {
+      if (pinned) fixture.footer = children.props.children[1].props;
+      return children;
+    }, Dialog: ({children, visible}) => visible === false ? null : children,
     ChoiceRow: () => null,
     useKeyboardVisible: () => false,
     Button, IconButton, Input, RowGroup, Segments, useSelectionColors, useContentWidth };
@@ -22,7 +33,7 @@ jest.doMock("@/design-system/ui", () => {
 jest.doMock("@/features/photos/crop-preview", () => ({ usePhotoSize: () => ({dimensions: {width:1200,height:800}}), CropPreview: props => { fixture.previews.push(props); return null; } }));
 jest.doMock("@/render-photo-overlays", () => ({ photoOverlayAt: (layers, _, point) => layers.findLast(layer =>
       Math.hypot(layer.x - point.x, layer.y - point.y) < 0.06) }));
-jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), spacing: {}, radius: {}, typography: {} }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), spacing: { md: 16 }, radius: {}, typography: {} }));
 jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
 
 const { RoundPhotoEditor } = require('../src/features/rounds/round-photo-editor.tsx');
@@ -66,11 +77,14 @@ test('the collapsed photo opens the same editor as Edit photo', async () => {
 });
 
 test('the preview editor offers a secondary action to replace its photo', async () => {
-  await open();
-  const change = fixture.buttons.get('Change photo');
+  const redraw = await open();
+  await click('Change photo');
+  assert.ok(fixture.buttons.has('Take photo'));
+  const change = fixture.buttons.get('Choose photo');
   assert.equal(change.testID, 'draft-choose-photo');
   assert.equal(change.variant, 'secondary');
-  await click('Change photo');
+  await click('Choose photo');
+  redraw();
   assert.equal(fixture.photoChanges, 1);
 });
 
@@ -95,8 +109,8 @@ test('four quarter turns preserve the edited crop, tilt and thumbnail', async ()
 
 test('rotate and reset are independent undo steps', async () => {
   await open();
-  assert.ok(fixture.buttons.has('Take photo'));
   await click('More photo tools');
+  assert.equal(fixture.buttons.has('Take photo'), false);
   await click('Rotate photo 90°');
   assert.equal(fixture.committed.at(-1).frame.rotation, 90);
   await click('More photo tools');
@@ -112,12 +126,19 @@ test('tools return to the photo without a separate framing step', async () => {
   for (const tool of ['Draw on photo', 'Add text to photo']) {
     const start = fixture.buttons.get(tool);
     fixture.buttons.clear();
+    fixture.previews.length = 0;
+    fixture.footer = undefined;
     await act(async () => start.onPress());
+    assert.equal(fixture.footer.label, 'Done');
+    assert.equal(fixture.buttons.get('Cancel').onPress, fixture.closeTool);
+    assert.notEqual(fixture.footer.onPress, fixture.closeTool);
+    assert.equal(fixture.keyboardOffset, 24);
+    assert.equal(fixture.previews.length, 1);
     assert.ok(fixture.buttons.has('Done'));
     assert.equal(fixture.buttons.has('Change photo'), false);
     await click('Done');
     assert.equal(fixture.buttons.has('Done framing'), false);
-    assert.ok(fixture.buttons.has('Change photo'));
+    assert.ok(fixture.buttons.has('More photo tools'));
   }
 });
 
@@ -135,7 +156,7 @@ test('moving to the form preserves the caption and undo history when editing res
   assert.deepEqual(fixture.committed.at(-1).layers, []);
 });
 
-test('a drawing gesture previews one source-relative stroke in all three crops, commits once, and can be undone', async () => {
+test('drawing updates only the canvas, then Done restores both crops with the stroke and Undo history', async () => {
   const redraw = await open();
   await click('Draw on photo');
   await act(async () => fixture.segments.get('pen')('arrow'));
@@ -145,17 +166,25 @@ test('a drawing gesture previews one source-relative stroke in all three crops, 
     fixture.pan.onUpdate({ x: 160, y: 100 });
     redraw();
   });
-  const recent = fixture.previews.slice(-3);
-  assert.ok(recent.every(preview => preview.stroke?.tool === 'arrow' && preview.stroke.points.length === 2));
+  const recent = fixture.previews.at(-1);
+  assert.equal(recent.stroke.tool, 'arrow');
+  assert.equal(recent.stroke.points.length, 2);
+  assert.equal(fixture.footer.disabled, true);
   assert.deepEqual(fixture.committed, []);
   await act(async () => fixture.pan.onFinalize({ x: 180, y: 120, canceled: false }));
   assert.equal(redraw(), 0, 'the final stroke replaces the pending preview');
+  assert.deepEqual(fixture.committed, []);
+  assert.equal(fixture.footer.disabled, false);
+  fixture.previews.length = 0;
+  await click('Done');
   const saved = fixture.committed.at(-1);
   assert.equal(fixture.committed.length, 1);
   assert.ok(isPhotoInk(saved.frame.ink));
   assert.equal(saved.frame.ink.length, 1);
   assert.equal(saved.frame.zoom, frame.zoom);
   assert.deepEqual(fixture.interaction, [true, false]);
+  assert.deepEqual(fixture.previews.map(preview => preview.width), [360, 36, 66]);
+  assert.ok(fixture.previews.every(preview => preview.frame.ink === saved.frame.ink));
   await click('Undo photo edit');
   assert.deepEqual(fixture.committed.at(-1).frame, frame);
 });
@@ -191,16 +220,31 @@ test('caption changes save inline and a pinch, twist and drag manipulate the sel
   assert.deepEqual(fixture.interaction, [true, false]);
 });
 
-test('Undo appears when caption editing makes a change and reverts the entire edit', async () => {
+test('Back discards the whole uncommitted caption edit', async () => {
   await open();
   await click('Add text to photo');
   assert.equal(fixture.buttons.has('Undo photo edit'), false);
   await act(async () => fixture.input.onChangeText('One'));
-  assert.ok(fixture.buttons.has('Undo photo edit'));
-  await act(async () => fixture.input.onChangeText('One more'));
-  const undo = fixture.buttons.get('Undo photo edit');
-  fixture.buttons.clear();
-  await act(async () => undo.onPress());
-  assert.deepEqual(fixture.committed.at(-1).layers, []);
+  assert.deepEqual(fixture.committed, []);
+  await act(async () => fixture.closeTool());
+  assert.deepEqual(fixture.committed, []);
+  assert.deepEqual(fixture.previews.at(-1).overlays, []);
   assert.equal(fixture.buttons.has('Undo photo edit'), false);
+});
+
+test('the text tool scrolls the active caption above Done when the keyboard shrinks the viewport', async () => {
+  await open();
+  fixture.content = {};
+  await click('Add text to photo');
+  fixture.input.ref.current = {
+    isFocused: () => true,
+    measureLayout(relativeTo, done) {
+      assert.equal(relativeTo, fixture.content);
+      done(0, 435, 280, 48);
+    },
+  };
+  fixture.resize(712);
+  assert.equal(fixture.scrolled, undefined);
+  fixture.resize(424);
+  assert.deepEqual(fixture.scrolled, { y: 75, animated: true });
 });

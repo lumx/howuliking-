@@ -21,7 +21,7 @@ function NotificationPreferences() {
   const router = useRouter();
   const styles = useStyles();
   const {
-    preferences, saving, preferenceErrors, loadState, load, toggle, phone, phoneAction, phoneBusy,
+    preferences, saving, preferenceErrors, unconfirmed, loadState, load, toggle, phone, phoneAction, phoneBusy,
     changePhone, phoneError, openSettings, signedIn,
   } = useNotificationPreferences();
   const detail = {
@@ -42,12 +42,13 @@ function NotificationPreferences() {
         back={{ onPress: () => exitScreen(router, '/(tabs)/profile') }} />
       {banner ? <Notice message={banner} action={retry} /> : null}
       {loadState === 'checking' ? <Notice message="Checking whether your change was saved…" tone="info" /> : null}
-      <Text style={styles.intro}>The bell on Home shows friend requests, acceptances and round updates even when phone alerts are off.</Text>
-      <Text accessibilityRole="header" style={styles.section}>{phone.state === 'unavailable' ? 'This phone · Unavailable' : 'This phone'}</Text>
-      <ToggleRow label="Phone alerts" detail={phoneBusy ? 'Checking this phone…' : detail}
+      <Text style={styles.intro}>Tap the bell on Home to see updates even when alerts are off.</Text>
+      <Text accessibilityRole="header" style={styles.section}>This phone</Text>
+      {phone.state === 'unavailable' && !phoneBusy ? <Text style={styles.note}>{detail}</Text> :
+        <ToggleRow label="Phone alerts" detail={phoneBusy ? 'Checking this phone…' : detail}
         value={phoneAction?.value ?? (phone.state === 'on' || phone.state === 'enabling')} busy={phoneBusy}
         disabled={!phoneBusy && ['loading', 'unavailable', 'unknown', 'removing', 'blocked'].includes(phone.state)}
-        onChange={value => { void changePhone(value); }} style={styles.row} />
+        onChange={value => { void changePhone(value); }} style={styles.row} />}
       {!phoneBusy && ['enabling', 'removing', 'unknown'].includes(phone.state)
         ? <Button label="Retry" variant="secondary" disabled={phoneBusy} onPress={() => { void changePhone(); }} /> : null}
       {phone.state === 'unknown' ? <Button label="Turn off on this phone" disabled={phoneBusy}
@@ -55,15 +56,18 @@ function NotificationPreferences() {
       {phone.state === 'blocked' ? <Button label="Open phone settings" variant="secondary" disabled={phoneBusy} onPress={openSettings} /> : null}
       {phoneError ? <Notice message={phoneError} /> : null}
       <View style={styles.categoriesBreak}><Divider /></View>
-      <Text accessibilityRole="header" style={[styles.section, styles.categoriesHeading]}>Account preferences</Text>
-      <Text style={styles.note}>Applies to every phone with alerts turned on.</Text>
+      <Text accessibilityRole="header" style={[styles.section, styles.categoriesHeading]}>Alert categories</Text>
+      <Text style={styles.note}>These settings apply to all phones with alerts enabled.</Text>
       {preferences ? (
         <RowGroup>
           {choices.map(({ key, label, detail }) => (
             <View key={key}>
               {preferences[key] === undefined ? <Text style={styles.unavailableCategory}>{label}</Text> : (
-                <ToggleRow label={label} detail={detail} value={saving[key] ?? preferences[key]} busy={saving[key] !== undefined}
-                  disabled={loadState !== 'ready'} onChange={(value) => { void toggle(key, value); }} style={styles.row} />
+                <ToggleRow label={label}
+                  detail={unconfirmed.includes(key) ? `${detail}. Last confirmed: ${preferences[key] ? 'on' : 'off'}.` : detail}
+                  value={saving[key] ?? preferences[key]} busy={saving[key] !== undefined}
+                  disabled={loadState === 'loading' || loadState === 'load-error' || unconfirmed.includes(key)}
+                  onChange={(value) => { void toggle(key, value); }} style={styles.row} />
               )}
               {preferenceErrors[key] ? <Notice persistent message={preferenceErrors[key]} /> : null}
             </View>

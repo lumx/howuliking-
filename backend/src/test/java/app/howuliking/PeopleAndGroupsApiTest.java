@@ -220,16 +220,24 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
                 .andExpect(content().string(containsString("Install the app")))
                 .andExpect(content().string(not(containsString("linkcreator"))));
         http.perform(get("/v1/friend-links/{token}", token).with(as(friend)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value("linkcreator"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(host.toString()))
+                .andExpect(jsonPath("$.username").value("linkcreator"))
+                .andExpect(jsonPath("$.displayName").isString())
+                .andExpect(jsonPath("$.accepted").value(false));
         for (int retry = 0; retry < 2; retry++) {
             http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend)))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.username").value("linkcreator"));
         }
+        http.perform(get("/v1/friend-links/{token}", token).with(as(friend)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accepted").value(true));
         assertThat(jdbc.sql("select collection_enabled from friend_links where accepted_by=:friend")
                 .param("friend", friend).query(Boolean.class).single()).isFalse();
         http.perform(get("/v1/friend-links/{token}", token).with(as(other)))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.instance").value("/v1/friend-links"));
         http.perform(put("/v1/blocks/{id}", friend).with(as(host))).andExpect(status().isNoContent());
+        http.perform(get("/v1/friend-links/{token}", token).with(as(friend)))
+                .andExpect(status().isNotFound());
         http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend)))
                 .andExpect(status().isNotFound());
     }

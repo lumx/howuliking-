@@ -5,7 +5,7 @@ import { mountProvider } from './mount-provider';
 
 jest.doMock("@/design-system/icons/gallery-art", () => ({ SectionBanner: () => null, GalleryBack: props => { fixture.back = props; return null; }, PosterHalftone: () => null, Sticker: ({kind}) => { fixture.sticker = kind; return null; }, sectionFill: (section, main) => ({ friends: main ? '#FF8EB6' : '#FFD6E5', haptics: '#E4D9FA' })[section] }));
 jest.doMock("@/features/templates/template-art", () => ({ TemplateThumbnail: () => { fixture.thumbnail = true; return null; } }));
-jest.doMock("@/design-system/icons/gallery-icon", () => ({ GalleryIcon: () => null }));
+jest.doMock("@/design-system/icons/gallery-icon", () => ({ GalleryIcon: ({ name }) => { fixture.icons?.add(name); return null; } }));
 jest.doMock("@/design-system/primitives/star-score", () => ({ maxScore: 5, StarPicker: () => null }));
 jest.doMock("@/design-system/feedback/feedback", () => ({ FeedbackScope: ({ children }) => children, FeedbackMessage: () => null, Notice: () => null, useNoticeAnnouncement: () => {} }));
 jest.doMock("@/test-ids", () => ({ testIds: { home: { applyFilters: "apply" } } }));
@@ -349,8 +349,9 @@ test('an unranked template highlight shows its artwork without a medal', async (
   assert.equal(Object.assign({}, ...fixture.layouts.get('onLayout').style).backgroundColor, '#E4EFFA');
 });
 
-test('a personal template keeps separate preview and options targets at large text sizes', async () => {
+test('a personal template with options keeps separate targets without repeating the chevron', async () => {
   init(1.6);
+  fixture.icons = new Set();
   const presses = [];
   await mountProvider(TemplateHighlight, () => null, {
     template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · On this phone',
@@ -361,8 +362,11 @@ test('a personal template keeps separate preview and options targets at large te
   });
   const preview = fixture.buttons.get('Dinner, 3 questions, On this phone');
   const options = fixture.buttons.get('Options for Dinner');
+  assert.deepEqual([...fixture.icons], ['ellipsis-horizontal']);
+  fixture.icons.clear();
   await act(async () => fixture.layouts.get('onLayout').onLayout(layoutEvent({ width: 235 })));
   assert.equal(fixture.thumbnail, undefined);
+  assert.deepEqual([...fixture.icons], ['ellipsis-horizontal']);
   const style = Object.assign({}, ...options.style({ pressed: false }).filter(Boolean));
   assert.equal(style.width, 48);
   assert.equal(style.height, 48);
@@ -372,6 +376,29 @@ test('a personal template keeps separate preview and options targets at large te
   assert.deepEqual(presses, ['options']);
   await act(async () => preview.onPress());
   assert.deepEqual(presses, ['options', 'preview']);
+});
+
+test('a Discover highlight has separate preview and favourite targets at narrow widths', async () => {
+  init(1.6);
+  fixture.icons = new Set();
+  const presses = [];
+  const label = 'Dinner, 3 questions, No template ratings yet';
+  const favourite = 'Add Dinner to favourites';
+  const mounted = await mountProvider(TemplateHighlight, () => null, {
+    position: 2, template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · Unrated',
+    discovery: true, expanded: false, preview: {
+      label, onPress: () => presses.push('preview'),
+      trailingAction: createElement(IconButton, { label: favourite, icon: 'heart-outline', onPress: () => presses.push('favourite') }),
+    },
+  });
+  try {
+    await act(async () => fixture.layouts.get('onLayout').onLayout(layoutEvent({ width: 235 })));
+    assert.deepEqual([...fixture.buttons.keys()].sort(), [favourite, label]);
+    assert.deepEqual([...fixture.icons], ['heart-outline']);
+    await act(async () => fixture.buttons.get(label).onPress());
+    await act(async () => fixture.buttons.get(favourite).onPress());
+    assert.deepEqual(presses, ['preview', 'favourite']);
+  } finally { await mounted.close(); }
 });
 
 test('the options button uses a chevron and keeps distinct tap and long-press actions', async () => {

@@ -75,8 +75,12 @@ function cropInside(parent: PhotoRect, aspect: number, zoom: number, x: number, 
   };
 }
 
-export function homePosterCrop(detail: PhotoRect, posterWidth: number): PhotoRect {
-  return cropInside(detail, posterWidth / HOME_POSTER_HEIGHT, 1, 0.5, 0.5);
+export function homePosterHeight(height: number, fontScale: number) {
+  return Math.max(72, Math.min(HOME_POSTER_HEIGHT, Math.round(height / Math.max(1, fontScale) * 0.22)));
+}
+
+export function homePosterCrop(detail: PhotoRect, posterWidth: number, posterHeight = HOME_POSTER_HEIGHT): PhotoRect {
+  return cropInside(detail, posterWidth / posterHeight, 1, 0.5, 0.5);
 }
 
 /** Width, height and rectangles are measured in the rotated photo's coordinates. */

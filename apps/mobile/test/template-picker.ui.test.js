@@ -28,6 +28,7 @@ jest.doMock("react-native", () => {
   } };
   return { AppState, AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: { OS: 'android' }, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: (_, fn) => { fixture.back = fn; return { remove() { delete fixture.back; } }; } }, View, Pressable, Text, Share, FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }) => {
     fixture.items = data;
+    fixture.listHeader = ListHeaderComponent;
     return createElement(Fragment, null, ListHeaderComponent, fixture.renderFirst && data.length ? renderItem({ item: data[0] }) : null, ListFooterComponent);
   } };
 });
@@ -46,20 +47,23 @@ jest.doMock("@/features/templates/template-art", () => {
   return { TemplateCover, TemplateThumbnail };
 });
 jest.doMock("@/features/templates/listing-podium", () => ({ TemplateHighlight: props => { fixture.highlight = props; return null; } }));
-jest.doMock("@/features/templates/template-discovery", () => ({ DirectoryBrowser: () => null, publicTemplateUnavailable: () => false, ListingCard: props => { fixture.listing = props; return null; } }));
+jest.doMock("@/features/templates/template-discovery", () => ({ DirectoryBrowser: ({ header }) => { fixture.directoryHeader = header; return null; }, publicTemplateUnavailable: () => false, ListingCard: props => { fixture.listing = props; return null; } }));
 jest.doMock("@/features/templates/template-favourite", () => ({ OwnedTemplateFavourite: () => null }));
 jest.doMock("@/features/templates/template-tags", () => {
   const TagPicker = () => null, TemplateTags = TagPicker, templateTagLabel = id => id;
   return { TagPicker, TemplateTags, templateTagLabel };
 });
 jest.doMock("@/design-system/ui", () => {
-  const Screen = ({ children }) => children, ScrollScreen = ({ children, footer }) => require("react").createElement(require("react").Fragment, null, children, footer), KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
+  const PassThrough = ({ children }) => children;
+  const Screen = ({ children }) => { fixture.screenChildren = children; return children; };
+  const ScrollScreen = ({ children, footer }) => require("react").createElement(require("react").Fragment, null, children, footer);
+  const KeyboardLayout = PassThrough, FormSection = PassThrough, ActionFooter = PassThrough, RowGroup = PassThrough;
   const Notice = props => { if (props.message) { fixture.notice = props.message; fixture.recovery = props.action; } return null; }, Divider = () => null, ErrorState = Divider, FieldError = Divider, OptionsButton = Divider;
   return {
     GalleryIcon: () => null,
     ChoiceRow: props => { fixture.choices?.set(props.label, props); return null; },
     Dialog: ({ children, title, message, onClose }) => { fixture.dialog = { title, message, onClose }; return children; },
-    LoadingState: () => null, EmptyState: () => null, Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenToolbar: ({ actions, back }) => { fixture.toolbarBack = back; return actions ?? null; }, ScreenHeader: ({ actions, back }) => { fixture.toolbarBack = back; return actions ?? null; }, Segments: ({ onChange }) => { fixture.selectTab = onChange; return null; }, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
+    LoadingState: () => null, EmptyState: () => null, Screen, ScrollScreen, ScreenModal: PassThrough, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenToolbar: ({ actions, back }) => { fixture.toolbarBack = back; return actions ?? null; }, ScreenHeader: ({ actions, back }) => { fixture.toolbarBack = back; return actions ?? null; }, Segments: ({ onChange }) => { fixture.selectTab = onChange; return null; }, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
 });
 jest.doMock("@/features/rounds/question-editor", () => {
   const { createElement, Fragment } = require("react");
@@ -80,10 +84,61 @@ jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({})
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => ({ message: error.message, code: error.code }) }));
 jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => ({ templates: [] }) }));
 jest.doMock("@/use-focused-action-scope", () => ({ useFocusedActionScope: () => ({ capture: () => () => true }) }));
-jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), useColors: () => ({}), listRowInsets: {}, spacing: {}, typography: {} }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"),
+  ...jest.requireActual("@/design-system/tokens/spacing"), themedStyles: factory => () => factory({}), useColors: () => ({}), typography: {}, radius: {} }));
 
 const { default: Templates } = require('../app/templates.tsx');
 const { default: SharedTemplate } = require('../app/t/[id].tsx');
+
+test('the picker reserves room for tabs above the scrolling Templates banner', async () => {
+  const { Header, ScreenToolbar, Segments } = require('@/design-system/ui');
+  const { spacing } = require('@/design-system/tokens');
+  const fixture = globalThis.fixture = {
+    params: { picker: '1' }, buttons: new Map(), library: new Map(),
+    session: { user: { id: 'owner' }, sessionId: 'session' },
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    for (const tab of ['mine', 'discover', 'favourites', 'mine']) {
+      await act(async () => fixture.selectTab(tab));
+      const [tabBar] = fixture.screenChildren;
+      const [toolbar, tabs] = tabBar.props.children;
+      assert.equal(toolbar.type, ScreenToolbar);
+      assert.equal(tabs.props.style.flexDirection, 'row');
+      assert.equal(tabs.props.style.marginBottom, spacing.md);
+      assert.equal(tabs.props.children.type, Segments);
+      assert.equal(tabs.props.children.props.value, tab);
+      const header = tab === 'mine' ? fixture.listHeader.props.children[0] : fixture.directoryHeader;
+      assert.equal(header.type, Header);
+      assert.equal(header.props.title, 'Templates');
+    }
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('an empty picker hides search and guidance while an empty search keeps the query', async () => {
+  const { SearchField } = require('@/design-system/ui');
+  const item = { id: 'phone-dinner', phone: true, title: 'Dinner', questions: [{ id: 'q', prompt: 'Food?', position: 0 }] };
+  const fixture = globalThis.fixture = {
+    params: { picker: '1' }, buttons: new Map(), library: new Map(), text: [],
+    session: { user: { id: 'owner' }, sessionId: 'session' },
+  };
+  const screen = await mountProvider(Templates, () => {});
+  const search = () => fixture.listHeader.props.children.find(child => child?.type === SearchField && child.props.label === 'Search names or questions');
+  const guidance = 'Tap a template to preview its questions.';
+  try {
+    assert.equal(search(), undefined);
+    assert.equal(fixture.text.includes(guidance), false);
+    assert.ok(fixture.buttons.has('New template'));
+    fixture.library.set(item.id, item);
+    await act(async () => fixture.selectTab('favourites'));
+    await act(async () => fixture.selectTab('mine'));
+    assert.equal(search().props.label, 'Search names or questions');
+    assert.ok(fixture.text.includes(guidance));
+    await act(async () => search().props.onChangeText('Unknown'));
+    assert.equal(fixture.items.length, 0);
+    assert.equal(search().props.value, 'Unknown');
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
 
 test('opening the picker waits for the transition and switching tabs cancels the phone library read', async () => {
   const phoneReads = [];
@@ -206,6 +261,7 @@ test('Discover rejection keeps the template open for editing without changing vi
   };
   const screen = await mountProvider(Templates, () => {});
   try {
+    await act(async () => fixture.buttons.get('Template visibility').onPress());
     await act(async () => fixture.choices.get('Public in Discover').onPress());
     await act(async () => fixture.fields.get('Short description').onChangeText('Fixture description'));
     await act(async () => fixture.buttons.get('Publish to Discover').onPress());
@@ -255,8 +311,8 @@ test('the toolbar selects personal templates and ignores starters from older ser
   const screen = await mountProvider(Templates, () => {});
   try {
     assert.deepEqual(fixture.items, [personal]);
-    await act(async () => fixture.buttons.get('Select').onPress());
-    assert.equal(fixture.buttons.get('Delete selected (0)').disabled, true);
+    await act(async () => fixture.buttons.get('Select to delete').onPress());
+    assert.equal(fixture.buttons.get('Delete selected').disabled, true);
     assert.deepEqual(fixture.items, [personal]);
   } finally { await screen.close(); delete globalThis.fixture; }
 });
@@ -311,12 +367,12 @@ test('selecting a synced copy only removes it from the phone and keeps the onlin
   };
   const screen = await mountProvider(Templates, () => {});
   try {
-    await act(async () => fixture.buttons.get('Select').onPress());
+    await act(async () => fixture.buttons.get('Select to delete').onPress());
     await act(async () => fixture.choices.get('Weekend').onPress());
-    await act(async () => fixture.buttons.get('Remove phone copy (1)').onPress());
+    await act(async () => fixture.buttons.get('Remove 1 phone copy').onPress());
     assert.equal(fixture.dialog.title, 'Remove 1 phone copy?');
     assert.match(fixture.dialog.message, /private online copy will stay/);
-    await act(async () => fixture.buttons.get('Remove phone copy').onPress());
+    await act(async () => fixture.buttons.get('Remove 1 phone copy').onPress());
     assert.equal(fixture.library.size, 0);
     assert.deepEqual(fixture.items, [online]);
     assert.match(fixture.notice, /Phone copy removed/);
@@ -333,6 +389,10 @@ test('template exit guards distinguish unchanged, cancelled and discarded edits'
   try {
     await tap('New template');
     assert.equal(fixture.prevent, undefined);
+    assert.equal(fixture.choices.size, 0);
+    assert.equal(fixture.fields.has('Short description'), false);
+    assert.equal(fixture.buttons.get('Template visibility').accessibilityLabel, 'Template visibility, On this phone');
+    await tap('Template visibility');
     assert.equal(fixture.choices.get('On this phone').checked, true);
     assert.ok(fixture.choices.get('Public in Discover').detail);
     await act(async () => fixture.toolbarBack.onPress());
@@ -345,6 +405,7 @@ test('template exit guards distinguish unchanged, cancelled and discarded edits'
     assert.equal(fixture.fields.get('Template name').value, 'Dinner');
     await act(async () => fixture.fields.get('Template name').onChangeText(''));
     assert.equal(fixture.prevent, undefined);
+    await tap('Template visibility');
     await act(async () => fixture.choices.get('Public in Discover').onPress());
     let resumed = 0;
     await act(async () => fixture.prevent({ repeat: () => resumed++ }));
@@ -389,6 +450,7 @@ test('unsaved edits survive restart, stay with their owner, and disappear after 
     await tap('New template');
     assert.equal(journal.size, 0);
     await act(async () => fixture.fields.get('Template name').onChangeText('Dinner'));
+    await tap('Template visibility');
     await act(async () => fixture.choices.get('Public in Discover').onPress());
     await act(async () => fixture.fields.get('Short description').onChangeText('A long dinner'));
     await screen.close();
@@ -397,6 +459,7 @@ test('unsaved edits survive restart, stay with their owner, and disappear after 
     await screen.close();
     screen = await open();
     await tap('Resume draft · Dinner');
+    await tap('Template visibility');
     assert.equal(fixture.choices.get('Public in Discover').checked, true);
     assert.equal(fixture.fields.get('Short description').value, 'A long dinner');
     await act(async () => fixture.back());
@@ -449,6 +512,7 @@ test('retrying a failed local backup keeps edits private until the user explicit
   };
   const screen = await mountProvider(Templates, () => {});
   try {
+    await act(async () => fixture.buttons.get('Template visibility').onPress());
     await act(async () => fixture.choices.get('Private online').onPress());
     await act(async () => fixture.fields.get('Template name').onChangeText('Party edits'));
     write.mockImplementationOnce(() => { throw new Error('Storage unavailable'); });

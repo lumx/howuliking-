@@ -106,7 +106,9 @@ export function IdentityPoster() {
 
 export function Wordmark({ onPoster = false }: { onPoster?: boolean }) {
   const styles = useWordmarkStyles();
-  return <View accessible accessibilityRole="header" accessibilityLabel="how u liking?" style={styles.row}>
+  const { fontScale } = useWindowDimensions();
+  // Android can reuse the previous text measurements after a live font change.
+  return <View key={fontScale} accessible accessibilityRole="header" accessibilityLabel="how u liking?" style={styles.row}>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.35}
       style={[styles.word, onPoster && styles.posterWord]}>how u liking</Text>
     <View style={[styles.tile, onPoster && styles.posterTile]}>

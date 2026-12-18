@@ -5,11 +5,9 @@ import { Button } from '@/design-system/ui';
 import { invitations } from './model';
 import { type RoundDetailState } from './use-round-detail';
 
-export function RoundOptions({ state, round, canShareLink, shareInviteLink, openReport }: {
+export function RoundOptions({ state, round, openReport }: {
   state: RoundDetailState;
   round: NonNullable<RoundDetailState['round']>;
-  canShareLink: boolean;
-  shareInviteLink: () => void;
   openReport: (target: 'report') => void;
 }) {
   const {
@@ -26,10 +24,6 @@ export function RoundOptions({ state, round, canShareLink, shareInviteLink, open
         setInviteMessage('');
         setInviting(true);
       }} />}
-    {canShareLink && <Button label="Share round link" variant="secondary" onPress={() => {
-      setDialog(undefined);
-      shareInviteLink();
-    }} />}
     {!closed && sessionId && round.remindedCount === 0 && <Button label="Remind friends to vote" variant="secondary"
       onPress={() => setDialog({
         label: 'Send reminder',

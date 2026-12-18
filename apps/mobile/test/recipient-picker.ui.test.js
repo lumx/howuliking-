@@ -6,19 +6,19 @@ import { mountProvider } from './mount-provider';
 jest.doMock("expo-router", () => ({ useFocusEffect: () => {}, useRouter: () => ({}) }));
 jest.doMock("react-native", () => {
   const { createElement, Fragment } = require("react");
-  return { AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: {}, Text: props => {
+  return { View: ({children}) => children, AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: {}, Text: props => {
       fixture.count = props;
       return null;
-    }, SectionList: ({ sections, renderItem, ItemSeparatorComponent }) => {
+    }, SectionList: ({ sections, renderItem, ItemSeparatorComponent, ListHeaderComponent }) => {
       fixture.usesItemSeparator = Boolean(ItemSeparatorComponent);
-      return createElement(Fragment, null,
+      return createElement(Fragment, null, ListHeaderComponent,
         sections.flatMap(({ data }) => data.map(item => createElement(Fragment, { key: item.id }, renderItem({ item })))));
     } };
 });
 jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => null }));
 jest.doMock("@/design-system/ui", () => ({
     ChoiceRow: props => { fixture.rows.set(props.label, props); return null; },
-    Button: () => null, Divider: () => null, SearchEmpty: () => null, SearchField: () => null }));
+    Button: props => { fixture.individual = props; return null; }, Divider: () => null, SearchEmpty: () => null, SearchField: () => null }));
 jest.doMock("@/api", () => ({ api: {} }));
 jest.doMock("@/use-directory", () => ({ useDirectory: kind => ({ items: kind === "groups" ? fixture.groups : fixture.friends ?? [] }), PageControls: () => null }));
 jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session" }), useData: () => ({}) }));
@@ -28,11 +28,11 @@ const { AudienceCount, RecipientPicker } = require('../src/features/rounds/recip
 
 test('the audience count shows available room whenever it is known', async () => {
   const cases = [
-    [1, 100, 'Private · 1 selected'],
-    [4, 5, 'Private · 4 selected · Room for 1 more'],
-    [5, 5, 'Private · 5 selected · Audience limit reached'],
-    [2, undefined, 'Private · 2 selected'],
-    [2, 1, 'Private · 2 selected'],
+    [1, 100, '1 selected'],
+    [4, 5, '4 selected · Room for 1 more'],
+    [5, 5, '5 selected · Invite limit reached'],
+    [2, undefined, '2 selected'],
+    [2, 1, '2 selected'],
   ];
   const fixture = globalThis.fixture = {};
   try {
@@ -79,16 +79,19 @@ test('confirmed group members are marked without adding individual selections', 
   };
   function Draft() {
     const [groupIds, setGroupIds] = useState(['group']);
-    return createElement(RecipientPicker, { friendIds: ['b'], groupIds, setGroupIds, audience: fixture.friends });
+    const [reviewing, setReviewing] = useState(false);
+    return createElement(RecipientPicker, { reviewing, onReview: () => setReviewing(true), disabled: false, friendIds: ['b'], groupIds, setGroupIds, chooseIndividually: ids => { fixture.ids = ids; }, audience: fixture.friends });
   }
   const page = await mountProvider(Draft, () => {});
   try {
     assert.equal(fixture.rows.get('Alex').checked, true);
-    assert.equal(fixture.rows.get('Alex').disabled, true);
-    assert.match(fixture.rows.get('Alex').detail, /Included via group/);
-    assert.equal(fixture.rows.get('Bo').disabled, false);
+    assert.equal(fixture.rows.get('Alex').disabled, false);
+    assert.match(fixture.rows.get('Alex').detail, /Crew/);
+    await act(async () => fixture.rows.get('Alex').onPress());
+    assert.equal(fixture.ids, undefined);
+    await act(async () => fixture.rows.get('Alex').onPress());
+    assert.deepEqual(fixture.ids, ['b']);
     await act(async () => fixture.rows.get('Crew').onPress());
-    assert.equal(fixture.rows.get('Alex').checked, false);
     assert.equal(fixture.rows.get('Bo').checked, true);
   } finally {
     await page.close();

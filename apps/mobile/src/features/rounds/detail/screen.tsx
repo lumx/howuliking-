@@ -1,7 +1,7 @@
-import { useCallback } from 'react';
+import { useCallback, useRef, type ComponentRef } from 'react';
 import { offlineMessage } from '@/load-feedback';
 import { nativeNotificationVisits } from '@/push-open';
-import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
 import { roundRouteId } from '@/features/rounds/round-access';
 import { roundNotificationParams, roundReturnPath } from '@/auth-return';
@@ -11,7 +11,7 @@ import { SubmittedBallots } from '@/features/voting/submitted-ballots';
 import { RatingScoreboard, RatingSummary, RoundBallot, RoundHighlight } from '@/features/voting/round-ratings';
 import { AllVotesSticker } from '@/features/voting/all-votes-sticker';
 import { RoundUnavailable } from '@/features/rounds/round-unavailable';
-import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScreenToolbar, ScrollScreen } from '@/design-system/ui';
+import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScreenToolbar, ScrollScreen, useFooterLayout } from '@/design-system/ui';
 import { SafetyReportDialog } from '@/features/moderation/safety-report-dialog';
 import { useData, useSession } from '@/state';
 import { testIds } from '@/test-ids';
@@ -77,6 +77,13 @@ function RoundDetail(props: RoundDetailProps) {
     canVote, canEditReview, denyAccess, retry, run,
   } = state;
   const openPhoto = useCallback(() => setDialog('photo'), [setDialog]);
+  const { measureViewport, measureFooter, scrollFooter } = useFooterLayout();
+  const content = useRef<ComponentRef<typeof View>>(null);
+  const anchors = useRef(new Map<string, ComponentRef<typeof Text>>());
+  const register = useCallback((key: string, node: ComponentRef<typeof Text> | null) => {
+    if (node) anchors.current.set(key, node);
+    else anchors.current.delete(key);
+  }, []);
   const reporting = dialog === 'report' || dialog === 'reportPhoto';
 
   if (unavailable) return <RoundUnavailable fromNotification={fromNotification} />;
@@ -121,112 +128,141 @@ function RoundDetail(props: RoundDetailProps) {
     : singleQuestion ? 'Submit rating' : 'Submit ratings';
   const showInviteDialog = isHost && (!closed || Boolean(inviteAttempt)) && inviting;
 
+  function revealMissing() {
+    setShowRatingErrors(true);
+    const missing = round?.questions.find(question => scores[question.id] === undefined);
+    if (!missing) return;
+    requestAnimationFrame(() => {
+      const node = anchors.current.get(missing.id);
+      if (!node || !content.current) return;
+      node.measureLayout(content.current, (_x, y) => {
+        list.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
+      });
+    });
+  }
+
+  const footer = canVote ? (
+    <View onLayout={measureFooter}>
+      <ActionFooter pinned={!scrollFooter}>
+        {ballotReadFailed ? <Notice message="Couldn’t check for a saved submission on this device."
+          action={{ label: 'Check saved submission', onPress: retry, disabled: busy }} /> : null}
+        {submissionPending ? <Notice persistent tone="info" message={resubmitReady
+          ? 'You can submit the same ratings again.' : unknownSubmission} /> : null}
+        {showSubmit && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
+        {showSubmit ? <Text style={styles.disclosure}><Text style={styles.host}>{hostName}</Text> can see your name and {singleQuestion ? 'rating' : 'scores'}.</Text>
+          : <Text style={styles.progress}>{round.questions.length - unanswered} of {round.questions.length} rated</Text>}
+        <Button label={showSubmit ? submitLabel : answered ? 'Review ratings' : 'Next unanswered question'} variant={!reviewing && !answered ? 'secondary' : 'primary'}
+          testID={showSubmit ? testIds.ballot.submit : testIds.ballot.review}
+          onPress={showSubmit ? checkingSubmission ? checkSubmission : submit : () => {
+            if (!answered) { revealMissing(); return; }
+            setShowRatingErrors(false);
+            reviewBallot(true);
+          }}
+          disabled={busy || (showSubmit && (writeRetryAt !== undefined || ballotReadFailed || (!submissionPending && !answered)))} busy={busy && showSubmit} />
+        {reviewing && !submissionPending ? <Button label="Edit ratings" testID={testIds.ballot.edit}
+          variant="secondary" onPress={() => reviewBallot(false)} disabled={busy} /> : null}
+      </ActionFooter>
+    </View>
+  ) : null;
+
   return (
     <Screen accent={canSeeResults ? 'results' : 'round'}>
       <KeyboardLayout>
-        <ScrollView ref={list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <View style={!canSeeResults && styles.roundIntro}>
-            <ScreenToolbar back={{ onPress: () => {
-              if (canEditReview) reviewBallot(false);
-              else exitScreen(router);
-            } }} actions={demo ? undefined : <>
-              {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
-                disabled={busy} onPress={() => openReport('report')} />}
-              {canShareLink && <IconButton label="Share round link" icon="share-outline" onPress={shareInviteLink} />}
-              <OptionsButton label="Round options" onPress={() => setDialog('menu')} disabled={busy} />
-            </>} />
-            {canSeeResults && <Header banner="results" title={isHost ? 'Host results' : 'Round results'} />}
-            {canShareLink && <Notice transient message={shareError} />}
-            {canVote ? <View style={styles.ballotIntro}>
-              <Text ref={ballotHeading} accessible accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>
-                {reviewing ? 'Review your ratings' : round.title}
-              </Text>
-              <View style={showPoster ? styles.posterContext : styles.ballotContext}>
-                <RoundPhoto assetId={round.assetId} sessionId={sessionId} demoPhoto={showPoster ? demoPhoto : demoThumbnail} compact={!showPoster} onOpen={openPhoto} />
-                <View style={!showPoster && styles.contextText}>
-                  <Text style={styles.deadline}>
-                    {reviewing ? `${round.title} · ` : ''}Hosted by <Text style={styles.host}>{hostName}</Text>
-                    {showPoster ? ` · ${deadline}` : ''}
+        <View style={styles.viewport} onLayout={measureViewport}>
+          <ScrollView ref={list} keyboardShouldPersistTaps="handled">
+            <View ref={content} collapsable={false} style={styles.content}>
+              <View style={!canSeeResults && styles.roundIntro}>
+                <ScreenToolbar back={{ onPress: () => {
+                  if (canEditReview) reviewBallot(false);
+                  else exitScreen(router);
+                } }} actions={demo ? undefined : <>
+                  {!isHost && !canVote && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
+                    disabled={busy} onPress={() => openReport('report')} />}
+                  {canShareLink && <IconButton label="Share round link" icon="share-outline" onPress={shareInviteLink} />}
+                  {(isHost || canVote) && <OptionsButton label="Round options" onPress={() => setDialog('menu')} disabled={busy} />}
+                </>} />
+                {canSeeResults && <Header banner="results" title={isHost ? 'Host results' : 'Round results'} />}
+                {canShareLink && <Notice transient message={shareError} />}
+                {canVote ? <View style={styles.ballotIntro}>
+                  <Text ref={ballotHeading} accessible accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>
+                    {reviewing ? 'Review your ratings' : round.title}
                   </Text>
-                  {!reviewing && !showPoster && <Text style={styles.deadline}>{deadline}</Text>}
-                </View>
-              </View>
-            </View> : missedVoting ? <Header banner="round" title="Voting ended" /> : (
-              <View style={styles.receipt}>
-                <View style={compactResult ? styles.ballotContext : styles.ballotIntro}>
-                  <View style={styles.resultPhoto}>
-                    <RoundPhoto assetId={round.assetId} sessionId={sessionId} compact={compactResult} demoPhoto={compactResult ? demoThumbnail : demoPhoto} onOpen={openPhoto} />
-                    {isHost && allVotesIn(summary) ? <AllVotesSticker celebrate={celebrate} onPulse={clearCelebration} /> : null}
+                  <View style={showPoster ? styles.posterContext : styles.ballotContext}>
+                    <RoundPhoto assetId={round.assetId} sessionId={sessionId} demoPhoto={showPoster ? demoPhoto : demoThumbnail} compact={!showPoster} onOpen={openPhoto} />
+                    <View style={!showPoster && styles.contextText}>
+                      <Text style={styles.deadline}>
+                        {reviewing ? `${round.title} · ` : ''}Hosted by <Text style={styles.host}>{hostName}</Text>
+                        {showPoster ? ` · ${deadline}` : ''}
+                      </Text>
+                      {!reviewing && !showPoster && <Text style={styles.deadline}>{deadline}</Text>}
+                    </View>
                   </View>
-                  <View style={[styles.metadata, compactResult && styles.contextText]}>
-                    <Text style={styles.byline}>{isHost ? 'Hosted by you' : `Hosted by ${hostName}`}</Text>
-                    <Text accessibilityRole="header" dynamicTypeRamp="title1" style={styles.occasion}>{round.title}</Text>
-                    <Text style={styles.deadline}>{deadline}</Text>
+                </View> : missedVoting ? <Header banner="round" title="Voting ended" /> : (
+                  <View style={styles.receipt}>
+                    <View style={compactResult ? styles.ballotContext : styles.ballotIntro}>
+                      <View style={styles.resultPhoto}>
+                        <RoundPhoto assetId={round.assetId} sessionId={sessionId} compact={compactResult} demoPhoto={compactResult ? demoThumbnail : demoPhoto} onOpen={openPhoto} />
+                        {isHost && allVotesIn(summary) ? <AllVotesSticker celebrate={celebrate} onPulse={clearCelebration} /> : null}
+                      </View>
+                      <View style={[styles.metadata, compactResult && styles.contextText]}>
+                        <Text style={styles.byline}>{isHost ? 'Hosted by you' : `Hosted by ${hostName}`}</Text>
+                        <Text accessibilityRole="header" dynamicTypeRamp="title1" style={styles.occasion}>{round.title}</Text>
+                        <Text style={styles.deadline}>{deadline}</Text>
+                      </View>
+                    </View>
+                    {summary ? <RatingScoreboard summary={summary} isHost={isHost} closed={closed} /> : null}
+                    {isHost && summary && summary.votedCount > 0 ? (
+                      <Button label="See individual ratings" variant="secondary"
+                        onPress={() => { setShowBallots(true); requestBallotsRef.current?.(true); }} />
+                    ) : null}
+                    {isHost && summary && (closed || allVotesIn(summary))
+                      ? <RoundHighlight questions={round.questions} summary={summary} /> : null}
                   </View>
-                </View>
-                {summary ? <RatingScoreboard summary={summary} isHost={isHost} closed={closed} /> : null}
-                {isHost && summary && summary.votedCount > 0 ? (
-                  <Button label="View ballots" variant="secondary"
-                    onPress={() => { setShowBallots(true); requestBallotsRef.current?.(true); }} />
-                ) : null}
-                {isHost && summary && (closed || allVotesIn(summary))
-                  ? <RoundHighlight questions={round.questions} summary={summary} /> : null}
+                )}
               </View>
-            )}
-          </View>
-          {round.voted && !summary ? <Notice message="Your ratings are saved." tone="success" persistent /> : null}
-          {error && !showBallots && !(canVote && submissionPending) ? (isHost && !summary
-            ? <ErrorState message={offline ? offlineMessage('results') : 'Couldn’t load results.'}
-                action={{ label: 'Try again', onPress: () => reloadResultsRef.current?.() }} />
-            : <Notice message={offline ? 'You’re offline. This round may be out of date.' : 'This round may be out of date.'}
-                tone="info" action={{ label: 'Try again', onPress: canSeeResults ? () => reloadResultsRef.current?.() : retry }} />) : null}
-          {!showInviteDialog && !(canVote && showSubmit) && !missedVoting && !reporting && actionError
-            ? <Notice message={actionError} /> : null}
-          {reportSent ? <Notice message="Report sent." tone="success" /> : null}
-          {inviteMessage ? <Notice message={inviteMessage} tone="success" /> : null}
-          {missedVoting
-            ? <View style={styles.ballotBody}>
-                <Text style={styles.note}>This round closed before you voted.</Text>
-                <Button label="Back to Home" onPress={() => router.dismissTo('/(tabs)')} />
+              {round.voted && !summary ? <Notice message="Your ratings are saved." tone="success" persistent /> : null}
+              {error && !showBallots && !(canVote && submissionPending) ? (isHost && !summary
+                ? <ErrorState message={offline ? offlineMessage('results') : 'Couldn’t load results.'}
+                    action={{ label: 'Try again', onPress: () => reloadResultsRef.current?.() }} />
+                : <Notice message={offline ? 'You’re offline. This round may be out of date.' : 'This round may be out of date.'}
+                    tone="info" action={{ label: 'Try again', onPress: canSeeResults ? () => reloadResultsRef.current?.() : retry }} />) : null}
+              {!showInviteDialog && !(canVote && showSubmit) && !missedVoting && !reporting && actionError
+                ? <Notice message={actionError} /> : null}
+              {reportSent ? <Notice message="Report sent." tone="success" /> : null}
+              {inviteMessage ? <Notice message={inviteMessage} tone="success" /> : null}
+              {missedVoting
+                ? <View style={styles.ballotBody}>
+                    <View style={styles.ballotContext}>
+                      <RoundPhoto assetId={round.assetId} sessionId={sessionId} compact demoPhoto={demoThumbnail} onOpen={openPhoto} />
+                      <View style={styles.contextText}>
+                        <Text style={styles.occasion}>{round.title}</Text>
+                        <Text style={styles.deadline}>Hosted by {hostName}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.note}>This round closed before you voted.</Text>
+                    <Button label="Back to Home" onPress={() => router.dismissTo('/(tabs)')} />
+                  </View> : null}
+              {canSeeResults && (summary || ownBallot) ? (
+                <RatingSummary questions={round.questions} summary={summary}
+                  ownBallot={ownBallot}
+                  hostName={hostName} isHost={isHost} closed={closed} />
+              ) : null}
+              {canSeeResults && !summary && !error ? <LoadingState message="Loading results…" /> : null}
+              {canVote ? <View style={styles.ballotBody} onLayout={() => { if (!busy && !reviewing) ballotOutcome(false); }}>
+                <Divider />
+                {!showSubmit && <Text style={styles.deadline}>{hostName} can see your name and scores.</Text>}
+                <RoundBallot register={register} showErrors={showRatingErrors} questions={round.questions} scores={scores} reviewing={reviewing || submissionPending} disabled={busy} onScore={selectScore} />
               </View> : null}
-          {canSeeResults && (summary || ownBallot) ? (
-            <RatingSummary questions={round.questions} summary={summary}
-              ownBallot={ownBallot}
-              hostName={hostName} isHost={isHost} closed={closed} />
-          ) : null}
-          {canSeeResults && !summary && !error ? <LoadingState message="Loading results…" /> : null}
-          {canVote ? <View style={styles.ballotBody} onLayout={() => { if (!busy && !reviewing) ballotOutcome(false); }}>
-            <Divider />
-            <RoundBallot questions={round.questions} scores={scores} reviewing={reviewing || submissionPending} disabled={busy} onScore={selectScore} />
-          </View> : null}
-          {canVote ? (
-            <ActionFooter>
-              {ballotReadFailed ? <Notice message="Couldn’t check for a saved submission on this device."
-                action={{ label: 'Check saved submission', onPress: retry, disabled: busy }} /> : null}
-              {submissionPending ? <Notice persistent tone="info" message={resubmitReady
-                ? 'You can submit the same ratings again.' : unknownSubmission} /> : null}
-              {showSubmit && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
-              {showRatingErrors && !reviewing && !answered && <FieldError
-                message={unanswered <= 1 ? 'Rate the remaining question.' : `Rate the remaining ${unanswered} questions.`} />}
-              {showSubmit ? <Text style={styles.disclosure}><Text style={styles.host}>{hostName}</Text> can see your name and {singleQuestion ? 'rating' : 'scores'}.</Text>
-                : <Text style={styles.progress}>{round.questions.length - unanswered} of {round.questions.length} rated</Text>}
-              <Button label={showSubmit ? submitLabel : 'Review ratings'} variant={!reviewing && !answered ? 'secondary' : 'primary'}
-                testID={showSubmit ? testIds.ballot.submit : testIds.ballot.review}
-                onPress={showSubmit ? checkingSubmission ? checkSubmission : submit : () => {
-                  if (!answered) { setShowRatingErrors(true); return; }
-                  setShowRatingErrors(false);
-                  reviewBallot(true);
-                }}
-                disabled={busy || (showSubmit && (writeRetryAt !== undefined || ballotReadFailed || (!submissionPending && !answered)))} busy={busy && showSubmit} />
-              {reviewing && !submissionPending ? <Button label="Edit ratings" testID={testIds.ballot.edit}
-                variant="secondary" onPress={() => reviewBallot(false)} disabled={busy} /> : null}
-            </ActionFooter>
-          ) : round.voted && !isHost ? (
-            <ActionFooter>
-              <Button label="Start your own round" variant="secondary" onPress={() => router.push('/new-round')} />
-            </ActionFooter>
-          ) : null}
-        </ScrollView>
+              {canVote ? (scrollFooter && footer) : round.voted && !isHost ? (
+                <ActionFooter>
+                  <Button label="Start your own round" variant="secondary" onPress={() => router.push('/new-round')} />
+                </ActionFooter>
+              ) : null}
+            </View>
+          </ScrollView>
+          {!scrollFooter && footer}
+        </View>
       </KeyboardLayout>
       {showBallots && isHost && <SubmittedBallots round={round} ballots={ballots} error={ballotsError || error}
         onRetry={() => requestBallotsRef.current?.(true)} onClose={() => {
@@ -243,8 +279,7 @@ function RoundDetail(props: RoundDetailProps) {
         {dialog === 'photo' ? <>
           <RoundPhoto assetId={round.assetId} sessionId={sessionId} demoPhoto={demoPhoto} />
           {!demo && !isHost && <Button label="Report this photo" variant="secondary" onPress={() => openReport('reportPhoto')} />}
-        </> : dialog === 'menu' ? <RoundOptions state={state} round={round} canShareLink={canShareLink}
-          shareInviteLink={shareInviteLink} openReport={openReport} /> : <>
+        </> : dialog === 'menu' ? <RoundOptions state={state} round={round} openReport={openReport} /> : <>
           <Text style={styles.note}>{dialog.message}</Text>
           <Button label={dialog.label} variant={dialog.variant ?? "danger"}
             disabled={Boolean(dialog.reminder) && writeRetryAt !== undefined} onPress={() => {

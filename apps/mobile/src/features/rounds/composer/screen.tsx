@@ -1,7 +1,6 @@
-import { useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { Redirect } from 'expo-router';
-import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, FieldError, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading } from '@/design-system/ui';
+import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading } from '@/design-system/ui';
 import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
 import { DoneButton, exitScreen } from '@/features/navigation/done-button';
 import { QuestionEditor } from '@/features/rounds/question-editor';
@@ -34,12 +33,11 @@ export default function NewRound() {
 function RoundComposer({ accountId }: { accountId: string }) {
   const styles = useStyles();
   const state = useRoundComposer(accountId);
-  const [editingPhoto, setEditingPhoto] = useState(false);
   const {
     router, selection, sessionId, demoMode, background, draft,
     choosingAudience, setChoosingAudience, audienceFooterLayout, showMomentErrors,
-    deadlineError, setDeadlineError, showQuestionErrors, showAudienceError,
-    setShowAudienceError, editor, titleField, captionField, audience, audienceState,
+    deadlineError, setDeadlineError, showQuestionErrors, reviewingFriends,
+    setReviewingFriends, editor, titleField, audience, audienceState,
     audienceIssue, remaining, checkAudience, loadFailed, retryLoad, retrySave,
     saveFailed, stage, sendError, sent, observedUpload, photoError, setPhotoError,
     unsavedPhoto, photoEditor, collapsePhoto, photoGesturing, setPhotoGesturing,
@@ -116,13 +114,13 @@ function RoundComposer({ accountId }: { accountId: string }) {
             <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
             {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
             {templateStatus}
-            <Button label="Use a template" icon="documents-outline" variant="secondary" disabled={busy} onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />
+            <Button label="Use template" compact variant="ghost" disabled={busy} onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />
           </View>
         </>}
         footer={<>
           {canPreview
             ? <Button label="Preview and send" disabled={busy} onPress={() => finishEditingQuestions('send')} />
-            : <Button label="Back to moment" disabled={busy} onPress={() => finishEditingQuestions('moment')} />}
+            : <Button label="Back to round details" disabled={busy} onPress={() => finishEditingQuestions('moment')} />}
           {canPreview && returnFromQuestions.current === 'moment' && <Button label="Back to round details"
             variant="ghost" disabled={busy} onPress={() => finishEditingQuestions('moment')} />}
           <Button label="Save as template" variant="secondary" disabled={busy || !sessionId} onPress={editAsTemplate} />
@@ -132,13 +130,13 @@ function RoundComposer({ accountId }: { accountId: string }) {
     </Screen>;
   }
 
-  const sendLabel = draft.publishPending ? 'Check delivery' : draft.audienceReviewRequired ? 'Review audience'
-    : hasRecipients ? 'Review recipients' : 'Choose friends';
+  const sendLabel = draft.publishPending ? 'Check delivery' : draft.audienceReviewRequired ? 'Review friends'
+    : hasRecipients ? 'Review friends' : 'Choose friends';
   const sendFromPreview = () => {
     if (draft.publishPending) void publish();
     else if (validateMoment()) openAudience();
   };
-  const audienceDetail = !audience ? 'Audience unverified'
+  const audienceDetail = !audience ? 'Friends not confirmed'
     : hasRecipients ? `${audience.length} ${audience.length === 1 ? 'friend' : 'friends'} selected`
       : 'No friends selected';
   const canReplacePhoto = (retryPhotoSave || (retryUpload && !replacePhoto)) && !draft.publishPending && !busy;
@@ -147,7 +145,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
     : { label: 'Choose a replacement photo', testID: testIds.draft.choosePhoto, onPress: () => pickPhoto(false) };
   const footer = step === 'send' ? <RoundSendFooter
     audience={draft.publishPending
-      ? <Button label="View audience" icon="lock-closed-outline" variant="ghost" disabled={busy} onPress={() => openAudience()} />
+      ? <Button label="View selected friends" icon="lock-closed-outline" variant="ghost" disabled={busy} onPress={() => openAudience()} />
       : <Text style={styles.caption}>Private · {audienceDetail}</Text>}
     action={draft.textRejected ? { label: 'Edit title or questions', testID: testIds.draft.editMoment, onPress: () => update({ step: 'moment' }) }
       : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: sendFromPreview }}
@@ -165,7 +163,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   if (step === 'moment' && !choosingAudience) return (
     <Screen accent="newRound" mainAccent>
       <QuestionEditor ref={editor} showErrors={showQuestionErrors} draft={draft} disabled={busy} scrollEnabled={!photoGesturing} onChange={update}
-        pinFooter selectStarter={draft.untouchedStarter} headerInputRefs={[titleField, captionField]} onQuestionFocus={collapsePhoto}
+        pinFooter selectStarter={draft.untouchedStarter} headerInputRefs={[titleField]} onQuestionFocus={collapsePhoto}
         header={<>
           {header}
           {saveWarning}
@@ -174,9 +172,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
             <MomentFields title={title} image={displayedThumb}
               photoEditor={sourcePhoto && !publishPending ? <RoundPhotoEditor key={sourcePhoto.frame.sourceRevision}
                 ref={photoEditor} initiallyCollapsed uri={sourcePhoto.uri} initialFrame={sourcePhoto.frame} initialOverlays={sourcePhoto.overlays}
-                onToolChange={setEditingPhoto} onRestorePhoto={state.restorePhoto}
+                onRestorePhoto={state.restorePhoto}
                 disabled={busy} onChange={updatePhotoEdits} onInteracting={setPhotoGesturing}
-                onChangePhoto={() => pickPhoto(false)} onTakePhoto={() => void pickPhoto(true)} captionRef={captionField} /> : undefined}
+                onChangePhoto={() => pickPhoto(false)} onTakePhoto={() => void pickPhoto(true)} /> : undefined}
               uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
               titleRef={titleField} onTitleFocus={collapsePhoto} photoRequiredError={!preparingPhoto && !photoError && (showMomentErrors || missingSavedPhoto)
                 ? photoIssue : undefined}
@@ -184,7 +182,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
               setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} />
           </View>
           <SectionHeading title="Questions" divided action={
-            <Button label="Use a template" icon="documents-outline" compact variant="secondary" disabled={busy || publishPending}
+            <Button label="Use template" compact variant="ghost" disabled={busy || publishPending}
               onPress={() => { collapsePhoto(); router.push({ pathname: '/templates', params: { picker: '1' } }); }} />
           } />
         </>}
@@ -197,8 +195,8 @@ function RoundComposer({ accountId }: { accountId: string }) {
               update({ closesAt, votingDurationMinutes });
             }} />
         </View>}
-        footer={editingPhoto ? undefined : <>
-          <Button label={friendIds.length || groupIds.length ? 'Review recipients' : 'Choose friends'} testID={testIds.draft.continue} disabled={busy || templateUnresolved}
+        footer={<>
+          <Button label={friendIds.length || groupIds.length ? 'Review friends' : 'Choose friends'} testID={testIds.draft.continue} disabled={busy || templateUnresolved}
             onPress={() => {
               if (!validateMoment()) return;
               finishEditingQuestions('moment');
@@ -210,27 +208,37 @@ function RoundComposer({ accountId }: { accountId: string }) {
     </Screen>
   );
 
+  if (choosingAudience && draft.publishPending) {
+    // A group may change after sending. Only show names from the original invitation.
+    const original = draft.publishRecipientIds ?? (!groupIds.length ? friendIds : undefined);
+    const known = audience?.filter(friend => original?.includes(friend.id)) ?? [];
+    return <ScrollScreen accent="audience">
+      <ScreenHeader banner="audience" title="Selected friends" back={{ onPress: closeAudience }} />
+      <Text style={styles.note}>{original ? `${original.length} selected for the original invitation.` : 'The original list of friends is unavailable.'}</Text>
+      {audienceState === 'checking' ? <LoadingState message="Checking friends…" />
+        : audienceIssue ? <Notice message={audienceIssue} action={{ label: 'Check friends again', onPress: checkAudience }} />
+        : original && known.length < original.length ? <Text style={styles.note}>Some names are no longer available.</Text> : null}
+      {known.map(friend => <Text style={styles.note} key={friend.id}>{friend.displayName} · @{friend.username}</Text>)}
+      <Button label="Back to delivery" onPress={closeAudience} />
+    </ScrollScreen>;
+  }
+
   if (choosingAudience) {
     const { scrollFooter, measureViewport, measureFooter } = audienceFooterLayout;
     const actions = (
       <View onLayout={measureFooter} style={styles.measuredFooter}>
         <ActionFooter pinned>
-          {audience ? <AudienceCount count={audience.length} remaining={remaining} /> : audienceState === 'checking'
-            ? <Text accessibilityLiveRegion="polite" style={styles.caption}>Checking audience…</Text> : null}
-          {showAudienceError && !audienceIssue && !hasRecipients && <FieldError message="Choose at least one friend." />}
-          <Button label={draft.publishPending ? 'Back to delivery' : audience?.length
+          <AudienceCount count={audience?.length} remaining={remaining} reviewing={reviewingFriends} checking={audienceState === 'checking'}
+            disabled={busy} onToggle={friendIds.length || groupIds.length || reviewingFriends ? () => setReviewingFriends(!reviewingFriends) : undefined} />
+          <Button label={audience?.length
             ? `Send to ${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}` : 'Send round'} testID={testIds.draft.send}
-            disabled={busy || (!draft.publishPending && (audienceState === 'checking' || Boolean(audienceIssue) || templateUnresolved || draft.textRejected))}
+            disabled={busy || !audience?.length || Boolean(audienceIssue) || templateUnresolved || draft.textRejected}
             onPress={() => {
-              if (!draft.publishPending) {
-                if (audienceIssue || !hasRecipients) { setShowAudienceError(true); return; }
-                if (!validateMoment()) { setChoosingAudience(false); return; }
-              }
+              if (audienceIssue || !audience?.length) return;
+              if (!validateMoment()) { setChoosingAudience(false); return; }
               setChoosingAudience(false);
-              if (!draft.publishPending) {
-                if (step === 'moment') update({ step: 'send' });
-                void publish(true);
-              }
+              if (step === 'moment') update({ step: 'send' });
+              void publish(true);
             }} />
         </ActionFooter>
       </View>
@@ -238,9 +246,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
     return <Screen accent="audience">
       <KeyboardLayout>
         <View style={styles.audienceLayout} onLayout={measureViewport}>
-          <RecipientPicker expanded audience={draft.publishPending ? undefined : audience} friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
+          <RecipientPicker onReview={() => setReviewingFriends(true)} expanded reviewing={reviewingFriends} audience={audience} friendIds={friendIds} groupIds={groupIds} disabled={busy}
             intro={<>
-              <ScreenHeader banner="audience" title={draft.audienceReviewRequired ? 'Review audience' : 'Send to'}
+              <ScreenHeader banner="audience" title={reviewingFriends ? 'Review friends' : 'Choose friends'}
                 back={{ onPress: closeAudience }} />
               <View style={[styles.photoChoice, styles.audiencePhoto]}>
                 {displayedThumb && <DraftPhotoPreview photo={displayedThumb} compact label="Selected round photo" />}
@@ -249,14 +257,11 @@ function RoundComposer({ accountId }: { accountId: string }) {
             </>}
             header={<>
               {audienceIssue && <Notice message={audienceIssue}
-                action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} />}
-              {draft.audienceReviewRequired && audience ? <>
-                {audience.length ? <Text accessibilityRole="header" style={styles.audienceHeading}>Friends who can receive invites</Text>
-                  : <Text style={styles.note}>Choose at least one friend who can still receive invites.</Text>}
-                {audience.map((friend) => <Text key={friend.id} style={styles.note}>{friend.displayName} · @{friend.username}</Text>)}
-              </> : null}
+                action={audienceState === 'failed' ? { label: 'Check friends again', onPress: checkAudience } : undefined} />}
+              {draft.audienceReviewRequired && <Notice message={audienceChanged} />}
             </>}
             footer={scrollFooter ? actions : undefined}
+            chooseIndividually={ids => update({ friendIds: ids, groupIds: [] })}
             setFriendIds={value => update({ friendIds: value })} setGroupIds={value => update({ groupIds: value })} />
           {scrollFooter ? null : actions}
         </View>

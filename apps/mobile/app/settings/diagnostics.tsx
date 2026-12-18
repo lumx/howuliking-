@@ -37,7 +37,7 @@ export default function DiagnosticSharing() {
 
   return (
     <ScrollScreen accent="diagnostics">
-      <ScreenHeader banner="diagnostics" title="Diagnostic sharing"
+      <ScreenHeader banner="diagnostics" title="Share diagnostics"
         back={{ onPress: () => exitScreen(router, sessionId || demoMode ? '/settings' : '/(auth)/sign-in') }} />
       {appDiagnosticsAvailable ? <Card>
         <ToggleRow style={styles.diagnosticToggle} label="App diagnostics" value={diagnostics.enabled} disabled={!diagnostics.ready} busy={diagnosticSave.busy}
@@ -69,7 +69,7 @@ export default function DiagnosticSharing() {
       {loading ? <ActivityIndicator accessibilityLabel="Loading your account" />
         : sessionError ? <Notice message="Couldn’t load your account settings."
           action={{ label: 'Retry', onPress: () => { void reloadProfile(); } }} />
-          : !appDiagnosticsAvailable && !crashReportingAvailable ? <Text style={styles.detail}>Diagnostic sharing is unavailable.</Text> : null}
+          : !appDiagnosticsAvailable && !crashReportingAvailable ? <Text style={styles.detail}>You can’t share diagnostics right now.</Text> : null}
     </ScrollScreen>
   );
 }

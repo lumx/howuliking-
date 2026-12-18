@@ -21,7 +21,7 @@ export function reviewDraft(draft: RoundDraft, state: ComposerState) {
   const missingSavedPhoto = Boolean(photoName && !canSendPhoto);
   const photoIssue = draft.photoRejected ? 'Choose a different photo.' : missingSavedPhoto ? 'Choose your photo again to continue.'
     : canSendPhoto ? undefined : 'Choose or take a photo.';
-  const titleIssue = title.trim() ? undefined : 'Enter a round title.';
+  const titleIssue = title.trim() ? undefined : 'Add a title to continue.';
   const closingIssue = draft.publishPending ? undefined : deadlineIssue(draft.closesAt);
   const momentIssue = photoIssue ?? titleIssue ?? closingIssue;
   const canPreview = !momentIssue;

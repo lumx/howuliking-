@@ -2,9 +2,10 @@ import { themedStyles, spacing, typography } from '@/design-system/tokens';
 
 export const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
-  toolbarAction: { marginVertical: -spacing.xs },
+  createAction: { alignSelf: 'flex-start', maxWidth: '100%', marginBottom: spacing.sm },
+  toolbarAction: { flexShrink: 1 },
   pickerHint: { ...typography.caption, color: colors.muted, marginBottom: spacing.md },
-  segments: { marginBottom: spacing.md },
+  segments: { flexDirection: 'row', marginBottom: spacing.md },
   highlightRow: { paddingVertical: spacing.xs },
   wrappingField: { minHeight: 48, textAlignVertical: 'center' },
   editorIntro: { gap: spacing.lg },

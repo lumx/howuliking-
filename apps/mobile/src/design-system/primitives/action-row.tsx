@@ -7,16 +7,16 @@ import { listRowInsets, spacing, themedStyles, typography, useColors } from '../
 
 type RowProps = { label: string; detail?: string; onPress: () => void; disabled?: boolean };
 
-export function ActionRow({ label, detail, icon, onPress, disabled, external }: RowProps & { icon?: GalleryIconName; external?: boolean }) {
+export function ActionRow({ label, detail, icon, onPress, disabled, external, expanded }: RowProps & { expanded?: boolean; icon?: GalleryIconName; external?: boolean }) {
   const styles = useStyles();
   const colors = useColors();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={detail ? `${label}, ${detail}` : label}
-      onPress={onPress} disabled={disabled} accessibilityState={{ disabled }}
+      onPress={onPress} disabled={disabled} accessibilityState={{ disabled, expanded }}
       style={({ pressed }) => [styles.action, pressed && styles.selected, disabled && styles.disabled]}>
       <RowLabel label={label} detail={detail} icon={icon} />
       {external ? <View style={styles.external}><GalleryIcon name="arrow-up-outline" size={17} color={colors.muted} /></View>
-        : <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />}
+        : <GalleryIcon name={expanded === undefined ? 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'} size={15} color={colors.muted} />}
     </Pressable>
   );
 }
