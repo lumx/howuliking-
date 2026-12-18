@@ -2,6 +2,12 @@
 
 [Full record at 3d6a930](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-release-evidence.md) includes the detailed checks and supporting evidence. Use the [operator guides](../../runbooks/README.md) for current procedures.
 
+## Invited beta on 18 December 2026
+
+Helm revision 83 deployed [4602663](https://github.com/lumx/howuliking-/commit/460266377cd7713d884326c8a0cc04c697114823) with chart 0.17.3+beta.apk38.1. The site package retained revision 82’s Redis certificate annotation and ExternalSecret retention policy. The rollback target is revision 82. The only application image change was the API at `sha256:2fc0eeb3f52cd4e047f9b9a24ed9ab0f990e4947d84482aca5ab34efbe82cfc1`. Trivy’s 17 December database reported 111 medium, three low and no high or critical findings.
+
+Both API replicas were ready with zero restarts and all four admission metrics. Reviewer isolation and closed registration passed. OpenBao and 14 synchronized credentials passed. Grafana initially served the previous overview queries. After the dashboard refresh, all 60 live checks passed. Some filters had no samples. The [signed Android release](../../releases/README.md#workstation-artifacts) reached the Terms of Use screen.
+
 ## V2 template publication fixes on 17 December 2026
 
 Helm revision 80 deployed the API from [122639e](https://github.com/lumx/howuliking-/commit/122639e1f15ee7f03ee43d08c22ae1e8358eef9a) on the revision 79 chart. The rendered change was limited to the API digest `sha256:d0a55018890aace1a51a7f4528221ff897b24b28b0e224c39f300b370fead649`. Only TemplateService changed in the unpacked application, including nested project libraries. The image scan reported no high or critical findings, 111 medium and three low. Both replicas were ready without restarts. V91 remained current. The subscriptions login retained five readable columns for readiness. Firebase remained active.
