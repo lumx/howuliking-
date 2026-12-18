@@ -106,22 +106,21 @@ function libraryItems(v){
  }
  if(v.gallery)return galleryDirectory(v,q);
  if((v.tab===2&&v.directoryFavourite===false)||(!directoryPack.title.toLowerCase().includes(q)&&!(v.tab===1&&q==='@'+directoryPack.author)))return notice(v.tab===2?'No matching favourites.':'No matching templates.');
- return '<p class="section">'+(v.tab===1?'From the directory':'Favourited listings')+'</p><div class="template-listing">'+
+ return '<p class="section">'+(v.tab===1?'Templates':'Favourited listings')+'</p><div class="template-listing">'+
   smallPack(directoryPack,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"')+
   favouriteButton(v.directoryFavourite!==false,'toggleDirectoryFavourite')+'</div>'+
-  '<p class="sub">@'+directoryPack.author+'</p>'+(v.expandedListing?templateQuestions(directoryPack)+button('Use template','useListing'):'');
+  '<p class="sub">@'+directoryPack.author+'</p>'+(v.expandedListing?templateQuestions(directoryPack)+button('Use in a round','useListing'):'');
 }
 function templates(v){
- const label=v.tab===0?'Search templates':'Search titles or @username';
+ const label=v.tab===0?'Search names or questions':'Search by title or @username';
  const filter=v.gallery&&v.tab!==0;
  return (v.gallery?glyphBanner('Templates','sheets'):title('Templates'))+switcher(['My templates','Discover','Favourites'],v.tab,'lib-')+
-  searchControls(label,'library',v.query,
-   filter?button(icon('settings'),'openDirectorySort','search-filter','aria-label="Filter and sort" aria-pressed="'+directoryFilterActive(v)+'"'):'',
-   filter?'<p class="search-summary" data-filter-summary>'+esc(directoryFilterSummary(v))+'</p>':'')+
+  searchControls(label,'library',v.query,'',filter?button(icon('settings')+'Filter and sort · <span data-filter-summary>'+esc(directoryFilterSummary(v))+'</span>',
+   'openDirectorySort','ghost','aria-pressed="'+directoryFilterActive(v)+'"'):'')+
   (v.gallery&&v.tab===0?button('New template','newTemplate','primary new-template'):'')+
   '<div data-matches>'+libraryItems(v)+'</div>';
 }
-const templateQuestions=p=>'<section class="template-form-section"><h3>Questions in this set</h3><div>'+p.prompts.map((q,i)=>'<div class="scorerow template-question"><strong>'+(i+1)+'.</strong><span>'+esc(q)+'</span></div>').join('')+'</div></section>';
+const templateQuestions=p=>'<section class="template-form-section"><h3>Questions</h3><div>'+p.prompts.map((q,i)=>'<div class="scorerow template-question"><strong>'+(i+1)+'.</strong><span>'+esc(q)+'</span></div>').join('')+'</div></section>';
 function draft(v){
  const photoSection=v.gallery?'<section class="draft-canvas-reference'+(v.photoCollapsed?' compact':'')+'"><div class="hrow draft-canvas-toolbar"><strong>Round photo</strong><span>Text &nbsp; Draw &nbsp; '+icon('more')+'</span></div>'+
   '<img src="'+photo+'" class="draft-canvas-photo" alt="Selected karaoke microphone photo">'+
@@ -169,7 +168,7 @@ function screenContent(v,s){
  case 'result':return result(v,false);
  case 'hostresult':return result(v,true);
  case 'templates':return templates(v);
- case 'preview':return cover(v.pack)+templateQuestions(v.pack)+button('Use template','import');
+ case 'preview':return cover(v.pack)+templateQuestions(v.pack)+button('Use in a round','import');
  case 'draft':return draft(v);
  case 'audience':return audience(v);
  case 'sent':return '<div class="sent">'+sticker('star').replace('sticker ','sticker successArt ')+title('Round sent')+'<h3>'+esc(v.committed.title)+'</h3><p class="hint">Invited '+v.committed.to.length+(v.committed.to.length===1?' friend.':' friends.')+'</p>'+button('Go to My rounds','my-rounds')+'</div>';

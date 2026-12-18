@@ -1,3 +1,4 @@
+import { recordedRounds } from './recorded-rounds';
 import { Pressable, Text, View } from 'react-native';
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import { PosterHalftone, Sticker } from '@/design-system/art';
@@ -16,6 +17,7 @@ type HighlightProps = PropsWithChildren<{
   title: string;
   detail: ReactNode;
   useCount?: number;
+  showMedal?: boolean;
   expanded?: boolean;
   discovery?: boolean;
   preview?: HighlightAction & { options?: HighlightAction; disabled?: boolean; trailingAction?: ReactNode };
@@ -35,7 +37,7 @@ export function templatePosterInk(position?: TemplatePosition) {
   return position === undefined ? undefined : posterInk;
 }
 
-export function TemplateHighlight({ position, template, title, detail, useCount, expanded, discovery = false, preview, children }: HighlightProps) {
+export function TemplateHighlight({ position, template, title, detail, useCount, showMedal = true, expanded, discovery = false, preview, children }: HighlightProps) {
   const styles = useStyles();
   const { onLayout, textWidth } = useContentWidth();
   const compact = textWidth < 255;
@@ -46,7 +48,8 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   const edgeChevron = Boolean(preview && (discovery || cornerAction));
   const inlineChevron = compact && !discovery && !preview;
   const trailingChevron = !libraryPreview && !inlineChevron && !edgeChevron;
-  const palette = useCount === undefined || !position ? libraryPaper : medals[position];
+  const medal = showMedal && position && useCount ? medals[position] : undefined;
+  const palette = medal ?? libraryPaper;
   const rowStyle = !position ? styles.personal : position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
   const chevron = <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'}
     size={chevronSize} color={posterInk} />;
@@ -57,10 +60,8 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
       libraryPreview && styles.previewContent, edgeChevron && styles.withEdgeChevron]}>
     <View style={styles.copy}>
       {position && useCount !== undefined && <View style={styles.labelRow}>
-        <Sticker kind={medals[position].sticker} size={28} />
-        <Text style={styles.useCount}>
-          {useCount.toLocaleString()} measured {useCount === 1 ? 'use' : 'uses'}
-        </Text>
+        {medal && <Sticker kind={medal.sticker} size={28} />}
+        <Text style={styles.useCount}>{recordedRounds(useCount)}</Text>
         {inlineChevron && chevron}
       </View>}
       <View style={styles.labelRow}>
@@ -86,7 +87,7 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
       onPress={preview.onPress} disabled={preview.disabled}
       style={({ pressed }) => [styles.preview, pressed && styles.pressed]}>
       {content}
-      {(edgeChevron || (libraryPreview && !options)) && <View pointerEvents="none" style={styles.previewIndicator}>{chevron}</View>}
+      {(edgeChevron || libraryPreview) && <View pointerEvents="none" style={[styles.previewIndicator, libraryPreview && styles.libraryChevron]}>{chevron}</View>}
     </Pressable> : content}
     {cornerAction && <View style={styles.cornerAction}>{trailingAction}</View>}
     {options && <View style={styles.options}>
@@ -111,10 +112,11 @@ const useStyles = themedStyles(() => ({
   content: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   preview: { flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center' },
   previewIndicator: { width: iconButtonSize, alignItems: 'center' },
+  libraryChevron: { width: 24 },
   edgeChevron: { width: iconButtonSize, alignSelf: 'stretch', minHeight: iconButtonSize, alignItems: 'center', justifyContent: 'center' },
   rowWithCornerAction: { minHeight: iconButtonSize * 2 + chevronSize },
   cornerAction: { position: 'absolute', top: 0, end: 0, zIndex: 1 },
-  pressed: { opacity: 0.7 },
+  pressed: { backgroundColor: 'rgba(33,30,40,0.10)' },
   options: { alignItems: 'center', justifyContent: 'center' },
   optionsBacking: { position: 'absolute', width: 32, height: 32, borderRadius: 16, backgroundColor: libraryPaper.thumbnail },
   libraryRow: { paddingEnd: spacing.xs },

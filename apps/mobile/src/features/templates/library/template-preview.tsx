@@ -51,7 +51,7 @@ export function TemplatePreview({ item, sessionId, latest, saved, error, onRetry
     if (title.current) AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
   }}>
     <ScrollScreen accent="templates" accessibilityViewIsModal footer={item && <ActionFooter pinned>
-      <Button label={latest ? 'Apply my edits to this version' : 'Use template'} onPress={onUse} />
+      <Button label={latest ? 'Apply my edits to this version' : 'Use in a round'} onPress={onUse} />
     </ActionFooter>}>
       <View style={styles.previewContent}>
         <View style={styles.previewTop}>

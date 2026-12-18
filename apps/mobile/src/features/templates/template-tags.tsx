@@ -113,8 +113,7 @@ const useStyles = themedStyles(colors => ({
   group: { gap: spacing.xs },
   groupLabel: { ...typography.item, color: colors.ink },
   count: { ...typography.caption, color: colors.muted },
-  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  badge: { maxWidth: '100%',
-    paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 8, backgroundColor: colors.inset },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md, rowGap: spacing.xs },
+  badge: { maxWidth: '100%' },
   badgeLabel: { ...typography.caption, color: colors.muted },
 }));

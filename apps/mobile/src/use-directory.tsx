@@ -14,18 +14,18 @@ import { foregroundPush } from '@/foreground-notifications';
 type Page<T> = { items: T[]; nextCursor?: string | null };
 type DirectoryErrorKind = 'initial' | 'refresh' | 'more';
 type LoadedPage<T> = Page<T> & { cursor?: string; stale?: boolean };
-type Window<T> = Page<T> & { key: string; pages?: LoadedPage<T>[]; denied?: boolean; loading?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
+type Window<T> = Page<T> & { key: string; pages?: LoadedPage<T>[]; denied?: boolean; loading?: boolean; restoring?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
 type Rows = { people: PersonLookup; friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
 
 // Relationship state can change on another phone while this directory remains open.
 // Keep the live lists fresh without adding background traffic to the other directories.
 const liveDirectoryKinds = new Set<keyof Rows>(['people', 'friends', 'requests', 'groups']);
 const directoryPollMs = 15_000;
-type ReadMode = 'explicit' | 'background' | 'visible';
+type ReadMode = 'explicit' | 'background' | 'visible' | 'restore';
 
 export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string,
-  { membersOnly, requestId, onRefresh }: {
-    membersOnly?: boolean; requestId?: string; onRefresh?: (committed: Promise<boolean>) => void;
+  { membersOnly, requestId, onRefresh, restorePageDepth }: {
+    membersOnly?: boolean; requestId?: string; onRefresh?: (committed: Promise<boolean>) => void; restorePageDepth?: boolean;
   } = {}) {
   const { sessionId, demoMode, user } = useSession();
   const demo = useData();
@@ -52,14 +52,22 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   const read = useCallback(async (cursor?: string, mode: ReadMode = 'explicit') => {
     if (!enabled || !active.current || (!sessionId && !demoMode)) return false;
     const cached = latest.current?.key === key ? latest.current : undefined;
-    if (mode !== 'explicit' && (pending.current || cached?.denied || (cached?.retryAt ?? 0) > Date.now())) return false;
+    if (mode !== 'explicit' && (pending.current || cached?.denied || (cached?.retryAt ?? 0) > Date.now())) {
+      if (mode === 'restore' && cached && !pending.current) {
+        setWindow({ ...cached, items: [], loading: false, restoring: false,
+          errorKind: 'initial', error: cached.error ?? 'Couldn’t load this list. Try again.' });
+      }
+      return false;
+    }
     if (cursor && pending.current?.mode === 'explicit') return false;
     // An explicit read after a mutation must replace any pre-mutation snapshot.
     pending.current?.request.abort();
     const request = new AbortController();
     pending.current = { request, mode };
     const save = (next: Window<Row>) => { latest.current = next; setWindow(next); };
-    if (mode === 'explicit' || !cached) save({ ...cached, items: cached?.items ?? [], key, loading: true, error: undefined });
+    if (mode === 'explicit' || mode === 'restore' || !cached) {
+      save({ ...cached, items: mode === 'restore' ? [] : cached?.items ?? [], key, loading: true, restoring: mode === 'restore', error: undefined });
+    }
     const loadPage = async (cursor?: string): Promise<Page<Rows[keyof Rows]>> => {
       const params = { q, cursor, groupId, membersOnly, requestId };
       const options = { signal: request.signal };
@@ -90,14 +98,14 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     try {
       const previous = cached?.pages ?? [];
       const pages: LoadedPage<Row>[] = cursor ? [...previous] : [];
-      const pagesToRead = mode !== 'explicit' ? Math.max(previous.length, 1) : 1;
+      const pagesToRead = !cursor && (restorePageDepth || mode !== 'explicit') ? Math.max(previous.length, 1) : 1;
       let nextCursor = cursor;
       for (let index = 0; index < pagesToRead; index++) {
         const old = previous[index];
         // Always check the head and follow changed boundaries using the new cursor.
         // An unchanged offscreen page can wait until it scrolls back into view.
         const viewport = visible.current;
-        if (index > 0 && old && old.cursor === nextCursor && viewport
+        if (index > 0 && mode !== 'restore' && mode !== 'explicit' && old && old.cursor === nextCursor && viewport
             && !old.items.some(item => viewport.has(item.id))) {
           pages.push(mode === 'visible' ? old : { ...old, stale: true });
           nextCursor = old.nextCursor ?? undefined;
@@ -120,7 +128,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       const error = await describeApiError(failure, 'Couldn’t load this list.');
       const offline = !denied && await failedOffline(failure);
       if (request.signal.aborted) return false;
-      const items = denied ? [] : cached?.items ?? [];
+      const items = denied || mode === 'restore' ? [] : cached?.items ?? [];
       const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
       save({ key, items, denied: Boolean(denied), pages: denied ? undefined : cached?.pages,
         nextCursor: denied ? undefined : cursor ?? cached?.nextCursor, errorKind,
@@ -134,7 +142,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
         if (!latest.current?.error) wakeVisible.current?.();
       }
     }
-  }, [enabled, sessionId, demoMode, kind, key, q, groupId, membersOnly, requestId]);
+  }, [enabled, sessionId, demoMode, kind, key, q, groupId, membersOnly, requestId, restorePageDepth]);
 
   const refresh = useCallback(() => {
     const committed = read();
@@ -173,7 +181,10 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       }
     };
     initialTimer = setTimeout(() => {
-      if (!live || foreground()) void refresh();
+      if (!live || foreground()) {
+        if (restorePageDepth) void read(undefined, 'restore');
+        else void refresh();
+      }
       schedulePoll();
     }, q ? searchDebounceMs : 0);
     const appState = live ? AppState.addEventListener('change', state => {
@@ -205,8 +216,9 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       active.current = false;
       pending.current?.request.abort();
       pending.current = undefined;
+      if (restorePageDepth) setWindow(undefined);
     };
-  }, [demoMode, enabled, key, kind, q, read, refresh, sessionId]));
+  }, [demoMode, enabled, key, kind, q, read, refresh, sessionId, restorePageDepth]));
 
   const current = window?.key === key && enabled ? window : undefined;
   const more = () => {
@@ -225,6 +237,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     setWindow(next);
   };
   return { setVisible, onViewableItemsChanged, items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
+    restoring: Boolean(restorePageDepth && enabled && (!current || current.restoring)),
     error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
     retry: () => { if (current?.errorKind === 'more' && current.nextCursor) void read(current.nextCursor); else void refresh(); },
     refresh, remove: (id: string) => updateRow(id), replace: (row: Row) => updateRow(row.id, row) };

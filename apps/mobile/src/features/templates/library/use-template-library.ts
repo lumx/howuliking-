@@ -1,3 +1,5 @@
+import type { TemplateRecovery } from './template-recovery';
+import { useTemplateRecovery } from './use-template-recovery';
 import { usePhoneLibrary } from './use-phone-library';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { BackHandler, Platform, type TextInput } from 'react-native';
@@ -8,7 +10,6 @@ import { accessDenialStatus } from '@/api-errors';
 import { phoneTemplate, sameSnapshot } from '@/features/templates/phone-templates';
 import { readRoundDraft } from '@/features/rounds/round-draft';
 import { type QuestionEditorFocus } from '@/features/rounds/question-editor';
-import { type TemplateAttempt } from '@/features/templates/save-template';
 import { isApiSessionCurrent } from '@/api';
 import { useData, useSession } from '@/state';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
@@ -34,11 +35,11 @@ export function useTemplateLibrary() {
     const fallback = setTimeout(() => setRowsReady(true), 500);
     return () => { unsubscribe(); clearTimeout(fallback); };
   }, [navigation, rowsReady]);
-  const page = useDirectory('templates', search, tab === 'mine');
+  const page = useDirectory('templates', search, tab === 'mine', undefined, { restorePageDepth: true });
   const [error, setError] = useState<string>();
   const owner = user?.id;
-  const { local, setLocal, unreadable, phoneLoading, phoneRead, reloadPhone } = usePhoneLibrary({
-    owner, sessionId, demoMode, enabled: tab === 'mine' && rowsReady, setError,
+  const { local, setLocal, unreadable, phoneLoading, phoneError, phoneRead, reloadPhone } = usePhoneLibrary({
+    owner, sessionId, demoMode, enabled: tab === 'mine' && rowsReady,
   });
   // An explicit editor choice takes precedence over a delayed route draft.
   const editorStarted = useRef(false);
@@ -91,11 +92,11 @@ export function useTemplateLibrary() {
     return [...phone, ...online.filter(t => !merged.has(t.id))];
   }, [rowsReady, demoMode, demoTemplates, search, page.items, local]);
   const loading = !rowsReady || page.loading || phoneLoading;
-  const loadError = page.error;
+  const loadError = page.error || phoneError || unreadable.length > 0;
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ message: string; tone: 'success' | 'info' }>();
-  const attemptRef = useRef<TemplateAttempt | null>(null);
+  const recovery = useTemplateRecovery(owner, setError);
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
 
   const [showErrors, setShowErrors] = useState(false);
@@ -103,7 +104,7 @@ export function useTemplateLibrary() {
   const nameInput = useRef<ComponentRef<typeof TextInput>>(null);
   const descriptionInput = useRef<ComponentRef<typeof TextInput>>(null);
   const editorFocus = useRef<QuestionEditorFocus>(null);
-  const editingTemplate = Boolean(draft);
+
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelected] = useState<string[]>([]);
   const selected = items.filter(item => selectedIds.includes(item.id));
@@ -132,18 +133,22 @@ export function useTemplateLibrary() {
   }, []);
 
   useFocusEffect(useCallback(() => {
-    if (!editingTemplate && !selecting) return;
+    if (!selecting) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!busy.current) {
-        if (editingTemplate) {
-          setDraft(null);
-          setError(undefined);
-        } else endSelection();
-      }
+      if (!busy.current) endSelection();
       return true;
     });
     return () => back.remove();
-  }, [editingTemplate, selecting, endSelection]));
+  }, [selecting, endSelection]));
+
+  function resume(entry: TemplateRecovery & { id: string }) {
+    editorStarted.current = true;
+    recovery.restore(entry);
+    setShowDetails(Boolean(entry.draft.description || entry.draft.tags.length));
+    setShowErrors(false);
+    setError(entry.draft.conflictSourceId ? 'Review the latest version before saving.' : undefined);
+    setDraft(entry.draft);
+  }
 
   function startNew() {
     editorStarted.current = true;
@@ -151,7 +156,6 @@ export function useTemplateLibrary() {
     setShowDetails(false);
     setNotice(undefined);
     setError(undefined);
-    attemptRef.current = null;
     setDraft({ ...emptyDraft, questions: [{ id: randomUUID(), prompt: '', position: 0 }] });
   }
 
@@ -161,16 +165,15 @@ export function useTemplateLibrary() {
     setShowDetails(Boolean(item.description || item.tagIds?.length));
     setNotice(undefined);
     setError(undefined);
-    attemptRef.current = null;
     setDraft({ original: item, title: item.title, description: item.description ?? '', tags: item.tagIds ?? [],
       destination: item.phone || item.borrowed ? 'PHONE' : item.listed ? 'LISTED' : item.isPublic ? 'LINK' : 'PRIVATE',
       questions: item.questions.map(question => ({ ...question })) });
   }
 
   return {
-    router, setDemoTemplates, sessionId, demoMode, capture, search, setSearch, params, tab,
-    setTab, rowsReady, page, setLocal, unreadable, phoneRead, owner, reloadPhone, loading,
-    loadError, busy, saving, setSaving, error, setError, notice, setNotice, attemptRef, draft,
+    ...recovery, resume, router, setDemoTemplates, sessionId, demoMode, capture, search, setSearch, params, tab,
+    setTab, rowsReady, page, setLocal, unreadable, phoneRead, phoneError, owner, reloadPhone, loading,
+    loadError, busy, saving, setSaving, error, setError, notice, setNotice, draft,
     setDraft, showErrors, setShowErrors, showDetails, setShowDetails, nameInput,
     descriptionInput, editorFocus, selecting, setSelecting, selectedIds,
     selected, setSelected, previewState, setPreviewState,

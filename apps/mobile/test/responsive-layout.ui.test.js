@@ -50,7 +50,7 @@ jest.doMock("react-native-safe-area-context", () => ({
 jest.doMock("@/design-system/tokens", () => {
   const bannerInk = "#211B2B", themedStyles = factory => () => factory(useColors()),
     useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
-      muted: '#C3C2CA', paper: '#282832', line: '#51505B', danger: '#FFADB6', dangerSoft: '#492C34' }),
+      muted: '#C3C2CA', paper: '#282832', line: '#51505B', inputOutline: '#81818D', danger: '#FFADB6', dangerSoft: '#492C34' }),
     listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10, surface: 12}, spacing = {xs: 4, sm: 8, md: 16, lg: 24},
     typography = { button: { fontSize: 15, lineHeight: 20 }, item: { lineHeight: 22 }, caption: { lineHeight: 19 } };
   return { ...jest.requireActual("@/design-system/tokens/semantic"), bannerInk, themedStyles, useColors, listRowInsets, radius, spacing, typography };
@@ -115,6 +115,7 @@ test('search shares the form field frame and aligns its icons on the same row', 
   await act(async () => fixture.inputs.get('Search templates').onFocus({}));
   assert.equal(merged(fixture.inputs.get('Search templates').style).borderColor, '#BBC4FF');
   await act(async () => fixture.inputs.get('Search templates').onBlur({}));
+  assert.equal(field.borderColor, '#81818D');
   assert.equal(merged(fixture.inputs.get('Search templates').style).borderColor, field.borderColor);
 });
 
@@ -188,16 +189,18 @@ test('a podium card adapts to its own width in a narrower container', async () =
   assert.equal(fixture.thumbnail, true);
 });
 
-test('Discover podium cards retain their medals and measured use counts at large text sizes', async () => {
-  for (const [position, count, medal, label, paper] of [
-    [1, 42, 'gold-medal', '42 measured uses', '#FCEDBA'],
-    [2, 28, 'silver-medal', '28 measured uses', '#E5EBF5'],
-    [3, 1, 'bronze-medal', '1 measured use', '#F5DCCD'],
+test('only positive Most used counts earn medals at large text sizes', async () => {
+  for (const [position, count, medal, label, paper, showMedal = true] of [
+    [1, 42, undefined, '42 recorded rounds', '#E4EFFA', false],
+    [1, 0, undefined, 'No recorded rounds yet', '#E4EFFA'],
+    [1, 42, 'gold-medal', '42 recorded rounds', '#FCEDBA'],
+    [2, 28, 'silver-medal', '28 recorded rounds', '#E5EBF5'],
+    [3, 1, 'bronze-medal', '1 recorded round', '#F5DCCD'],
   ]) {
     init(1.6);
     fixture.copy = new Set();
     const mounted = await mountProvider(TemplateHighlight, () => null, {
-      position, template: { id: 'template' }, title: 'Game night', detail: '3 questions', useCount: count, discovery: true,
+      position, template: { id: 'template' }, title: 'Game night', detail: '3 questions', useCount: count, showMedal, discovery: true,
     });
     try {
       assert.ok(fixture.copy.has(label));
@@ -293,7 +296,7 @@ test('Home filter selections and the active toolbar button use gold inside the m
     const { style } = propsFor(label);
     return Object.assign({}, ...(typeof style === 'function' ? style({ pressed: false }) : style).filter(Boolean));
   };
-  const sortIndicator = label => Object.assign({}, ...propsFor(label).children.at(-1).props.style.filter(Boolean));
+  const sortIndicator = label => propsFor(label).children.at(-1).props.children.props;
   assert.equal(styleFor('Filters applied').backgroundColor, '#FFDF28');
   assert.equal(propsFor('Filters applied').children.props.color, '#211B2B');
   assert.equal(styleFor('Filters').backgroundColor, undefined);
@@ -305,13 +308,13 @@ test('Home filter selections and the active toolbar button use gold inside the m
   assert.equal(chipStyle('All').borderRadius, chipStyle('Open').borderRadius);
   assert.equal(chipStyle('All').borderRadius, 10);
   assert.equal(styleFor('Apply filters').borderRadius, 12);
-  assert.equal(sortIndicator('Newest first').backgroundColor, '#FFDF28');
+  assert.equal(sortIndicator('Newest first').fill, '#FFDF28');
   assert.equal(styleFor('Apply filters').backgroundColor, '#FFDF28');
   assert.equal(fixture.dividers.length, 5);
   assert.equal(fixture.copy.has('Month'), false);
   await act(async () => propsFor('Highest average').onPress());
-  assert.equal(sortIndicator('Highest average').backgroundColor, '#FFDF28');
-  assert.equal(sortIndicator('Newest first').backgroundColor, undefined);
+  assert.equal(sortIndicator('Highest average').fill, '#FFDF28');
+  assert.equal(sortIndicator('Newest first').fill, undefined);
   assert.equal(propsFor('Highest average').accessibilityState.checked, true);
   assert.equal(propsFor('All years').accessibilityState.checked, true);
   fixture.dividers.length = 0;
@@ -394,4 +397,20 @@ test('the options button uses a chevron and keeps distinct tap and long-press ac
   assert.deepEqual(presses, ['reorder']);
   await act(async () => options.onPress());
   assert.deepEqual(presses, ['reorder', 'options']);
+});
+
+test('large template searches keep the scope visible with a single filter button', async () => {
+  init(2);
+  fixture.copy = new Set();
+  fixture.inputs = new Map();
+  fixture.rowOrder = [];
+  const label = 'Search by template title or creator @username';
+  const filter = { label: 'Filter and sort · Most used', summary: 'Most used', interactiveSummary: true, onPress() {} };
+  const screen = await mountProvider(SearchField, () => null, { label, filter, wrapLabel: true });
+  try {
+    assert.ok(fixture.copy.has(label));
+    assert.equal(fixture.inputs.get(label).placeholder, 'Search');
+    assert.deepEqual(fixture.rowOrder, [filter.label]);
+    assert.equal(fixture.buttons.get(filter.label).onPress, filter.onPress);
+  } finally { await screen.close(); }
 });

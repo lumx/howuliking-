@@ -23,8 +23,8 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
   const [detail, setDetail] = useState(initial);
   const [confirmedInteraction, setConfirmedInteraction] = useState<Partial<Pick<Listing, 'favourited' | 'myRating'>>>();
   const [pendingRatingCopy, setPendingRatingCopy] = useState<PhoneTemplate>();
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<{ message: string; retryRead?: boolean }>();
+  const [operation, setOperation] = useState<'open' | 'other'>();
+  const [error, setError] = useState<{ message: string; retryRead?: boolean; retryOpen?: boolean }>();
   const [notice, setNotice] = useState('');
   const [refreshRequired, setRefreshRequired] = useState(false);
   const live = useRef(false);
@@ -35,7 +35,7 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
   const { shareId } = row;
   const templates = () => new TemplatesApi(createApiConfiguration({ sessionId }));
 
-  async function read(afterRating = false) {
+  async function read(afterRating = false, opening = false) {
     try {
       const fresh = await templates().getPublicTemplate({ shareId }, { signal });
       if (!current()) return;
@@ -59,7 +59,7 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
           setDetail(undefined);
           setRefreshRequired(true);
         }
-        setError({ message: failure.message, retryRead: true });
+        setError({ message: failure.message, retryRead: true, retryOpen: opening && failure.status !== 401 });
       }
     }
   }
@@ -69,13 +69,13 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
     const fresh = await read();
     if (fresh && current()) setError({ message: row.listed && !fresh.listing?.listed ? 'This template is now shared by link only.' : message });
   }
-  async function act(action: () => Promise<void>) {
+  async function act(action: () => Promise<void>, opening = false) {
     if (busy.current || !current()) return;
     busy.current = true;
-    setWorking(true); setError(undefined); setNotice('');
+    setOperation(opening ? 'open' : 'other'); setError(undefined); setNotice('');
     try { await action(); }
     catch (cause) {
-      const failure = await describeApiError(cause, 'Couldn’t finish. Try again.');
+      const failure = await describeApiError(cause, opening ? 'Couldn’t open this template. Try again.' : 'Couldn’t finish. Try again.');
       if (current()) {
         if (failure.status === 401) {
           setDetail(undefined);
@@ -83,12 +83,12 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
           setError({ message: failure.message, retryRead: true });
         } else if (failure.status === 403 || failure.status === 404) {
           await recheckAccess(failure.message);
-        } else setError({ message: failure.message });
+        } else setError({ message: failure.message, retryOpen: opening });
       }
-    } finally { busy.current = false; if (current()) setWorking(false); }
+    } finally { busy.current = false; if (current()) setOperation(undefined); }
   }
   async function save(use: boolean) {
-    const fresh = await read();
+    const fresh = await read(false, use);
     if (!fresh || !current()) return;
     let id = fresh.listing?.owned ? fresh.listing.id : undefined;
     if (use && fresh.listing?.privateCopyId) {
@@ -165,9 +165,9 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
   }
 
   return {
-    row, detail, working, error, notice, refreshRequired, pendingRatingCopy, changeRating,
+    row, detail, working: Boolean(operation), opening: operation === 'open', error, notice, refreshRequired, pendingRatingCopy, changeRating,
     toggleFavourite, savePrivately, customize, saveForRating: () => act(saveForRating),
-    save: (use: boolean) => act(() => save(use)),
+    save: (use: boolean) => act(() => save(use), use),
     refresh: () => act(async () => { await read(); }),
     share: () => act(async () => { await Share.share({ message: apiBaseUrl.replace(/\/$/, '') + '/t/' + shareId }); }),
     startReport() { setNotice(''); setError(undefined); },

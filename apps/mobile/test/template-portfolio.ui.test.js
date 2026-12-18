@@ -33,7 +33,7 @@ jest.doMock("react-native", () => {
       if (typeof children === 'string') {
         fixture.text?.add(children);
         if (children.startsWith('@singer ·')) fixture.header = children;
-        if (accessibilityRole === 'header' && children !== 'Questions in this set') {
+        if (accessibilityRole === 'header' && children !== 'Questions') {
           if (dynamicTypeRamp === 'title3') fixture.resultsHeading = children;
           fixture.headings?.add(children);
         }
@@ -115,7 +115,9 @@ jest.doMock("../src/design-system/ui", () => {
     }, Divider: () => null, SectionHeading: ({ title }) => createElement(require('react-native').Text,
       { accessibilityRole: 'header', dynamicTypeRamp: 'title3' }, title), ErrorState: () => null, LoadingState: () => null, Button: props => {
       if (props.label === 'Set as my default') fixture.saveDefault = props;
-      if (props.label === 'Use template') fixture.useTemplate = props.onPress;
+      if (props.label.startsWith('Show all ')) fixture.showAll = props;
+      if (props.label === 'Opening…') fixture.opening = props;
+      if (props.label === 'Use in a round') fixture.useTemplate = props.onPress;
       if (props.label === 'Save to phone') fixture.saveToPhone = props.onPress;
       if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;
       if (props.label === 'Save or customize') fixture.copyOptions = props.onPress;
@@ -133,7 +135,10 @@ jest.doMock("../src/design-system/ui", () => {
         fixture.notices?.push(props);
       }
       return null;
-    }, ButtonRow, KeyboardLayout, RowGroup, FormSection: ({ title, children }) => { fixture.sections?.add(title); return children; }, IconButton: props => {
+    }, ScreenModal: ({ children, onRequestClose }) => { fixture.closeQuestions = onRequestClose; return children; },
+    ScreenHeader: () => null, ActionFooter: ({ children, pinned }) => { fixture.pinned = pinned; return children; },
+    ScrollScreen: ({ children, footer }) => createElement(Fragment, null, children, footer),
+    ButtonRow, KeyboardLayout, RowGroup, FormSection: ({ title, children }) => { fixture.sections?.add(title); return children; }, IconButton: props => {
       fixture.hearts?.set(props.label, props);
       return null;
     }, useSelectionColors: () => ({}) };
@@ -163,7 +168,7 @@ jest.doMock("../src/features/templates/listing-podium", () => {
 });
 jest.doMock("@/design-system/tokens", () => {
   const bannerInk = '#211b2b', spacing = { sm: 8, md: 16, lg: 24 }, listRowInsets = { paddingHorizontal: spacing.sm },
-    radius = { control: 10 }, typography = { caption: { lineHeight: 19 } }, useColors = () => ({}), themedStyles = factory => () => factory(useColors());
+    radius = { control: 10, surface: 12 }, typography = { caption: { lineHeight: 19 } }, useColors = () => ({}), themedStyles = factory => () => factory(useColors());
   return { bannerInk, spacing, listRowInsets, radius, typography, useColors, themedStyles };
 });
 
@@ -190,7 +195,7 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
     signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {},
   });
   try {
-    assert.deepEqual([...fixture.sections], ['Questions in this set', 'Your rating']);
+    assert.deepEqual([...fixture.sections], ['Questions', 'Your rating']);
     assert.ok(fixture.text.has('Save this template to leave a rating.'));
     assert.equal(fixture.rateTemplate, undefined);
     await act(async () => fixture.saveToRate());
@@ -308,7 +313,7 @@ test('a collapsed podium card lets owners add and remove their listed template f
     await act(async () => fixture.expand());
     assert.equal(fixture.authorLink, undefined);
     assert.ok(fixture.text.has('0 favourites'));
-    assert.ok(!fixture.text.has('1 measured use · 0 favourites'));
+    assert.ok(!fixture.text.has('1 recorded round · 0 favourites'));
     assert.ok(!fixture.text.has(listing.name), 'the description should not repeat the card title');
   } finally {
     await screen.close();
@@ -441,6 +446,7 @@ test('a saved phone copy does not open a draft after the listing visit or sessio
       sessionId: 'session', owner: 'viewer', signal: signal.signal, onUse(id) { openedDrafts.push(id); }, onAuthor() {}, onUnavailable() {} });
     try {
       await act(async () => fixture.useTemplate());
+      assert.equal(fixture.opening.busy, true);
       if (signOut) fixture.currentSession = false;
       else signal.abort();
       await act(async () => saved.resolve('phone-a'));
@@ -519,6 +525,8 @@ test('author ratings refresh from the server while the scrolled portfolio keeps 
     await act(async () => fixture.expand()); // collapse
     await act(async () => fixture.expand()); // reopen and recheck visibility
     assert.deepEqual(fixture.list.data, []);
+    assert.equal(fixture.notice.message, 'This template is no longer available in Discover.');
+    assert.equal(fixture.notice.action.label, 'Dismiss');
     await act(async () => lastPage.resolve({ items: [second] }));
     assert.deepEqual(fixture.list.data, []);
   } finally {
@@ -631,7 +639,7 @@ test('Discover defaults to Most used, restores saved browse sorts and starts tex
       assert.equal(fixture.filterControls[helpIndex + 1].props.label, 'Set as my default');
       return fixture.filterControls[helpIndex].props.children;
     };
-    assert.match(description(), /measured round uses/);
+    assert.match(description(), /measurement is enabled/);
     await act(async () => fixture.sorts.get('Newest')());
     assert.match(description(), /recently listed/);
     assert.equal(fixture.saveDefault.disabled, false);
@@ -718,15 +726,16 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     assert.deepEqual(fixture.list.data, []);
 
     await act(async () => browse.resolve({ items: [unusedListing] }));
-    assert.equal(fixture.resultsHeading, 'From the directory');
+    assert.equal(fixture.resultsHeading, 'Templates');
     assert.deepEqual(fixture.list.data, [unusedListing]);
     assert.deepEqual(fixture.podium.get(unusedListing.id), { position: 1, useCount: 0, discovery: true, expanded: false });
     assert.ok(fixture.text.has('@singer'));
     assert.ok(fixture.text.has('1 question'));
     assert.ok(fixture.text.has('Unrated'));
+    assert.ok(!fixture.listingLabel.includes('Rank'));
     assert.equal(fixture.icons.has('star'), false);
-    assert.ok(fixture.text.has('Rate template'));
-    assert.ok([...fixture.previews.keys()].some(label => label.includes('0 measured uses')));
+    assert.ok(fixture.text.has('View questions'));
+    assert.ok([...fixture.previews.keys()].some(label => label.includes('No recorded rounds yet')));
 
     await act(async () => fixture.query('Karaoke'));
     await settleSearch();
@@ -739,7 +748,7 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     browse = { promise: Promise.resolve({ items: [] }) };
     await act(async () => fixture.list.ListEmptyComponent.props.action.onPress());
     await settleSearch();
-    assert.equal(fixture.list.ListEmptyComponent.props.children[0].props.children, 'No matching templates.');
+    assert.equal(fixture.list.ListEmptyComponent.props.children[0].props.children, 'No public templates yet. You can create one in My templates.');
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -879,7 +888,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
   try {
     await settleSearch();
     assert.equal(requests.at(-1).sort, 'used');
-    assert.equal(fixture.resultsHeading, 'From the directory');
+    assert.equal(fixture.resultsHeading, 'Templates');
 
     const ranks = () => fixture.list.data.map(item => fixture.podium.get(item.id)?.position);
     assert.deepEqual(ranks(), [1, 2]);
@@ -893,11 +902,11 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.deepEqual([...fixture.podium.values()].map(item => item.useCount), [9, 9, 3]);
     assert.ok([...fixture.podium.values()].every(item => item.discovery));
     assert.ok(fixture.thumbnails.has(fourth.id));
-    assert.ok(fixture.headings.has('From the directory'));
-    assert.ok(fixture.text.has('2 measured uses'));
+    assert.ok(fixture.headings.has('Templates'));
+    assert.ok(fixture.text.has('2 recorded rounds'));
     assert.ok(fixture.text.has('4.5'));
-    assert.ok(fixture.text.has('0 measured uses'));
-    assert.ok([...fixture.previews.keys()].some(label => label.includes('Trivia') && label.includes('0 measured uses')));
+    assert.ok(fixture.text.has('No recorded rounds yet'));
+    assert.ok([...fixture.previews.keys()].some(label => label.includes('Trivia') && label.includes('No recorded rounds yet')));
     const horizontalInset = ({ paddingHorizontal, marginHorizontal }) => (paddingHorizontal ?? 0) + (marginHorizontal ?? 0);
     assert.equal(horizontalInset(fixture.list.contentContainerStyle), 0);
     assert.deepEqual([...fixture.previews.values()].slice(-entries.length)
@@ -905,7 +914,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
 
     const winner = [...fixture.previews.keys()].find(label => label.includes('Karaoke') && /rank 1\b/i.test(label));
     assert.ok(winner);
-    assert.match(winner, /9 measured uses/);
+    assert.match(winner, /9 recorded rounds/);
     await act(async () => fixture.previews.get(winner)());
     assert.equal(fixture.podium.get('z').expanded, true);
     await act(async () => fixture.useTemplate());
@@ -913,7 +922,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     await act(async () => fixture.reports.get('Report template Karaoke')());
     assert.equal(fixture.reportDialog.target, 'z');
     await act(async () => fixture.reportDialog.onClose());
-    await act(async () => fixture.previews.get(winner.replace(', Rate template', ''))());
+    await act(async () => fixture.previews.get(winner.replace(', View questions', ''))());
     assert.equal(fixture.podium.get('z').expanded, false);
 
     const fourthReport = 'Report template Brunch';
@@ -925,7 +934,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.ok(fixture.reports.has(fourthReport));
     await act(async () => fixture.useTemplate());
     assert.deepEqual(drafts, ['phone-z', 'phone-c']);
-    await act(async () => fixture.previews.get(fourthLabel.replace(', Rate template', ''))());
+    await act(async () => fixture.previews.get(fourthLabel.replace(', View questions', ''))());
 
     fixture.previews.clear();
     fixture.reports.clear();
@@ -935,12 +944,12 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.equal(requests.at(-1).q, 'Brunch');
     assert.deepEqual(fixture.list.data.map(item => item.id), [fourth.id]);
     assert.deepEqual(ranks(), [1]);
-    assert.equal(fixture.resultsHeading, 'From the directory');
+    assert.equal(fixture.resultsHeading, 'Templates');
     assert.ok(fixture.text.has('4.5'));
     assert.equal(fixture.text.has(fourth.description), false);
     assert.equal(requests.at(-1).sort, 'match');
     await chooseSort(fixture, 'Most used');
-    const brunch = [...fixture.previews.keys()].find(label => label.includes('Brunch') && label.includes('2 measured uses'));
+    const brunch = [...fixture.previews.keys()].find(label => label.startsWith('Rank 1, Brunch') && label.includes('2 recorded rounds'));
     assert.ok(brunch);
     await act(async () => fixture.previews.get(brunch)());
     assert.ok(fixture.text.has(fourth.description));
@@ -1022,5 +1031,61 @@ test('Favourites highlight the first three in display order and use medals only 
       await screen.close();
       delete globalThis.fixture;
     }
+  }
+});
+
+test('long Discover previews keep the action near the first three questions and reveal the full set', async () => {
+  const summary = { ...listing, questionCount: 10 };
+  const questions = Array.from({ length: 10 }, (_, i) => 'Prompt ' + (i + 1));
+  let saved;
+  const fixture = globalThis.fixture = { text: new Set(), read: () => ({ listing: summary, questions }),
+    savePhoneCopy: (_owner, _session, value) => { saved = value.questions; return 'phone-all'; } };
+  const screen = await mountProvider(ListingCard, () => null, {
+    summary, discovery: true, sessionId: 'session', owner: 'viewer', signal: new AbortController().signal,
+    onUse() {}, onUnavailable() {},
+  });
+  try {
+    await act(async () => fixture.expand());
+    assert.ok(fixture.text.has('Prompt 3'));
+    assert.equal(fixture.text.has('Prompt 4'), false);
+    assert.equal(fixture.showAll.label, 'Show all 10 questions');
+    assert.equal(typeof fixture.useTemplate, 'function');
+    await act(async () => fixture.showAll.onPress());
+    assert.ok(fixture.text.has('Prompt 10'));
+    assert.equal(fixture.pinned, true);
+    await act(async () => fixture.closeQuestions());
+    await act(async () => fixture.showAll.onPress());
+    await act(async () => fixture.useTemplate());
+    assert.deepEqual(saved, questions);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('Retry opening resumes use after a read or a local copy failure without opening twice', async () => {
+  for (const step of ['read', 'copy']) {
+    let reads = 0;
+    let copies = 0;
+    const opened = [];
+    const fixture = globalThis.fixture = {
+      read() {
+        if (++reads === 1 && step === 'read') throw new Error('Offline');
+        return template;
+      },
+      savePhoneCopy() {
+        if (++copies === 1 && step === 'copy') throw new Error('Storage unavailable');
+        return 'phone-a';
+      },
+    };
+    const screen = await mountProvider(ListingCard, () => null, {
+      summary: listing, initial: template, sessionId: 'session', owner: 'viewer',
+      signal: new AbortController().signal, onUse(id) { opened.push(id); }, onUnavailable() {},
+    });
+    try {
+      await act(async () => fixture.useTemplate());
+      assert.deepEqual(opened, []);
+      assert.equal(fixture.notice.action.label, 'Retry opening');
+      await act(async () => { fixture.notice.action.onPress(); fixture.notice.action.onPress(); });
+      assert.deepEqual(opened, ['phone-a']);
+      assert.equal(reads, 2);
+    } finally { await screen.close(); delete globalThis.fixture; }
   }
 });

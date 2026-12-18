@@ -1,14 +1,19 @@
+import { UnfinishedTemplates } from './unfinished-templates';
 import { AccountScreen } from '@/features/account/account-screen';
+import { useState } from 'react';
 import { FlatList, Keyboard, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { PageControls } from '@/use-directory';
-import { ActionFooter, Button, ChoiceRow, EmptyState, LoadingState, Dialog, Divider, KeyboardLayout, Notice, Screen, ScreenHeader, SearchEmpty, SearchField, Segments } from '@/design-system/ui';
+import { ActionFooter, Button, ChoiceRow, EmptyState, LoadingState, Dialog, Divider, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScreenToolbar, SearchEmpty, SearchField, Segments } from '@/design-system/ui';
 import { exitScreen } from '@/features/navigation/done-button';
 import { DirectoryBrowser } from '@/features/templates/template-discovery';
+import { createDirectoryView } from '../discovery/directory-view';
+import { DirectorySkeleton } from '../discovery/directory-skeleton';
+import { createListPosition, useTemplateListScroll } from '../template-list-scroll';
 import { OwnedTemplateFavourite } from '@/features/templates/template-favourite';
 import { useSession } from '@/state';
 import { useStyles } from './styles';
-import { tabs, deletionMessage, libraryDetail } from './model';
+import { tabs, deletionMessage, libraryDetail, type TemplateRow } from './model';
 import { TemplateCard } from './template-card';
 import { SourceCredit, TemplatePreview } from './template-preview';
 import { useTemplateLibrary } from './use-template-library';
@@ -20,7 +25,7 @@ export default function Templates() {
   const { author, editPhone, fromDraft, picker } = useLocalSearchParams();
   return <AccountScreen mainBanner={!picker && !editPhone && !fromDraft} banner="templates" destination="/templates" title="Templates" signInMessage="Sign in to manage templates and save your own question sets."
     exitLabel="Back" exitFallback="/(tabs)/profile">
-    <Library key={JSON.stringify([sessionId ?? user?.id ?? (demoMode ? 'demo' : 'guest'), author, editPhone, fromDraft, picker])} />
+    <Library key={JSON.stringify([sessionId, user?.id, demoMode, author, editPhone, fromDraft, picker])} />
   </AccountScreen>;
 }
 
@@ -29,7 +34,7 @@ function Library() {
   const library = useTemplateLibrary();
   const {
     router, sessionId, demoMode, search, setSearch, params, tab, setTab, rowsReady, page,
-    unreadable, owner, reloadPhone, loading, loadError, saving, error, setError, notice,
+    unreadable, phoneError, owner, reloadPhone, loading, loadError, saving, error, setError, notice,
     setNotice, draft, selecting, setSelecting, selectedIds, selected, setSelected,
     previewState, setPreviewState, setManagedId, libraryDialog, setLibraryDialog, preview,
     managed, deleteItem, deleteLabel, endSelection, items, startNew, startEdit,
@@ -40,12 +45,21 @@ function Library() {
   } = libraryActions(library);
 
   const picker = params.picker || params.fromDraft;
+  const [views] = useState(() => ({
+    mine: createListPosition(),
+    selection: createListPosition(),
+    discover: createDirectoryView(params.author),
+    favourites: createDirectoryView(),
+  }));
+  const scroll = useTemplateListScroll<TemplateRow>(selecting ? views.selection : views.mine, search.trim(),
+    tab === 'mine' && !draft && rowsReady && !page.restoring && (!loading || items.length > 0));
   const copiesOnly = selected.length > 0 && selected.every(item => item.alsoOnline);
   const selectionLabel = !copiesOnly ? 'Delete selected' : selected.length === 1 ? 'Remove phone copy' : 'Remove phone copies';
   const closeLibrary = () => exitScreen(router, '/(tabs)/profile');
-  const libraryHeading = <ScreenHeader mainBanner={!picker} banner="templates" title="Templates" back={{ onPress: closeLibrary }}
-    actions={tab === 'mine' && items.length > 0 && !picker ? <View style={styles.toolbarAction}><Button label="Select" accessibilityLabel="Select templates for deletion"
-      variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} /></View> : undefined} />;
+  const selectAction = tab === 'mine' && items.length > 0 && !picker ? <View style={styles.toolbarAction}>
+    <Button label="Select" accessibilityLabel="Select templates for deletion"
+      variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
+  </View> : undefined;
   const latestPreview = previewState?.mode === 'latest';
   const previewModal = previewState && (preview || previewState.mode !== 'library') && <TemplatePreview
     item={preview} sessionId={sessionId} latest={latestPreview}
@@ -61,27 +75,34 @@ function Library() {
   if (draft) return <TemplateEditor draft={draft} library={library} previewModal={previewModal}
     saveDraft={saveDraft} openOnlinePreview={openOnlinePreview} />;
 
+  const tabBar = !selecting && sessionId && owner && !demoMode ? <>
+    <ScreenToolbar back={{ onPress: closeLibrary }} actions={selectAction} />
+    <View style={styles.segments}>
+      <Segments options={tabs} value={tab} minOptionWidth={80}
+        onChange={value => { Keyboard.dismiss(); setTab(value); setManagedId(undefined); setError(undefined); }} />
+    </View>
+  </> : undefined;
   const header = selecting ? <ScreenHeader banner="templates" title="Select templates"
-    back={{ label: 'Cancel selection', onPress: endSelection, disabled: saving }} /> : <>
-    {libraryHeading}
-    {sessionId && owner && !demoMode && <View style={styles.segments}>
-      <Segments options={tabs} value={tab} minOptionWidth={98}
-        onChange={value => { setTab(value); setManagedId(undefined); setError(undefined); }} />
-    </View>}
-  </>;
+    back={{ label: 'Cancel selection', onPress: endSelection, disabled: saving }} />
+    : tabBar ? <Header mainBanner={!picker} banner="templates" title="Templates" />
+    : <ScreenHeader mainBanner={!picker} banner="templates" title="Templates" back={{ onPress: closeLibrary }} actions={selectAction} />;
   if (tab !== 'mine' && sessionId && owner) return (
     <Screen accent="templates" mainAccent={!picker}>
+      {tabBar}
       {rowsReady ? <DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
-        sessionId={sessionId} owner={owner} picker={picker} onUse={openRound} initialAuthor={params.author} />
-        : <KeyboardLayout>{header}<LoadingState message="Loading templates" /></KeyboardLayout>}
+        sessionId={sessionId} owner={owner} picker={picker} onUse={openRound} view={views[tab]} />
+        : <KeyboardLayout>{header}{tab === 'discover' ? <DirectorySkeleton /> : <LoadingState message="Loading templates" />}</KeyboardLayout>}
       {previewModal}
     </Screen>
   );
 
   return (
     <Screen accent="templates" mainAccent={!selecting && !picker}>
+      {tabBar}
       <KeyboardLayout>
         <FlatList
+          {...scroll}
+          key={selecting ? 'selection' : 'mine'}
           onEndReached={page.more} ListFooterComponent={<PageControls page={page} placement="footer" />}
           data={items}
           keyExtractor={(item) => item.id}
@@ -91,7 +112,8 @@ function Library() {
             <>
               {header}
               {!managed && !selecting && <Notice message={error ?? ''} />}
-              {unreadable.length > 0 && <>
+              {phoneError && <Notice message={phoneError} action={{ label: 'Retry', onPress: () => void reloadPhone() }} />}
+              {!phoneError && unreadable.length > 0 && <>
                 <Notice message={unreadable.length === 1 ? 'One saved template couldn’t be opened on this phone.'
                 : `${unreadable.length} saved templates couldn’t be opened on this phone.`}
                 action={{ label: 'Check again', onPress: () => {
@@ -100,8 +122,9 @@ function Library() {
                 <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
               </>}
               {picker && !selecting && <Text style={styles.pickerHint}>Tap a template to preview its questions. You can edit them before sending.</Text>}
-              {!selecting && <SearchField label="Search templates" value={search} onChangeText={setSearch} />}
+              {!selecting && <SearchField wrapLabel label="Search names or questions" value={search} onChangeText={setSearch} />}
               {selecting && !!search.trim() && <Text style={styles.pickerHint}>Matching “{search.trim()}”</Text>}
+              {!selecting && owner && !search.trim() && <UnfinishedTemplates owner={owner} resume={library.resume} />}
               {!selecting && <Button label="New template" onPress={startNew} />}
               <PageControls page={page} placement="header" />
               {!managed && notice && <Notice {...notice} />}
@@ -123,7 +146,7 @@ function Library() {
           ListEmptyComponent={loading ? <LoadingState message="Loading templates" />
             : loadError ? undefined
             : search.trim() && !selecting ? <SearchEmpty message="No matching templates." onClear={() => setSearch('')} />
-            : <EmptyState message={selecting ? 'No templates to select.' : 'No templates yet.'} />}
+            : <EmptyState message={selecting ? 'No templates to select.' : 'Create a template to reuse questions in future rounds.'} />}
         />
       </KeyboardLayout>
       {selecting && <ActionFooter pinned>

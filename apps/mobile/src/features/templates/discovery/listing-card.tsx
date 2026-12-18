@@ -1,3 +1,4 @@
+import { recordedRounds } from '../recorded-rounds';
 import { TemplateQuestions } from '../template-questions';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
@@ -5,7 +6,7 @@ import { useRouter } from 'expo-router';
 import { useListingActions, type ListingOptions } from './use-listing-actions';
 import { averageFormat } from '@/score-format';
 import {
-  Button, ButtonRow, FormSection, GalleryIcon, Notice, StarPicker,
+  ActionFooter, Button, ButtonRow, FormSection, GalleryIcon, Notice, ScreenHeader, ScreenModal, ScrollScreen, StarPicker,
 } from '@/design-system/ui';
 import { SafetyReportDialog } from '@/features/moderation/safety-report-dialog';
 import { TemplateHighlight, TemplatePreviewChevron, templatePosterInk, type TemplatePosition } from '@/features/templates/listing-podium';
@@ -27,7 +28,11 @@ type Props = CardProps & ListingOptions & {
 export function ListingCard(props: Props) {
   const { initial, position, podiumList = false, showUses = false,
     discovery = false, favourites = false, picker, onAuthor } = props;
-  const actions = useListingActions(props);
+  const [allQuestions, setAllQuestions] = useState(false);
+  const actions = useListingActions({ ...props, onUse: id => {
+    setAllQuestions(false);
+    props.onUse(id);
+  } });
   const { row, detail, working, error, notice, refreshRequired, pendingRatingCopy, changeRating } = actions;
   const { shareId } = row;
   const router = useRouter();
@@ -36,10 +41,11 @@ export function ListingCard(props: Props) {
   const [expanded, setExpanded] = useState(Boolean(initial));
   const [copyOptions, setCopyOptions] = useState(false);
   const [reporting, setReporting] = useState(false);
-  const loadError = <Notice message={error?.message ?? ''} action={error?.retryRead && !working
+  const loadError = <Notice message={error?.message ?? ''} action={error?.retryOpen && !working
+    ? { label: 'Retry opening', onPress: () => void actions.save(true) } : error?.retryRead && !working
     ? { label: 'Retry', onPress: () => void actions.refresh() } : undefined} />;
   if (refreshRequired) return <View style={[styles.card, !initial && styles.listCard]}>
-    {working && <ActivityIndicator accessibilityLabel="Loading" />}
+    {working && <ActivityIndicator accessibilityLabel="Checking template access" />}
     {loadError}
   </View>;
   const author = row.author && `@${row.author}`;
@@ -47,31 +53,33 @@ export function ListingCard(props: Props) {
   const count = `${row.questionCount} ${row.questionCount === 1 ? 'question' : 'questions'}`;
   const rating = row.listed ? ratingSummary('Template', row.starSum, row.ratingCount) : undefined;
   const canRate = row.listed && !row.owned;
-  const previewAction = expanded ? undefined : (picker || favourites) ? 'View questions'
-    : canRate ? (row.myRating ? 'Edit your rating' : 'Rate template') : undefined;
+  const previewAction = expanded ? undefined : 'View questions';
   const saveToRate = canRate && !row.saved;
-  const uses = `${row.useCount.toLocaleString()} measured ${row.useCount === 1 ? 'use' : 'uses'}`;
+  const uses = recordedRounds(row.useCount);
   const authorAndCount = [author, count].filter(Boolean).join(' · ');
   const listDetail = [authorAndCount, showUses && uses, rating].filter(Boolean).join(' · ');
   const label = podiumList
-    ? [position && `Rank ${position}`, row.name, uses, authorAndCount, rating, previewAction].filter(Boolean).join(', ')
+    ? [position && showUses && row.useCount > 0 && `Rank ${position}`, row.name, uses, authorAndCount, rating, previewAction].filter(Boolean).join(', ')
     : [row.name, description, listDetail, ...row.tagIds.map(templateTagLabel), previewAction].filter(Boolean).join(', ');
   const togglePreview = () => {
     setCopyOptions(false);
+    setAllQuestions(false);
     setExpanded(!expanded);
     if (!expanded) void actions.refresh();
   };
+  const shortenPreview = detail && detail.questions.length > 3;
   const rankUses = podiumList ? row.useCount : undefined;
   const posterInk = templatePosterInk(position);
   const posterText = posterInk && { color: posterInk };
   const previewShortcut = previewAction && <Text style={[styles.ratingAction, posterText]}>{previewAction}</Text>;
   const detailText = [styles.meta, posterText];
   const cardDetail = <View style={styles.detailRow}>
-    {author ? <Text numberOfLines={1} style={[...detailText, styles.shrink]}>{author}</Text> : null}
+    {author ? <Text style={[...detailText, styles.shrink]}>{author}</Text> : null}
     <Text style={[...detailText, styles.shrink]}>{count}</Text>
     {row.listed && (row.ratingCount ? <View style={styles.rating}>
       <GalleryIcon name="star" size={14} color={posterInk ?? colors.muted} />
       <Text style={detailText}>{averageFormat.format(roundedRating(row.starSum, row.ratingCount))}</Text>
+      <Text style={detailText}>({row.ratingCount.toLocaleString()})</Text>
     </View> : <Text style={detailText}>Unrated</Text>)}
   </View>;
   const usesLine = <Text style={detailText}>{uses}</Text>;
@@ -80,10 +88,11 @@ export function ListingCard(props: Props) {
   const favouriteCount = `${row.favouriteCount} ${row.favouriteCount === 1 ? 'favourite' : 'favourites'}`;
   const stats = !initial && (podiumList || showUses) ? favouriteCount : `${uses} · ${favouriteCount}`;
   const showReport = !row.owned && (expanded || (!favourites && !podiumList));
+  const useButton = <Button label={actions.opening ? 'Opening…' : 'Use in a round'} busy={actions.opening} disabled={working} onPress={() => void actions.save(true)} />;
   const favourite = row.listed ? <TemplateFavouriteButton name={row.name} favourited={row.favourited}
     color={posterInk} disabled={working} onPress={actions.toggleFavourite} /> : null;
-  return <View style={[styles.card, !initial && !position && styles.listCard]}>
-    {!initial && (position ? <TemplateHighlight position={position} template={row} title={row.name} useCount={rankUses}
+  return <View style={[styles.card, !initial && !position && styles.listCard, !initial && expanded && styles.openCard]}>
+    {!initial && (position ? <TemplateHighlight position={position} showMedal={showUses} template={row} title={row.name} useCount={rankUses}
       detail={cardDetail} expanded={expanded} discovery={discovery}
       preview={{ label, onPress: togglePreview, disabled: working, trailingAction: favourite }}>
       {!podiumList && showUses && usesLine}
@@ -104,7 +113,7 @@ export function ListingCard(props: Props) {
       {favourite}
       {discovery && <TemplatePreviewChevron expanded={expanded} color={colors.muted} disabled={working} onPress={togglePreview} />}
     </View>)}
-    {expanded && detail && <View style={styles.metadata}>
+    {expanded && detail && <View style={[styles.metadata, !initial && styles.previewInset]}>
       {initial && <TemplateCover template={row} title={row.name} count={detail.questions.length} />}
       {initial && (authorAction || favourite) && <View style={styles.summaryRow}>
         <View style={styles.creator}>{authorAction}</View>
@@ -115,11 +124,13 @@ export function ListingCard(props: Props) {
       {row.listed && <Text style={styles.meta}>{stats}</Text>}
       <TemplateTags ids={row.tagIds} />
     </View>}
-    {expanded && detail && <View style={styles.expandedContent}>
-      <TemplateQuestions prompts={detail.questions} />
+    {expanded && detail && <View style={[styles.expandedContent, !initial && styles.previewInset]}>
+      <TemplateQuestions prompts={shortenPreview ? detail.questions.slice(0, 3) : detail.questions} />
+      {shortenPreview && <Button variant="ghost" label={`Show all ${detail.questions.length} questions`}
+        onPress={() => setAllQuestions(true)} />}
       <View style={styles.expandedActions}>
         <ButtonRow>
-          <Button label="Use template" disabled={working} onPress={() => void actions.save(true)} />
+          {useButton}
           {!row.owned && <Button label={copyOptions ? 'Hide options' : 'Save or customize'} variant="secondary"
             disabled={working} onPress={() => setCopyOptions(!copyOptions)} />}
         </ButtonRow>
@@ -128,7 +139,7 @@ export function ListingCard(props: Props) {
         {copyOptions && !row.owned && !row.privateCopyId && <Button label="Save privately online" variant="secondary" disabled={working} onPress={actions.savePrivately} />}
         {copyOptions && !row.owned && <Button label="Customize a copy" variant="secondary" disabled={working}
           onPress={() => void actions.customize(id => router.push({ pathname: '/templates', params: { editPhone: id, picker } }))} />}
-        <Button label="Share link" variant="ghost" onPress={() => void actions.share()} />
+        <Button label="Share link" disabled={working} variant="ghost" onPress={() => void actions.share()} />
       </View>
       {canRate && <FormSection title="Your rating">
         {saveToRate ? (pendingRatingCopy ? (
@@ -150,8 +161,17 @@ export function ListingCard(props: Props) {
       {showReport && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
         disabled={working} onPress={() => { actions.startReport(); setReporting(true); }} />}
     </View>}
-    {working && <ActivityIndicator accessibilityLabel="Loading" />}
-    {loadError}
+    {working && !actions.opening && <ActivityIndicator accessibilityLabel="Loading" />}
+    {!allQuestions && loadError}
+    {allQuestions && detail && <ScreenModal onRequestClose={() => setAllQuestions(false)}>
+      <ScrollScreen style={styles.questionScreen} accent="templates" accessibilityViewIsModal footer={<ActionFooter pinned>
+        {loadError}
+        {useButton}
+      </ActionFooter>}>
+        <ScreenHeader title={row.name} banner="templates" back={{ label: 'Back to preview', onPress: () => setAllQuestions(false) }} />
+        <TemplateQuestions prompts={detail.questions} />
+      </ScrollScreen>
+    </ScreenModal>}
     <Notice tone="success" message={notice} />
     {reporting && <SafetyReportDialog type="TEMPLATE" target={shareId} onClose={() => setReporting(false)}
       onUnavailable={() => {

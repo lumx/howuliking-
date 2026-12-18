@@ -37,9 +37,9 @@ export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, 
         checked && role === 'checkbox' && styles.checkedRow, pressed && styles.choicePressed, disabled && !checked && styles.disabled]}>
       {leading}
       <RowLabel label={label} detail={detail} />
-      <View style={[styles.indicator, role === 'radio' && styles.radioIndicator, active && { backgroundColor: selection.fill }]}>
+      <View style={[styles.indicator, active && role === 'checkbox' && { backgroundColor: selection.fill }]}>
         <GalleryIcon name={role === 'radio' ? (checked ? 'radio-button-on' : 'radio-button-off') : (checked ? 'checkbox' : 'square-outline')}
-          size={24} color={active ? selection.ink : colors.muted} />
+          size={24} fill={active && role === 'radio' ? selection.fill : undefined} color={active ? selection.ink : colors.muted} />
       </View>
     </Pressable>
   );
@@ -61,7 +61,6 @@ const useStyles = themedStyles((colors) => ({
   checkedRow: { backgroundColor: colors.inset },
   choicePressed: { opacity: 0.72 },
   indicator: { width: 24, height: 24, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
-  radioIndicator: { borderRadius: 12 },
   radio: { minHeight: 54 },
   disabled: { opacity: 0.5 },
   copy: { flex: 1, minWidth: 0 },

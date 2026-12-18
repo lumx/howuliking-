@@ -3,10 +3,16 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { mountProvider } from './mount-provider';
 
+jest.doMock("@/secure-local-storage", () => ({ encryptedStorage: {
+  getAllKeys: async () => [...(fixture.journal?.keys() ?? [])],
+  getItem: async key => fixture.journal?.get(key),
+  setItem: async (key, value) => fixture.journal?.set(key, value),
+  removeItem: async key => fixture.journal?.delete(key),
+} }));
 jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
   const defaultNavigation = {};
-  return { useFocusEffect: callback => useEffect(callback, [callback]), useRouter: () => fixture.router,
+  return { usePreventRemove: (enabled, callback) => { fixture.prevent = enabled ? callback : undefined; }, useFocusEffect: callback => useEffect(callback, [callback]), useRouter: () => fixture.router,
     useCanGoBack: () => fixture.canGoBack ?? false,
     useNavigation: () => fixture.navigation ?? defaultNavigation, useLocalSearchParams: () => fixture.params, Redirect: () => null };
 });
@@ -16,7 +22,11 @@ jest.doMock("react-native", () => {
     if (props.accessibilityLabel) fixture.previews?.set(props.accessibilityLabel, props.onPress);
     return props.children;
   }, Text = ({ children }) => { fixture.text?.push(children); return null; }, Share = {};
-  return { AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: { OS: 'android' }, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Pressable, Text, Share, FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }) => {
+  const AppState = { addEventListener: (_, listener) => {
+    fixture.appState = listener;
+    return { remove() { delete fixture.appState; } };
+  } };
+  return { AppState, AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: { OS: 'android' }, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: (_, fn) => { fixture.back = fn; return { remove() { delete fixture.back; } }; } }, View, Pressable, Text, Share, FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }) => {
     fixture.items = data;
     return createElement(Fragment, null, ListHeaderComponent, fixture.renderFirst && data.length ? renderItem({ item: data[0] }) : null, ListFooterComponent);
   } };
@@ -44,12 +54,12 @@ jest.doMock("@/features/templates/template-tags", () => {
 });
 jest.doMock("@/design-system/ui", () => {
   const Screen = ({ children }) => children, ScrollScreen = ({ children, footer }) => require("react").createElement(require("react").Fragment, null, children, footer), KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
-  const Notice = props => { if (props.message) fixture.notice = props.message; return null; }, Divider = () => null, ErrorState = Divider, FieldError = Divider, OptionsButton = Divider;
+  const Notice = props => { if (props.message) { fixture.notice = props.message; fixture.recovery = props.action; } return null; }, Divider = () => null, ErrorState = Divider, FieldError = Divider, OptionsButton = Divider;
   return {
     GalleryIcon: () => null,
     ChoiceRow: props => { fixture.choices?.set(props.label, props); return null; },
-    Dialog: ({ children, title, message }) => { fixture.dialog = { title, message }; return children; },
-    LoadingState: () => null, EmptyState: () => null, Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: ({ actions }) => actions ?? null, Segments: ({ onChange }) => { fixture.selectTab = onChange; return null; }, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
+    Dialog: ({ children, title, message, onClose }) => { fixture.dialog = { title, message, onClose }; return children; },
+    LoadingState: () => null, EmptyState: () => null, Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenToolbar: ({ actions, back }) => { fixture.toolbarBack = back; return actions ?? null; }, ScreenHeader: ({ actions, back }) => { fixture.toolbarBack = back; return actions ?? null; }, Segments: ({ onChange }) => { fixture.selectTab = onChange; return null; }, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
 });
 jest.doMock("@/features/rounds/question-editor", () => {
   const { createElement, Fragment } = require("react");
@@ -64,7 +74,7 @@ jest.doMock("@/features/templates/phone-templates", () => ({ loadPhoneLibrary: a
 jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () => fixture.draft }));
 jest.doMock("@/features/templates/save-template", () => {
   class TemplateEditConflict extends Error {}
-  return { copyOrRetryTemplate: () => {}, createOrRetryTemplate: (client, input) => fixture.create?.(input), TemplateEditConflict };
+  return { copyOrRetryTemplate: () => {}, createOrRetryTemplate: (client, input, attempt, checkpoint) => fixture.create?.(input, checkpoint), TemplateEditConflict };
 });
 jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => ({ message: error.message, code: error.code }) }));
@@ -123,9 +133,9 @@ test('a late round draft cannot replace a template the user has started writing'
   const screen = await mountProvider(Templates, () => {});
   try {
     await act(async () => fixture.buttons.get('New template').onPress());
-    await act(async () => fixture.fields.get('Name').onChangeText('My new questions'));
+    await act(async () => fixture.fields.get('Template name').onChangeText('My new questions'));
     await act(async () => pending.resolve({ title: 'Earlier draft', questions: [] }));
-    assert.equal(fixture.fields.get('Name').value, 'My new questions');
+    assert.equal(fixture.fields.get('Template name').value, 'My new questions');
   } finally { await screen.close(); delete globalThis.fixture; }
 });
 
@@ -135,7 +145,7 @@ test('using a saved customization or draft template returns to the composer that
     const pushes = [];
     const returns = [];
     const fixture = globalThis.fixture = {
-      params, buttons: new Map(), fields: new Map(), nextId: 0,
+      params, journal: new Map(), buttons: new Map(), fields: new Map(), nextId: 0,
       session: { user: { id: 'owner' }, sessionId: 'session' },
       router: { push: route => pushes.push(route), dismissTo: route => returns.push(route) },
       library: new Map([['phone-copy', { id: 'phone-copy', title: 'Karaoke', questions, phone: true, borrowed: true, builtIn: false }]]),
@@ -143,13 +153,14 @@ test('using a saved customization or draft template returns to the composer that
     };
     const screen = await mountProvider(Templates, () => {});
     try {
-      await act(async () => fixture.fields.get('Name').onChangeText('My karaoke'));
+      await act(async () => fixture.fields.get('Template name').onChangeText('My karaoke'));
       await act(async () => fixture.buttons.get('Save template').onPress());
-      const saved = fixture.library.get('phone-template-1');
+      const saved = fixture.library.get('phone-template-2');
       assert.equal(saved.title, 'My karaoke');
-      await act(async () => fixture.buttons.get('Use template').onPress());
+      assert.equal(fixture.journal.size, 0);
+      await act(async () => fixture.buttons.get('Use in a round').onPress());
       assert.deepEqual(pushes, []);
-      assert.deepEqual(returns, [{ pathname: '/new-round', params: { templateId: saved.id, selection: 'template-2' } }]);
+      assert.deepEqual(returns, [{ pathname: '/new-round', params: { templateId: saved.id, selection: 'template-3' } }]);
     } finally {
       await screen.close();
       delete globalThis.fixture;
@@ -195,14 +206,14 @@ test('Discover rejection keeps the template open for editing without changing vi
   };
   const screen = await mountProvider(Templates, () => {});
   try {
-    await act(async () => fixture.choices.get('Public directory').onPress());
+    await act(async () => fixture.choices.get('Public in Discover').onPress());
     await act(async () => fixture.fields.get('Short description').onChangeText('Fixture description'));
-    await act(async () => fixture.buttons.get('Save to public directory').onPress());
+    await act(async () => fixture.buttons.get('Publish to Discover').onPress());
     assert.match(fixture.notice, /can’t be listed in Discover/);
-    assert.equal(fixture.choices.get('Public directory').checked, true);
+    assert.equal(fixture.choices.get('Public in Discover').checked, true);
     assert.equal(fixture.fields.get('Short description').value, 'Fixture description');
     await act(async () => fixture.fields.get('Short description').onChangeText('Revised description'));
-    await act(async () => fixture.buttons.get('Save to public directory').onPress());
+    await act(async () => fixture.buttons.get('Publish to Discover').onPress());
     assert.deepEqual(submitted.map(input => [input.visibility, input.description]),
       [['LISTED', 'Fixture description'], ['LISTED', 'Revised description']]);
     fixture.fields.clear();
@@ -309,5 +320,145 @@ test('selecting a synced copy only removes it from the phone and keeps the onlin
     assert.equal(fixture.library.size, 0);
     assert.deepEqual(fixture.items, [online]);
     assert.match(fixture.notice, /Phone copy removed/);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('template exit guards distinguish unchanged, cancelled and discarded edits', async () => {
+  const fixture = globalThis.fixture = {
+    params: {}, buttons: new Map(), fields: new Map(), choices: new Map(), nextId: 0,
+    session: { user: { id: 'owner' }, sessionId: 'session' }, library: new Map(),
+  };
+  const screen = await mountProvider(Templates, () => {});
+  const tap = label => act(async () => fixture.buttons.get(label).onPress());
+  try {
+    await tap('New template');
+    assert.equal(fixture.prevent, undefined);
+    assert.equal(fixture.choices.get('On this phone').checked, true);
+    assert.ok(fixture.choices.get('Public in Discover').detail);
+    await act(async () => fixture.toolbarBack.onPress());
+    assert.equal(fixture.dialog, undefined);
+    await tap('New template');
+    await act(async () => fixture.fields.get('Template name').onChangeText('Dinner'));
+    await act(async () => fixture.back());
+    assert.equal(fixture.dialog.title, 'Discard changes?');
+    await act(async () => fixture.dialog.onClose());
+    assert.equal(fixture.fields.get('Template name').value, 'Dinner');
+    await act(async () => fixture.fields.get('Template name').onChangeText(''));
+    assert.equal(fixture.prevent, undefined);
+    await act(async () => fixture.choices.get('Public in Discover').onPress());
+    let resumed = 0;
+    await act(async () => fixture.prevent({ repeat: () => resumed++ }));
+    assert.equal(resumed, 0);
+    await tap('Discard changes');
+    assert.equal(resumed, 1);
+    assert.equal(fixture.back, undefined);
+    assert.equal(fixture.library.size, 0);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('phone library failures keep online results and let the user reload local copies', async () => {
+  const online = { id: 'remote', title: 'Online', questions: [] };
+  const local = { id: 'phone-a', phone: true, title: 'On device', questions: [] };
+  let reads = 0;
+  const fixture = globalThis.fixture = {
+    params: {}, buttons: new Map(), online: [online], session: { user: { id: 'owner' }, sessionId: 'session' },
+    async readPhone() {
+      if (++reads === 1) throw new Error('Storage unavailable');
+      return { items: [local], unreadable: [] };
+    },
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    assert.deepEqual(fixture.items.map(item => item.id), ['remote']);
+    assert.equal(fixture.recovery.label, 'Retry');
+    await act(async () => fixture.recovery.onPress());
+    assert.deepEqual(fixture.items.map(item => item.id), ['phone-a', 'remote']);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('unsaved edits survive restart, stay with their owner, and disappear after discard', async () => {
+  const journal = new Map();
+  const open = async (id = 'owner') => {
+    globalThis.fixture = { params: {}, nextId: 0, buttons: new Map(), fields: new Map(), choices: new Map(),
+      library: new Map(), session: { user: { id }, sessionId: id }, journal };
+    return mountProvider(Templates, () => {});
+  };
+  const tap = label => act(async () => fixture.buttons.get(label).onPress());
+  let screen = await open();
+  try {
+    await tap('New template');
+    assert.equal(journal.size, 0);
+    await act(async () => fixture.fields.get('Template name').onChangeText('Dinner'));
+    await act(async () => fixture.choices.get('Public in Discover').onPress());
+    await act(async () => fixture.fields.get('Short description').onChangeText('A long dinner'));
+    await screen.close();
+    screen = await open('another');
+    assert.equal(fixture.buttons.has('Resume draft · Dinner'), false);
+    await screen.close();
+    screen = await open();
+    await tap('Resume draft · Dinner');
+    assert.equal(fixture.choices.get('Public in Discover').checked, true);
+    assert.equal(fixture.fields.get('Short description').value, 'A long dinner');
+    await act(async () => fixture.back());
+    await tap('Discard changes');
+    assert.equal(journal.size, 0);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('typing batches encrypted writes, background flushes the latest edit and discard cancels pending work', async () => {
+  jest.useFakeTimers();
+  const journal = new Map();
+  const write = jest.spyOn(journal, 'set');
+  globalThis.fixture = { params: {}, nextId: 0, buttons: new Map(), fields: new Map(), choices: new Map(),
+    library: new Map(), session: { user: { id: 'owner' }, sessionId: 'owner' }, journal };
+  const change = value => act(async () => fixture.fields.get('Template name').onChangeText(value));
+  const title = () => JSON.parse([...journal.values()][0]).draft.title;
+  let screen;
+  try {
+    screen = await mountProvider(Templates, () => {});
+    await act(async () => fixture.buttons.get('New template').onPress());
+    await change('D');
+    assert.equal(title(), 'D');
+    for (const value of ['Di', 'Din', 'Dinn', 'Dinne', 'Dinner']) await change(value);
+    assert.equal(write.mock.calls.length, 1);
+    await act(async () => jest.advanceTimersByTimeAsync(250));
+    assert.equal(title(), 'Dinner');
+    assert.equal(write.mock.calls.length, 2);
+    await change('Dinner out');
+    await act(async () => fixture.appState('background'));
+    assert.equal(title(), 'Dinner out');
+    await act(async () => fixture.appState('active'));
+    await change('Dinner outside');
+    await act(async () => fixture.back());
+    await act(async () => fixture.buttons.get('Discard changes').onPress());
+    await act(async () => jest.advanceTimersByTimeAsync(1000));
+    assert.equal(journal.size, 0);
+    assert.equal(write.mock.calls.length, 3);
+  } finally { await screen?.close(); jest.useRealTimers(); delete globalThis.fixture; }
+});
+
+test('retrying a failed local backup keeps edits private until the user explicitly saves again', async () => {
+  const submitted = [];
+  const journal = new Map();
+  const write = jest.spyOn(journal, 'set');
+  globalThis.fixture = {
+    params: { fromDraft: '1' }, buttons: new Map(), choices: new Map(), fields: new Map(), nextId: 0,
+    session: { user: { id: 'owner' }, sessionId: 'session' }, library: new Map(), journal,
+    draft: { title: 'Party', questions: [{ id: 'q', prompt: 'Music?', position: 0 }] },
+    async create(input, checkpoint) { await checkpoint(); submitted.push(input); throw new Error('Offline'); },
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    await act(async () => fixture.choices.get('Private online').onPress());
+    await act(async () => fixture.fields.get('Template name').onChangeText('Party edits'));
+    write.mockImplementationOnce(() => { throw new Error('Storage unavailable'); });
+    await act(async () => fixture.buttons.get('Save template').onPress());
+    assert.equal(fixture.recovery.label, 'Retry backup');
+    assert.equal(fixture.fields.get('Template name').value, 'Party edits');
+    await act(async () => fixture.recovery.onPress());
+    assert.match(fixture.notice, /Try saving again/);
+    assert.equal(submitted.length, 0);
+    await act(async () => fixture.buttons.get('Save template').onPress());
+    assert.deepEqual(submitted.map(input => input.name), ['Party edits']);
   } finally { await screen.close(); delete globalThis.fixture; }
 });

@@ -19,7 +19,7 @@ export const sortDescriptions: Record<TemplateSort, string> = {
   match: 'Exact title matches come first. Available only for title searches.',
   newest: 'Shows the most recently listed templates first.',
   rated: 'Ranks rated templates by their average and number of ratings.',
-  used: 'Shows templates with the most measured round uses first.',
+  used: 'Counts published rounds using these exact questions when measurement is enabled.',
 };
 export const sorts = Object.keys(sortLabels) as TemplateSort[];
 export const minimumRatings = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];

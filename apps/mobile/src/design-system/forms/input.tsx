@@ -20,7 +20,7 @@ export function Input({ style, multiline, invalid, onFocus, onBlur, ...props }: 
 const useStyles = themedStyles(colors => ({
   focusedInput: { borderColor: colors.action },
   invalidInput: { borderColor: colors.yellow },
-  inputFrame: { minHeight: 48, borderRadius: radius.control, borderWidth: fieldBorderWidth, borderColor: colors.line,
+  inputFrame: { minHeight: 48, borderRadius: radius.control, borderWidth: fieldBorderWidth, borderColor: colors.inputOutline,
     backgroundColor: colors.paper, paddingHorizontal: spacing.md },
   input: { ...typography.body, paddingVertical: spacing.sm, color: colors.ink, textAlignVertical: 'center' },
   multiline: { minHeight: 100, textAlignVertical: 'top' },

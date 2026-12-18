@@ -7,7 +7,7 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { deletePhoneTemplate, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/features/templates/phone-templates';
 import { appendPendingQuestion, questionDraftError } from '@/features/rounds/question-draft';
 import { copyOrRetryTemplate, createOrRetryTemplate, TemplateEditConflict } from '@/features/templates/save-template';
-import { type TemplateRow, deletionNotice, templateClient, shareUrl } from './model';
+import { TemplateBackupError, retryAfterBackup, type TemplateRow, deletionNotice, templateClient, shareUrl } from './model';
 import { type TemplateLibrary } from './use-template-library';
 
 export function libraryActions(library: TemplateLibrary) {
@@ -30,7 +30,11 @@ export function libraryActions(library: TemplateLibrary) {
       return;
     }
     if (questionDraftError(draft)) { editorFocus.current?.focusInvalid(); return; }
-    if (draft.destination === 'LISTED' && !draft.description.trim()) { descriptionInput.current?.focus(); return; }
+    if (draft.destination === 'LISTED' && !draft.description.trim()) {
+      editorFocus.current?.revealFooter();
+      requestAnimationFrame(() => descriptionInput.current?.focus());
+      return;
+    }
     const ready = appendPendingQuestion(draft, randomUUID);
     if (!ready) return;
     const questions = ready.questions.map((question) => question.prompt.trim());
@@ -85,7 +89,10 @@ export function libraryActions(library: TemplateLibrary) {
           saved = mapTemplate(await changeVisibility(sessionId, original, draft.destination));
         } else {
           saved = updating ? mapTemplate(await client.saveTemplate({ id: original.id, templateInput, expectedRevision: original.editRevision }))
-            : await createOrRetryTemplate(client, templateInput, attemptRef);
+            : await createOrRetryTemplate(client, templateInput, attemptRef, async () => {
+              await library.checkpoint(draft);
+              if (!current()) throw new Error('The active session changed.');
+            });
         }
         if (!current()) return;
       }
@@ -98,8 +105,14 @@ export function libraryActions(library: TemplateLibrary) {
       }
       if (!search && tab === 'mine') void page.refresh();
     } catch (cause) {
+      // Backup failures already have a local retry action in the editor.
+      if (cause instanceof TemplateBackupError) {
+        if (current()) setError(retryAfterBackup);
+        return;
+      }
       const failure = await describeApiError(cause, 'Couldn’t save the template. Try again.');
       if (!current()) return;
+      library.setPreviousAudience(attemptRef.current?.id ? undefined : attemptRef.current?.input.visibility);
       const missingRevision = failure.code === 'TEMPLATE_REVISION_REQUIRED';
       if (cause instanceof TemplateEditConflict || failure.code === 'TEMPLATE_CHANGED' || missingRevision) {
         const source = attemptRef.current?.id ?? draft.original?.id;
@@ -119,6 +132,7 @@ export function libraryActions(library: TemplateLibrary) {
   }
 
   function showSavedPreview(saved: TemplateRow | string) {
+    library.finishDraft();
     setDraft(null);
     setTab('mine');
     setSearch('');
@@ -153,6 +167,7 @@ export function libraryActions(library: TemplateLibrary) {
   function applyEditsToLatest() {
     if (!preview) return;
     attemptRef.current = null;
+    library.setPreviousAudience(undefined);
     setDraft(current => current && { ...current, original: preview, conflictSourceId: undefined });
     setError(undefined);
     closePreview();

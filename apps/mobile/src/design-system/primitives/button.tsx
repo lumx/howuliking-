@@ -46,7 +46,7 @@ export function ButtonControl({ label, onPress, variant = 'primary', disabled = 
   return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
     accessibilityState={{ disabled: disabled && !busy, busy }} disabled={disabled && !busy} onPress={busy ? undefined : onPress}
     style={({ pressed }) => [styles.button, labelInsets, styles[variant], fill && styles.accentOutline, accentFill,
-      inNotice && styles.noticeAction, stretch && styles.stretch, pressed && styles.pressed, (disabled || busy) && styles.disabled]}>
+      inNotice && styles.noticeAction, stretch && styles.stretch, pressed && styles.pressed, disabled && !busy && styles.disabled]}>
     {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={labelColor} size="small" />
       : icon ? <GalleryIcon name={icon} size={Math.round(typography.button.lineHeight * fontScale)} color={labelColor} /> : null}
     <Text style={[styles.label, compact && styles.compactLabel, labelInk]}>{label}</Text>

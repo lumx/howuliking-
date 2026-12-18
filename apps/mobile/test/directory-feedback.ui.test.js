@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { act, createElement, Fragment } from 'react';
+import { renderHook } from '@testing-library/react-native';
 import { mountProvider } from './mount-provider';
 
 jest.doMock("@/client-policy", () => ({ ...jest.requireActual('@/client-policy'), searchDebounceMs: 0, staggeredPollMs: ms => ms }));
@@ -124,6 +125,73 @@ test('retry checks the failed cursor for pagination and the first page for refre
   assert.deepEqual(calls, [undefined, 'next', 'next', undefined, undefined]);
   assert.deepEqual(fixture.page.items.map(item => item.id), ['first']);
   } finally { await screen.close(); }
+});
+
+test('the template directory rebuilds visited pages before showing restored results', async () => {
+  jest.useFakeTimers();
+  const calls = [];
+  let enabled = true;
+  let revision = 'old';
+  let denied = false;
+  let continuation;
+  const fixture = globalThis.fixture = {
+    read: async cursor => {
+      calls.push(cursor);
+      if (denied) throw Object.assign(new Error('Access ended.'), { status: 403 });
+      if (!cursor) return { items: [{ id: revision }], nextCursor: revision + '-cursor' };
+      return continuation?.promise ?? { items: [{ id: cursor }] };
+    },
+  };
+  function Directory() {
+    fixture.page = useDirectory('templates', 'Film', enabled, undefined, { restorePageDepth: true });
+    return null;
+  }
+  const tick = () => act(async () => { jest.advanceTimersByTime(0); });
+  let view;
+  try {
+    view = await renderHook(Directory);
+    await tick();
+    await act(async () => fixture.page.more());
+    assert.deepEqual(fixture.page.items.map(item => item.id), ['old', 'old-cursor']);
+
+    enabled = false;
+    await view.rerender();
+    revision = 'fresh';
+    continuation = Promise.withResolvers();
+    enabled = true;
+    await view.rerender();
+    await tick();
+    assert.deepEqual(calls, [undefined, 'old-cursor', undefined, 'fresh-cursor']);
+    assert.equal(fixture.page.restoring, true);
+    assert.deepEqual(fixture.page.items, []);
+
+    await act(async () => continuation.resolve({ items: [{ id: 'fresh second' }] }));
+    assert.deepEqual(fixture.page.items.map(item => item.id), ['fresh', 'fresh second']);
+
+    enabled = false;
+    await view.rerender();
+    denied = true;
+    enabled = true;
+    await view.rerender();
+    await tick();
+    assert.deepEqual(fixture.page.items, []);
+    assert.equal(fixture.page.error, 'Access ended.');
+
+    enabled = false;
+    await view.rerender();
+    enabled = true;
+    await view.rerender();
+    await tick();
+    assert.equal(fixture.page.loading, false);
+    assert.equal(fixture.page.error, 'Access ended.');
+    denied = false;
+    await act(async () => fixture.page.retry());
+    assert.deepEqual(calls.slice(4), [undefined, undefined]);
+    assert.deepEqual(fixture.page.items.map(item => item.id), ['fresh']);
+  } finally {
+    await view?.unmount();
+    jest.useRealTimers();
+  }
 });
 
 test('an accepted request disappears while the sender stays on Requests without push', async () => {

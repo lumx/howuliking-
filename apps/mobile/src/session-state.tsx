@@ -1,3 +1,4 @@
+import { clearTemplateDrafts } from './features/templates/library/template-recovery';
 import { isReviewAddress, validReviewPassword } from '@/store-review';
 import { clearPhoneTemplates } from './features/templates/phone-templates';
 import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -864,6 +865,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             encryptedStorage.removeItem(roundReceiptStorageKey(user.id)),
             pendingGroupAttempts.clear(user.id),
             clearPhoneTemplates(user.id),
+            clearTemplateDrafts(user.id),
             AsyncStorage.getAllKeys().then((keys) =>
               AsyncStorage.multiRemove(keys.filter((key) => key.startsWith(inviteStoragePrefix(user.id))
                 || key.startsWith(roundCelebrationStoragePrefix(user.id))

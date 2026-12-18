@@ -46,7 +46,7 @@ const journeys = [
   {name:'Profile & templates',start:['profile','templates','activity'],screens:[
     ['profile','Profile','Find a vote you cast or reopen a set of prompts.'],
     ['templates','Templates','Preview a saved template, browse the directory or create a question set.'],
-    ['discover','Discover templates','Choose Rate template on a listing or filter the directory by minimum rating.'],
+    ['discover','Discover templates','Choose View questions on a listing or filter the directory by minimum rating.'],
     ['activity','Voting history','Open your private saved ballot, then return to the history list.'],
     ['newTemplate','New template','Name your question set, edit its prompts and choose where to save it.'],
     ['templateOptions','Template options','Favourite a listed template or open the editor from its management buttons.'],
@@ -143,7 +143,7 @@ function directoryRatingSection(v,p){
   '<p class="sub">Save this template to leave a rating.</p>'+button('Save to phone to rate','saveDirectory-'+p.id,'secondary'));
 }
 function directoryPreviewActions(v,p){
- return button('Use template','useDirectory-'+p.id)+(v.directorySaves.has(p.id)?button('Save to phone','saveDirectory-'+p.id,'secondary'):'');
+ return button('Use in a round','useDirectory-'+p.id)+(v.directorySaves.has(p.id)?button('Save to phone','saveDirectory-'+p.id,'secondary'):'');
 }
 function galleryDirectory(v,q){
  const favourites=v.tab===2,sort=currentTemplateSort(v);
@@ -159,9 +159,9 @@ function galleryDirectory(v,q){
  const results=entries.map((p,i)=>{
   const position=favouriteLeaders.length?favouriteLeaders.indexOf(p):i;
   const rank=position>=0&&position<3&&(!favourites||!q)?position+1:undefined;
-  const medal=rank&&(!favourites||favouriteLeaders.length)?rank:undefined;
+  const medal=rank&&sort===3&&p.uses>0&&(!favourites||favouriteLeaders.length)?rank:undefined;
   const paper=rank?' template-paper':'';
-  const uses=p.uses+' measured '+(p.uses===1?'use':'uses');
+  const uses=p.uses?p.uses+' recorded '+(p.uses===1?'round':'rounds'):'No recorded rounds yet';
   const showUses=!favourites||sort===3;
   const open=v.directoryPreview===p.id, attrs='aria-expanded="'+open+'"', action='previewDirectory-'+p.id;
   const heart=favouriteButton(p.id===v.personalTemplate?.id?v.ownFavourite:v.directoryFavourites.has(p.id),
@@ -169,8 +169,8 @@ function galleryDirectory(v,q){
   const {count,average}=directoryStats(v,p);
   const metadata='<small class="directory-meta">'+(p.author?'<span class="directory-author">@'+esc(p.author)+'</span>':'')+
    '<span>'+questionCount(p)+'</span><span class="directory-rating" aria-label="'+(count?'Template rating '+average.toFixed(1)+' out of 5':'No template ratings yet')+'">'+
-   (count?icon('star')+average.toFixed(1):'Unrated')+'</span></small>';
-  const rateAction=open?'':favourites?'View questions':p.id===v.personalTemplate?.id?'':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
+   (count?icon('star')+average.toFixed(1)+' ('+count+')':'Unrated')+'</span></small>';
+  const rateAction=open?'':'View questions';
   const rateCue=rateAction?'<small class="directory-rate-action">'+rateAction+'</small>':'';
   const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong>'+
    metadata+(showUses?'<small>'+uses+'</small>':'')+rateCue+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
@@ -180,11 +180,11 @@ function galleryDirectory(v,q){
    (rank?'data-rank="'+rank+'" ':'')+(medal?'data-medal="'+medal+'"':'')+'>'+
    (rank?templateHighlight(p,rank,action,p.author?'@'+p.author:'',attrs,{
     uses:medal?uses:undefined,metadata,
-    rateCue:(favourites&&showUses&&!favouriteLeaders.length?'<small>'+uses+'</small>':'')+rateCue,edgeChevron:true,expanded:open
+    rateCue:(showUses&&!medal?'<small>'+uses+'</small>':'')+rateCue,edgeChevron:true,expanded:open
    }):compact)+heart+chevron+'</div>'+
    (open?templateQuestions(p)+directoryPreviewActions(v,p)+directoryRatingSection(v,p)+authorLink:'')+'</article>';
  }).join('');
- return results?'<p class="section section-break">'+(favourites?(favouriteLeaders.length?'Most-used templates':'Favourited listings'):'From the directory')+'</p>'+results:
+ return results?'<p class="section section-break">'+(favourites?(favouriteLeaders.length?'Most-used templates':'Favourited listings'):'Templates')+'</p>'+results:
   notice(favourites?'No matching favourites.':'No matching templates.')+
   (q||v.directoryTags.length||v.directoryMinRating||directoryFilterActive(v)?button('Clear search and filters','clearDirectoryFilters','secondary'):'');
 }
@@ -201,7 +201,7 @@ function templateSortDialog(v){
    'aria-label="'+label+'" aria-pressed="'+(value===(v.directoryMinRating??0))+'"');
  };
  const sort=currentTemplateSort(v),descriptions=['Exact title matches come first. Available only for title searches.','Shows the most recently listed templates first.',
-  'Ranks rated templates by their average and number of ratings.','Shows templates with the most measured round uses first.'];
+  'Ranks rated templates by their average and number of ratings.','Counts published rounds using these exact questions when measurement is enabled.'];
  return '<div class="template-overlay"><div class="template-dialog directory-filter-dialog" role="dialog" aria-modal="true" aria-label="Filter and sort">'+
   '<header class="spaced"><h3>Filter and sort</h3>'+button('Reset','resetDirectoryFilters','ghost',directoryFilterActive(v)?'':'disabled')+'</header><div class="directory-filter-body"><h4>Sort by</h4><div class="choice-list">'+directorySorts.map((label,i)=>
    '<label class="pick"><span>'+label+(v.tab!==2&&i===v.defaultDirectorySort?' · Default':'')+
@@ -385,9 +385,9 @@ function requests(v){
  const sent=v.sentRequest?'<p class="section'+(v.request==='pending'?' section-break':'')+'">Sent</p>'+items(['Casey'])+button('Cancel request','cancelRequest','secondary'):'';
  return '<p class="section">Received</p>'+received+sent;
 }
-const storageOptions=[['On this phone','On this phone'],['Private online','Private online'],['Anyone signed in with the link','Link access'],['Public directory','Listed publicly']];
+const storageOptions=[['On this phone','On this phone'],['Private online','Private online'],['Anyone signed in with the link','Link access'],['Public in Discover','Public in Discover']];
 const sampleEditTemplate={id:'personal-template',title:'Dinner with friends',prompts:['Flavor','Would order again'],
- storage:'Listed publicly',description:'Questions for a meal with friends.',tags:['food','friends']};
+ storage:'Public in Discover',description:'Questions for a meal with friends.',tags:['food','friends']};
 const templateGroup=(label,content)=>'<section class="template-form-section">'+(label?'<h3>'+label+'</h3>':'')+content+'</section>';
 function loadTemplateDraft(v,original){
  v.templateName=original?.title??'';v.templateQuestions=original?[...original.prompts]:[''];v.templateDest=original?storageOptions.findIndex(([,storage])=>storage===original.storage):0;
@@ -396,39 +396,40 @@ function loadTemplateDraft(v,original){
 }
 function templateEditor(v){
  const editing=v.stack.at(-1)==='editTemplate', listed=v.templateDest===3;
- const rows=storageOptions.map(([label],i)=>'<label class="pick">'+(i===0&&editing?'Save a separate phone copy':label)+
+ const audience=['Available on this phone only.','Only you, across your signed-in devices.','Hidden from Discover.','Anyone signed in can find and use this template.'];
+ const rows=storageOptions.map(([label],i)=>'<label class="pick"><span>'+(i===0&&editing?'Save a separate phone copy':label)+'<br><small>'+audience[i]+'</small></span>'+
   '<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('');
  const detailFields=formField(v,'Short description'+(listed?' (required)':''),v.templateDescription,'templateDescription')+
   button(v.templateTags.length?'Edit tags':'Choose tags','editTemplateTags','secondary')+
   (v.templateTagsOpen?'<div class="mock-tags">'+['food','friends','cooking'].map(tag=>button(icon(v.templateTags.includes(tag)?'check':tag)+tag,'templateTag-'+tag,'secondary filter-chip',
    'aria-pressed="'+v.templateTags.includes(tag)+'"')).join('')+'</div>':v.templateTags.length?'<p class="sub">'+v.templateTags.map(esc).join(' · ')+'</p>':'');
- return glyphBanner(editing?'Edit template':'New template','sheets')+'<div class="template-form">'+formField(v,'Name (required)',v.templateName,'templateName')+
-  templateGroup('Questions','<div>'+questionFields(v,'templateQ',v.templateQuestions)+button(icon('plus')+'Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+'</div>')+
-  templateGroup('Save location and visibility','<div class="choice-list">'+rows+'</div>'+(editing&&v.personalTemplate.storage==='Listed publicly'?'<p class="sub">Changing the questions creates a new edition with its own ratings.</p>':''))+
+ return glyphBanner(editing?'Edit template':'New template','sheets')+'<div class="template-form">'+formField(v,'Template name (required)',v.templateName,'templateName')+
+  templateGroup('Questions (1–10)','<div>'+questionFields(v,'templateQ',v.templateQuestions)+button(icon('plus')+'Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+'</div>')+
+  templateGroup('Who can access this template?','<div class="choice-list">'+rows+'</div>'+(editing&&v.personalTemplate.storage==='Public in Discover'?'<p class="sub">Changing the questions creates a new edition with its own ratings.</p>':''))+
   templateGroup(listed||v.showTemplateDetails?'Description and tags':'',((listed||v.showTemplateDetails)?'<div class="template-metadata">'+detailFields+'</div>':'')+
    (listed?'':button(v.showTemplateDetails?'Hide description and tags':v.templateDescription.trim()||v.templateTags.length?'Show description and tags':icon('plus')+'Add description or tags','toggleTemplateDetails',v.showTemplateDetails?'ghost':'secondary')))+
-  '<div class="form-actions">'+button(icon('check')+(listed?'Save to public directory':'Save template'),'saveTemplate')+'</div></div>';
+  '<div class="form-actions">'+button(icon('check')+(listed?'Publish to Discover':'Save template'),'saveTemplate')+'</div></div>';
 }
 function savedTemplate(v){
  const t=v.savedDirectoryCopy??v.personalTemplate;
  if(v.savedDirectoryCopy)return cover(t)+'<p class="sub">Saved copy</p>'+templateQuestions(t)+
   templateGroup('Rating','<p class="sub">Original template · '+esc(t.title)+'</p>'+
    button(icon('star')+'Rate original template','rateOriginalDirectory','secondary'))+
-  button('Use template','useSaved');
+  button('Use in a round','useSaved');
  return cover(t)+'<div class="template-listing"><p class="sub">'+t.storage+'</p>'+
-  (t.storage==='Listed publicly'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</div>'+templateQuestions(t)+
-  button('Use template','useSaved')+button(icon('edit')+'Edit template','editSavedTemplate','secondary');
+  (t.storage==='Public in Discover'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</div>'+templateQuestions(t)+
+  button('Use in a round','useSaved')+button(icon('edit')+'Edit template','editSavedTemplate','secondary');
 }
 function templateOptions(v){
  const t=v.personalTemplate, confirmation=v.templateOptions==='delete';
  return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Template options">'+
   '<header><h3>'+esc(confirmation?'Delete template?':t.title)+'</h3>'+
-  (!confirmation&&t.storage==='Listed publicly'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</header>'+
+  (!confirmation&&t.storage==='Public in Discover'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</header>'+
   (confirmation?'<p class="sub">“'+esc(t.title)+'” · '+esc(t.storage)+'</p>'+
-    (t.storage==='Listed publicly'||t.storage==='Link access'?'<p class="sub">Public links to deleted templates will stop working.</p>':'')+
+    (t.storage==='Public in Discover'||t.storage==='Link access'?'<p class="sub">Public links to deleted templates will stop working.</p>':'')+
     '<p class="sub">Existing rounds keep their questions.</p>':
    button(icon('edit')+'Edit template','editSavedTemplate')+
-   (t.storage==='Listed publicly'||t.storage==='Link access'?button(icon('share')+'Share link','shareTemplate','secondary')+
+   (t.storage==='Public in Discover'||t.storage==='Link access'?button(icon('share')+'Share link','shareTemplate','secondary')+
     button(icon('hidden')+'Unpublish template','unpublishTemplate','secondary'):'')+
    (v.templateFeedback?'<p class="sub">'+esc(v.templateFeedback)+'</p>':''))+
   (confirmation?button(icon('delete')+'Delete template','deleteTemplate','secondary danger'):
@@ -698,7 +699,7 @@ function galleryAction(v,action){
    if(!name)errors.templateName='Give your template a name.';
    if(!questions.length){v.templateQuestions=[''];errors['templateQ-0']='Enter a question.';}
    questions.forEach((q,i)=>{if(!q)errors['templateQ-'+i]='Enter a question.';});
-   if(v.templateDest===3&&!v.templateDescription.trim())errors.templateDescription='Add a short description to list your template.';
+   if(v.templateDest===3&&!v.templateDescription.trim())errors.templateDescription='Describe this template to publish it.';
    if(Object.keys(errors).length)return showFieldErrors(v,errors);
    v.personalTemplate={id:'personal-template',title:name,prompts:questions,storage:storageOptions[v.templateDest][1],
      description:v.templateDescription.trim(),tags:[...v.templateTags]};

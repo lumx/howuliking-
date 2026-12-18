@@ -24,16 +24,19 @@ type Props = {
   onChange: (change: Partial<QuestionDraft>) => void;
   header: ReactElement;
   onQuestionFocus?: () => void;
+  footerFieldRef?: RefObject<ComponentRef<typeof View> | null>;
+  footerInputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
   headerInputRefs?: RefObject<ComponentRef<typeof TextInput> | null>[];
   afterQuestions?: ReactNode;
   footer?: ReactElement;
   pinFooter?: boolean;
+  templateMode?: boolean;
   selectStarter?: boolean;
 };
 
-export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, headerInputRefs, onQuestionFocus, afterQuestions, footer, pinFooter, selectStarter, disabled = false, scrollEnabled }: Props) {
+export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, headerInputRefs, footerInputRef, footerFieldRef, onQuestionFocus, afterQuestions, footer, pinFooter, templateMode, selectStarter, disabled = false, scrollEnabled }: Props) {
   const styles = useStyles();
-  const { scrollFooter, measureViewport, measureFooter } = useFooterLayout();
+  const { scrollFooter, measureViewport, measureFooter } = useFooterLayout(templateMode ? { minimumContentHeight: 240 } : undefined);
   const pinned = pinFooter && !scrollFooter;
   const { top } = useSafeAreaInsets();
   const { questions, pendingPrompt = '' } = draft;
@@ -43,6 +46,8 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
     ?? (pendingSubmitted && !pendingPrompt.trim() ? 'Add a question.' : undefined);
   const list = useRef<FlatList<Question>>(null);
   const listHeader = useRef<ComponentRef<typeof View>>(null);
+  const listFooter = useRef<ComponentRef<typeof View>>(null);
+  const contentHeight = useRef(0);
   const viewportHeight = useRef(0);
 
   const inputs = useRef(new Map<string, ComponentRef<typeof TextInput>>());
@@ -50,17 +55,28 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   const focusOnMountRef = useRef<string | null>(null);
   const [editingPending, setEditingPending] = useState(Boolean(pendingPrompt));
   useImperativeHandle(ref, () => ({
-    revealHeader: () => list.current?.scrollToOffset({ offset: 0, animated: false }),
+    revealHeader: () => {
+      list.current?.scrollToOffset({ offset: 0, animated: false });
+      if (templateMode) requestAnimationFrame(revealHeaderInput);
+    },
     revealFooter: () => list.current?.scrollToEnd({ animated: false }),
     focusInvalid() {
       const index = questions.findIndex(q => !q.prompt.trim() || q.prompt.trim().length > maxQuestionLength);
       if (index < 0) {
+        if (templateMode && !questions.length) {
+          list.current?.scrollToOffset({ offset: 0, animated: false });
+          addQuestion();
+          return;
+        }
         list.current?.scrollToEnd({ animated: false });
         pendingInput.current?.focus();
       }
       else {
         list.current?.scrollToIndex({ index, viewPosition: 0.4, animated: false });
-        inputs.current.get(questions[index].id)?.focus();
+        const id = questions[index].id;
+        const input = inputs.current.get(id);
+        if (input) input.focus();
+        else focusOnMountRef.current = id;
       }
     },
   }));
@@ -68,7 +84,22 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   function revealFocusedHeaderInput({ nativeEvent: { layout: { height } } }: LayoutChangeEvent) {
     const shrinking = height > 0 && height < viewportHeight.current;
     viewportHeight.current = height;
-    if (shrinking) revealHeaderInput();
+    if (shrinking) {
+      revealHeaderInput();
+      const input = footerInputRef?.current;
+      const footerView = listFooter.current;
+      const field = footerFieldRef?.current;
+      if (input?.isFocused() && footerView && field) {
+        footerView.measure((_x, _y, _width, footerHeight) => {
+          if (viewportHeight.current !== height || !input.isFocused()) return;
+          field.measureLayout(footerView, (_left, top, _w, fieldHeight) => {
+            if (viewportHeight.current !== height || !input.isFocused()) return;
+            const bottom = contentHeight.current - spacing.md - footerHeight + top + fieldHeight;
+            list.current?.scrollToOffset({ animated: false, offset: Math.max(0, bottom + spacing.md - height) });
+          });
+        });
+      }
+    }
   }
 
   function revealHeaderInput() {
@@ -79,7 +110,8 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
     // Measure against the list header once the keyboard has resized the viewport.
     input.measureLayout(headerView, (_x, y, _width, fieldHeight) => {
       if (viewportHeight.current !== height || !input.isFocused()) return;
-      list.current?.scrollToOffset({ offset: Math.max(0, y + fieldHeight + spacing.md - height), animated: true });
+      const offset = templateMode ? y - 2 * spacing.xl : y + fieldHeight + spacing.md - height;
+      list.current?.scrollToOffset({ offset: Math.max(0, offset), animated: true });
     });
   }
 
@@ -120,11 +152,12 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
           onScrollToIndexFailed={({ index, averageItemLength }) => {
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
           }}
+          onContentSizeChange={(_width, height) => { contentHeight.current = height; }}
           onLayout={headerInputRefs ? revealFocusedHeaderInput : undefined}
           ListHeaderComponent={headerInputRefs ? <View ref={listHeader} collapsable={false} onLayout={pinFooter ? revealHeaderInput : undefined}>{header}</View> : header}
           ListHeaderComponentStyle={styles.header}
-          ListFooterComponent={<View style={[styles.footer, !pinFooter && Boolean(afterQuestions) && styles.sectionedFooter]}>
-            <View style={[styles.addControls, !pinFooter && questions.length > 0 && styles.addSpacing]}>
+          ListFooterComponent={<View ref={listFooter} collapsable={false} style={[styles.footer, (!pinFooter || templateMode) && Boolean(afterQuestions) && styles.sectionedFooter]}>
+            <View style={[styles.addControls, (!pinFooter || templateMode) && questions.length > 0 && styles.addSpacing]}>
               {editingPending || pendingPrompt ? <>
                 <FormField label="New question" error={addError} spaceAfter={false}>
                   <Input
@@ -141,7 +174,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
                 </FormField>
                 <Button label="Add question" icon="add-outline" variant="secondary" onPress={finishPending} disabled={disabled} />
               </> : <>
-                <Button label={pinFooter && questions.length ? 'Add another question' : 'Add a question'} icon="add-outline" variant={pinFooter ? 'ghost' : 'secondary'} onPress={addQuestion} disabled={disabled || questions.length >= maxQuestions} />
+                <Button label={pinFooter && questions.length ? 'Add another question' : 'Add a question'} icon="add-outline" variant={pinFooter && !templateMode ? 'ghost' : 'secondary'} onPress={addQuestion} disabled={disabled || questions.length >= maxQuestions} />
                 {addError && <FieldError message={addError} />}
               </>}
               {!addError && questions.length >= maxQuestions
@@ -152,7 +185,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
           </View>}
           onReorder={({ from, to }) => actions.reorder(from, to)}
           renderItem={({ item, index }) => (
-            <QuestionRow selectStarter={selectStarter} onFocus={onQuestionFocus} actions={actions}
+            <QuestionRow templateMode={templateMode} selectStarter={selectStarter} onFocus={onQuestionFocus} actions={actions}
               showErrors={showErrors} disabled={disabled} question={item} index={index} count={questions.length} />
           )}
         />

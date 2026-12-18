@@ -1,12 +1,13 @@
-import { Text, View } from 'react-native';
-import { Button, ChoiceRow, FormSection, Notice, RowGroup, Screen, ScreenHeader, TextField } from '@/design-system/ui';
+import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect, usePreventRemove } from 'expo-router';
+import { BackHandler, Text, View } from 'react-native';
+import { Button, ChoiceRow, Dialog, FormSection, Notice, RowGroup, Screen, ScreenHeader, TextField } from '@/design-system/ui';
 import { TagPicker } from '@/features/templates/template-tags';
 import { QuestionEditor } from '@/features/rounds/question-editor';
 import { useStyles } from './styles';
-import { destinations, type TemplateDraft } from './model';
+import { destinations, retryAfterBackup, type TemplateDraft } from './model';
 import type { libraryActions } from './library-actions';
 import { type TemplateLibrary } from './use-template-library';
-import type { ReactNode } from 'react';
 
 export function TemplateEditor({ draft, library, previewModal, saveDraft, openOnlinePreview }: {
   draft: TemplateDraft;
@@ -15,45 +16,88 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
 } & Pick<ReturnType<typeof libraryActions>, 'saveDraft' | 'openOnlinePreview'>) {
   const styles = useStyles();
   const {
-    sessionId, demoMode, saving, error, setError, attemptRef, setDraft, showErrors,
+    autosave, checkpoint, recovered, finishDraft, recoveryError, sessionId, demoMode, saving, error, setError, attemptRef, setDraft, showErrors,
     showDetails, setShowDetails, nameInput, descriptionInput, editorFocus,
   } = library;
 
+  const descriptionField = useRef<ComponentRef<typeof View>>(null);
+  const [original] = useState(draft);
+  const [discard, setDiscard] = useState<{ repeat?: () => void }>();
+  const changed = recovered || draft.title !== original.title || draft.description !== original.description
+    || draft.destination !== original.destination || draft.pendingPrompt !== original.pendingPrompt
+    || draft.tags.join(',') !== original.tags.join(',') || draft.questions.length !== original.questions.length
+    || draft.questions.some((question, index) => question.prompt !== original.questions[index].prompt);
+  useEffect(() => {
+    if (saving) return;
+    if (changed) autosave(draft);
+    else finishDraft();
+  }, [autosave, changed, draft, finishDraft, saving]);
+  const close = useCallback(() => {
+    finishDraft();
+    setDraft(null);
+    setError(undefined);
+  }, [finishDraft, setDraft, setError]);
+  const cancel = useCallback(() => {
+    if (saving) return;
+    if (changed) setDiscard({});
+    else close();
+  }, [changed, close, saving]);
+  usePreventRemove(changed || saving, ({ repeat }) => {
+    if (!saving) setDiscard({ repeat });
+  });
+  useFocusEffect(useCallback(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancel();
+      return true;
+    });
+    return () => back.remove();
+  }, [cancel]));
+
+  const { previousAudience } = library;
+  const uncertainShare = previousAudience !== draft.destination &&
+    (previousAudience === 'LISTED' || previousAudience === 'LINK' && draft.destination !== 'LISTED');
   const hasDetails = Boolean(draft.description.trim() || draft.tags.length);
   const showTemplateDetails = draft.destination === 'LISTED' || showDetails;
   return (
     <Screen accent="templates">
-      <QuestionEditor ref={editorFocus} headerInputRefs={[nameInput]} showErrors={showErrors} disabled={saving} draft={draft}
+      <QuestionEditor ref={editorFocus} pinFooter templateMode headerInputRefs={[nameInput]} footerInputRef={descriptionInput} footerFieldRef={descriptionField}
+        showErrors={showErrors} disabled={saving} draft={draft}
         onChange={(change) => setDraft((current) => current ? { ...current, ...change } : current)}
         header={<>
           <ScreenHeader banner="templates" title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'}
-            back={{ label: 'Cancel editing', disabled: saving, onPress: () => { setDraft(null); setError(undefined); } }} />
+            back={{ label: 'Cancel editing', disabled: saving, onPress: cancel }} />
           <View style={styles.editorIntro}>
-            <TextField ref={nameInput} label="Name" required spaceAfter={false} editable={!saving} value={draft.title}
+            <TextField ref={nameInput} label="Template name" required spaceAfter={false} editable={!saving} value={draft.title}
               multiline scrollEnabled={false} submitBehavior="blurAndSubmit" style={styles.wrappingField}
               onChangeText={title => setDraft(current => current ? { ...current, title: title.replace(/[\r\n]+/g, ' ') } : current)}
               placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
-            <FormSection title="Questions" />
+            <FormSection title="Questions (1–10)">
+              {draft.questions.length > 1 && <Text style={styles.count}>Tap the dots to move or remove a question. Hold to drag.</Text>}
+            </FormSection>
           </View>
         </>}
         afterQuestions={!demoMode && <>
-          <FormSection title="Save location and visibility">
-            <RowGroup>{destinations.map(d =>
-              <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
-                detail={draft.destination === d.key ? d.detail : undefined}
-                checked={draft.destination === d.key} disabled={saving}
-                onPress={() => {
-                  if (draft.destination === 'LISTED' && hasDetails) setShowDetails(true);
-                  setDraft({ ...draft, destination: d.key });
-                }} />)}</RowGroup>
+          <FormSection title="Who can access this template?">
+            <View accessibilityRole="radiogroup" accessibilityLabel="Who can access this template?">
+              <RowGroup>{destinations.map(d =>
+                <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
+                  detail={d.detail}
+                  checked={draft.destination === d.key} disabled={saving}
+                  onPress={() => {
+                    if (draft.destination === 'LISTED' && hasDetails) setShowDetails(true);
+                    setDraft({ ...draft, destination: d.key });
+                  }} />)}</RowGroup>
+            </View>
             {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
           </FormSection>
           <FormSection title={showTemplateDetails ? 'Description and tags' : undefined}>
             {showTemplateDetails && <>
-              <TextField ref={descriptionInput} label="Short description" required={draft.destination === 'LISTED'} value={draft.description} maxLength={160} editable={!saving}
-                spaceAfter={false} multiline scrollEnabled={false} submitBehavior="blurAndSubmit" style={styles.wrappingField}
-                onChangeText={description => setDraft(current => current ? { ...current, description: description.replace(/[\r\n]+/g, ' ') } : current)}
-                error={showErrors && draft.destination === 'LISTED' && !draft.description.trim() ? 'Add a short description to list your template.' : undefined} />
+              <View ref={descriptionField} collapsable={false}>
+                <TextField ref={descriptionInput} label="Short description" required={draft.destination === 'LISTED'} value={draft.description} maxLength={160} editable={!saving}
+                  spaceAfter={false} multiline scrollEnabled={false} submitBehavior="blurAndSubmit" style={styles.wrappingField}
+                  onChangeText={description => setDraft(current => current ? { ...current, description: description.replace(/[\r\n]+/g, ' ') } : current)}
+                  error={showErrors && draft.destination === 'LISTED' && !draft.description.trim() ? 'Describe this template to publish it.' : undefined} />
+              </View>
               {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} disabled={saving}
                 onChange={update => setDraft(current => current ? { ...current, tags: update(current.tags) } : current)} />}
             </>}
@@ -63,18 +107,29 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
           </FormSection>
         </>}
         footer={<>
-          <Notice transient message={error ?? ''} action={draft.conflictSourceId ? { label: 'Review latest version', onPress: () => {
+          {uncertainShare && <Notice tone="info" message="An earlier save may already be shared. Check My templates to change its access. This saves a separate copy." />}
+          {recoveryError && <Notice message={recoveryError}
+            action={{ label: 'Retry backup', disabled: saving, onPress: () => void checkpoint(draft).catch(() => {}) }} />}
+          <Notice transient message={recoveryError && error === retryAfterBackup ? '' : error ?? ''} action={draft.conflictSourceId ? { label: 'Review latest version', onPress: () => {
             if (draft.conflictSourceId) void openOnlinePreview('latest', draft.conflictSourceId);
           } } : undefined} />
           {draft.conflictSourceId && <Button label="Keep as a new draft" variant="ghost" onPress={() => {
             attemptRef.current = null;
+            library.setPreviousAudience(undefined);
             setDraft({ ...draft, original: undefined, sourceId: draft.conflictSourceId, conflictSourceId: undefined });
             setError(undefined);
           }} />}
-          <Button label={saving ? 'Saving…' : draft.destination === 'LISTED' ? 'Save to public directory' : 'Save template'} icon="checkmark" busy={saving}
+          <Button label={saving ? 'Saving…' : draft.destination === 'LISTED' ? 'Publish to Discover' : 'Save template'} icon="checkmark" busy={saving}
             onPress={saveDraft} disabled={saving || Boolean(draft.conflictSourceId)} />
         </>}
       />
+      {discard && <Dialog title="Discard changes?" message="Your edits to this template will be lost."
+        closeLabel="Keep editing" onClose={() => setDiscard(undefined)}>
+        <Button label="Discard changes" variant="danger" onPress={() => {
+          close();
+          discard.repeat?.();
+        }} />
+      </Dialog>}
       {previewModal}
     </Screen>
   );

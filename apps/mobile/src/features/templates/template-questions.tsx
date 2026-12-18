@@ -4,7 +4,7 @@ import { spacing, themedStyles, typography } from '@/design-system/tokens';
 
 export function TemplateQuestions({ prompts }: { prompts: string[] }) {
   const styles = useStyles();
-  return <FormSection title="Questions in this set"><View>
+  return <FormSection title="Questions"><View>
     {prompts.map((prompt, index) => <View key={index} accessible
       accessibilityLabel={`Question ${index + 1}, ${prompt}`}
       style={[styles.row, index > 0 && styles.divider]}>

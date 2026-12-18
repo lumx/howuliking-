@@ -1,5 +1,25 @@
 # how u liking? MVP checklist
 
+## Templates mobile audit · 18 December 2026
+
+- [x] Confirm existing compact library cards, toolbar selection, empty-row removal and Unrated state in the current source.
+- [x] Protect unsaved edits on Back and route removal. Allow uninterrupted question rewrites.
+- [x] Clarify each audience before selection, publication, validation and the save footer.
+- [x] Improve field contrast, search scope, preview labels, action progress, tags and ranking context.
+- [x] Keep the entire question set when previewing only three prompts. Add Show all for longer listings. Group expanded content, separate favourite and preview targets, keep text legible when pressed and show opening progress.
+- [x] Provide move and remove options, restore validation focus, keep the full description error above the keyboard and use a circular radio fill.
+- [x] Explain vanished listings, retry the failed open, distinguish empty and filtered results, and recover failed local reads without hiding available online templates.
+- [x] Verify on Android with a separate Local build. Exercised the demo library, validation, discard guard, reordering, save, preview, deletion confirmation and round handoff. Checked both appearances, a shorter viewport, 130% and 165% font scale. Synthetic native views covered public visibility and a ten-question Discover listing, including Show all and opening progress. Removed the test app and restored emulator settings.
+- [x] Encrypt interrupted template edits per account, restore the save retry key and tags, and remove drafts on save, discard or account deletion. Avoid replaying an uncertain public save when the owner narrows access.
+- [x] Add Discover skeletons and keep each tab’s filters, scroll position and page depth. Refresh access using fresh cursors. Keep Retry available after denial.
+- [x] Open all questions in a scrollable preview with Use in a round pinned when space permits. Check the first and last question at 200% Android text size with synthetic action labels expanded by over 30%.
+- [x] Force-stop and reopen the Android demo, resume the draft, inspect TalkBack focus on Back and the question field, save and confirm the draft disappears. Remove the Local build and restore emulator settings.
+- [x] Isolate draft recovery in its own hook. Batch rapid edits, flush on background or blur and cancel queued writes on discard. Keep failed backups separate from uncertain server requests, preserve edition attribution and require explicit save after recovery.
+- [x] Verify the Linux working tree based on `0d6957f`. All 124 focused tests across eleven suites, mocked Android and iOS checks, `./scripts/dev quiet mobile:verify` and documentation checks passed.
+- [ ] Verify native iOS and VoiceOver on a Mac. Check spoken feedback throughout with TalkBack, real translations and signed-in tab restoration on devices.
+- [ ] Exercise offline recovery, account switching and revocation against an isolated signed-in backend. Automated tests cover these risks with simulated sessions.
+- [ ] Validate the three-question preview cutoff with users.
+
 ## Backend simplification and isolated beta rewrite · 17 December 2026
 
 Keep the existing beta data and migration history intact. Use synthetic data for isolated rehearsals. Mark work complete only with evidence. The targets of 53–60 tables and 96–98 active operations are estimates. Preserve behavior and capacity first.

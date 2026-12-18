@@ -7,8 +7,9 @@ import type { Question } from '@/api';
 import { maxQuestionLength } from '../question-draft';
 import type { QuestionActions } from './use-question-actions';
 
-export const QuestionRow = memo(function QuestionRow({ selectStarter, actions, onFocus, showErrors, question, index, count, disabled }: {
+export const QuestionRow = memo(function QuestionRow({ templateMode, selectStarter, actions, onFocus, showErrors, question, index, count, disabled }: {
   disabled: boolean;
+  templateMode?: boolean;
   selectStarter?: boolean;
   question: Question;
   actions: QuestionActions;
@@ -24,7 +25,8 @@ export const QuestionRow = memo(function QuestionRow({ selectStarter, actions, o
   const label = `Question ${index + 1}`;
   const canReorder = count > 1;
   const length = question.prompt.trim().length;
-  const error = showErrors ? (!length ? 'Enter a question.' : length > maxQuestionLength
+  const emptyError = templateMode && canReorder ? 'Enter a question or remove this row.' : 'Enter a question.';
+  const error = showErrors ? (!length ? emptyError : length > maxQuestionLength
     ? `Keep this question to ${maxQuestionLength} characters.` : undefined) : undefined;
 
   const dragHandle = useRef<ComponentRef<typeof Pressable>>(null);
@@ -67,7 +69,7 @@ export const QuestionRow = memo(function QuestionRow({ selectStarter, actions, o
 
   function changePrompt(prompt: string) {
     actions.update(question.id, prompt);
-    if (!selectStarter && length && !prompt.trim()) {
+    if (!templateMode && !selectStarter && length && !prompt.trim()) {
       Keyboard.dismiss();
       setDialog('remove');
     }
@@ -86,13 +88,13 @@ export const QuestionRow = memo(function QuestionRow({ selectStarter, actions, o
             multiline
             scrollEnabled={false}
             style={styles.input}
-            placeholder="Question"
+            placeholder={templateMode ? 'e.g. How was the food?' : 'Question'}
             maxLength={maxQuestionLength}
           />
           {canReorder && !length ? <IconButton icon="trash-outline" label={`Remove empty question ${index + 1}`}
             disabled={disabled} onPress={() => { Keyboard.dismiss(); setDialog('remove'); }} />
-            : canReorder && <IconButton ref={dragHandle} icon="swap-vertical-outline" iconSize={18}
-            label={`Reorder question ${index + 1}`} accessibilityHint="Opens move and remove actions. Touch and hold to drag."
+            : canReorder && <IconButton ref={dragHandle} icon={templateMode ? 'ellipsis-horizontal' : 'swap-vertical-outline'} iconSize={templateMode ? 22 : 18}
+            label={templateMode ? `Options for question ${index + 1}` : `Reorder question ${index + 1}`} accessibilityHint="Opens move and remove actions. Touch and hold to drag."
             disabled={disabled} onPress={() => setDialog('move')} onLongPress={drag} />}
         </View>
       </FormField>
