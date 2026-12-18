@@ -9,35 +9,38 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - &reactor-java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
           cache: maven
-      - run: ./scripts/dev backend:verify
-      - name: Verify the desktop moderation desk
+      - name: Verify backend
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-tk python3-pil xvfb xauth
-          PATH=/usr/bin:$PATH ./scripts/dev moderation:verify
+          if [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            export JDK_JAVA_OPTIONS="-XX:TieredStopAtLevel=1"
+            ./scripts/dev backend:verify -Dbackend.test.forks=2 -Dtest.postgres.templates=true
+          else
+            ./scripts/dev backend:verify
+          fi
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - *checkout
+      - &client-java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -46,8 +49,10 @@ jobs:
             pom.xml
             backend/pom.xml
             backend/.mvn/wrapper/maven-wrapper.properties
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: pnpm
@@ -70,23 +75,10 @@ jobs:
       APP_PROFILE: local
       EXPO_NO_DOTENV: '1'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: maven
-          cache-dependency-path: |
-            pom.xml
-            backend/pom.xml
-            backend/.mvn/wrapper/maven-wrapper.properties
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: pnpm
+      - *checkout
+      - *client-java
+      - *pnpm
+      - *node
       - run: pnpm install --frozen-lockfile
       - run: ./scripts/dev api:generate client
       - name: Build Android debug APK
@@ -137,26 +129,17 @@ jobs:
     steps:
       - name: Require all applicable checks
         env:
-          BACKEND: ${{ needs.backend.result }}
-          MOBILE: ${{ needs.mobile.result }}
-          RELEASE: ${{ needs.release.result }}
-          NATIVE: ${{ needs.native.result }}
-          SECURITY: ${{ needs.security.result }}
-          BUILD_NATIVE: ${{ github.event_name == 'workflow_dispatch' }}
+          RESULTS: ${{ toJSON(needs) }}
+          EXPECTED_NATIVE: ${{ github.event_name == 'workflow_dispatch' && 'success' || 'skipped' }}
         run: |
-          echo "Backend $BACKEND, mobile $MOBILE, release $RELEASE, native $NATIVE, security $SECURITY"
-          [[ "$BACKEND" == success && "$MOBILE" == success && "$RELEASE" == success && "$SECURITY" == success ]] || exit 1
-          case "$BUILD_NATIVE/$NATIVE" in
-            true/success|false/skipped) ;;
-            *) exit 1 ;;
-          esac
+          jq -e --arg native "$EXPECTED_NATIVE" '
+            .native.result == $native and (del(.native) | all(.[]; .result == "success"))
+          ' <<< "$RESULTS"
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
       - name: Install the workstation Helm version
         working-directory: ${{ runner.temp }}
         run: |
@@ -172,11 +155,14 @@ jobs:
         env:
           WORKSTATION_REQUIRE_ANDROID_TOOLS: "1"
         run: ./scripts/dev release:check
+      - name: Verify the desktop moderation desk
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-tk python3-pil xvfb xauth
+          PATH=/usr/bin:$PATH ./scripts/dev moderation:verify
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    permissions:
-      contents: read
     env:
       GITLEAKS_VERSION: '8.30.1'
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -185,19 +171,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '25'
-          # Use the same full-reactor cache as backend:verify.
-          cache: maven
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - *reactor-java
+      - *pnpm
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: pnpm
-      - name: Install JavaScript dependencies without lifecycle scripts
-        run: pnpm install --frozen-lockfile --ignore-scripts
+          package-manager-cache: false
       - name: Audit pnpm dependencies
         run: pnpm audit --audit-level=low
       - name: Install verified gitleaks
