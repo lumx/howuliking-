@@ -111,6 +111,11 @@ test('empty My rounds can start a draft and still offers access to hidden rounds
   assert.equal(home.readFriends, false);
   assert.equal(home.list.emptyContent, undefined);
   assert.equal(home.list.searchVisible, true);
+  assert.equal(home.list.emptyTitle, 'No hidden rounds');
+  assert.equal(home.list.emptyAction.label, 'New round');
+  await act(async () => home.actions.get('Filters applied')());
+  await act(async () => home.filters.onApply({ ...home.filters.filters, status: 'OPEN' }));
+  assert.equal(home.list.emptyTitle, 'No matching rounds');
   assert.equal(home.list.emptyAction.label, 'Clear filters');
 });
 

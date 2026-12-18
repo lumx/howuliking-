@@ -3,6 +3,11 @@ import { fireEvent } from '@testing-library/react-native';
 import { renderRouter, screen } from 'expo-router/testing-library';
 import { RoundDeadlineField } from '@/features/rounds/round-deadline-field';
 
+// These tests exercise preset and custom timers without opening a native picker.
+jest.mock('@react-native-community/datetimepicker', () => ({
+  __esModule: true, default: () => null, DateTimePickerAndroid: { open: jest.fn() },
+}));
+
 test('the default timer can be kept without saving an invalid zero duration', async () => {
   const onChange = jest.fn();
   await renderRouter({ index: () => <RoundDeadlineField onChange={onChange} /> });

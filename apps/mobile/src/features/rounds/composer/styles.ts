@@ -19,6 +19,7 @@ export const useStyles = themedStyles((colors) => ({
   selectedPhoto: { width: 76, height: 76, borderRadius: radius.control, overflow: 'hidden', backgroundColor: colors.inset, alignItems: 'center', justifyContent: 'center' },
   heading: { ...typography.heading, color: colors.ink },
   questionsSection: { gap: spacing.sm },
+  reviewSummary: { ...typography.section, color: colors.ink, marginBottom: spacing.xs },
   audienceTitle: { ...typography.heading, flex: 1, color: colors.ink },
   audiencePhoto: { marginBottom: spacing.md },
   audienceLayout: { flex: 1 },

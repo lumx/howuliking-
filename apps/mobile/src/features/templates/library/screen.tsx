@@ -1,4 +1,5 @@
 import { UnfinishedTemplates } from './unfinished-templates';
+import { TermsRecovery } from '@/features/account/terms-consent';
 import { AccountScreen } from '@/features/account/account-screen';
 import { useState } from 'react';
 import { FlatList, Keyboard, Text, View } from 'react-native';
@@ -45,7 +46,7 @@ function Library() {
   } = libraryActions(library);
 
   const picker = params.picker || params.fromDraft;
-  const blocked = page.termsRequired && !items.length && !search.trim();
+  const phoneOnly = page.termsRequired && !items.length && !search.trim();
   const emptyLibrary = !selecting && !items.length && !search.trim() && !loading && !loadError && !page.restoring && !page.hasMore;
   const [views] = useState(() => ({
     mine: createListPosition(),
@@ -60,7 +61,7 @@ function Library() {
     ? `Remove ${selected.length} phone ${selected.length === 1 ? 'copy' : 'copies'}`
     : `Delete ${selected.length} ${selected.length === 1 ? 'template' : 'templates'}`;
   const closeLibrary = () => exitScreen(router, '/(tabs)/profile');
-  const selectAction = tab === 'mine' && !blocked && !emptyLibrary && (picker || items.length > 1 || page.hasMore) ? <View style={styles.toolbarAction}>
+  const selectAction = tab === 'mine' && !phoneOnly && !emptyLibrary && (picker || items.length > 1 || page.hasMore) ? <View style={styles.toolbarAction}>
     {picker ? <Button label="New template" variant="ghost" onPress={startNew} /> :
     <Button label="Select" accessibilityLabel="Select templates for deletion"
       variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />}
@@ -108,7 +109,9 @@ function Library() {
         <FlatList
           {...scroll}
           key={selecting ? 'selection' : 'mine'}
-          onEndReached={page.more} ListFooterComponent={<PageControls page={page} placement="footer" />}
+          onEndReached={page.more} ListFooterComponent={page.termsRequired ? <View style={styles.terms}>
+            <TermsRecovery secondary message="Review the updated terms to use online templates." />
+          </View> : <PageControls page={page} placement="footer" />}
           data={items}
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"
@@ -127,14 +130,14 @@ function Library() {
                 <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
               </>}
               {picker && !selecting && items.length > 0 && <Text style={styles.pickerHint}>Tap a template to preview its questions.</Text>}
-              {!blocked && !selecting && !emptyLibrary && <SearchField wrapLabel label="Search names or questions" value={search} onChangeText={setSearch} />}
+              {!phoneOnly && !selecting && !emptyLibrary && <SearchField wrapLabel label="Search names or questions" value={search} onChangeText={setSearch} />}
               {selecting && !!search.trim() && <Text style={styles.pickerHint}>Matching “{search.trim()}”</Text>}
               {!selecting && owner && !search.trim() && <UnfinishedTemplates owner={owner} resume={library.resume} />}
               {emptyLibrary && <Text style={styles.pickerHint}>No saved templates yet. Create one to reuse questions across rounds.</Text>}
-              {!blocked && !selecting && !search.trim() && (!picker || emptyLibrary) && <View style={!emptyLibrary && styles.createAction}>
+              {!selecting && !search.trim() && (!picker || emptyLibrary || phoneOnly) && <View style={!emptyLibrary && !phoneOnly && styles.createAction}>
                 <Button label="New template" icon="add-outline" onPress={startNew} />
               </View>}
-              <PageControls page={page} placement="header" />
+              {!page.termsRequired && <PageControls page={page} placement="header" />}
               {!managed && notice && <Notice {...notice} />}
             </>
           }

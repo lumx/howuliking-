@@ -21,7 +21,7 @@ export function InviteDialog({ state, cancelInvites, sendInvites }: {
     <Dialog title="Invite more friends" scroll={false} closeLabel="Cancel" onClose={cancelInvites}>
       {inviteAttempt ? <Text style={styles.note}>Check delivery for the original {inviteAttempt.friendIds.length === 1
         ? 'friend' : `${inviteAttempt.friendIds.length} friends`}.</Text> : (
-        <RecipientPicker onReview={() => setReviewing(true)} reviewing={reviewing} audience={audience} friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
+        <RecipientPicker reviewing={reviewing} audience={audience} friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
           chooseIndividually={ids => { setFriendIds(ids); setGroupIds([]); }}
           disabled={busy} header={audienceIssue ? <Notice message={audienceIssue}
             action={audienceState === 'failed' ? { label: 'Check friends again', onPress: checkAudience } : undefined} /> : undefined} />

@@ -1,6 +1,7 @@
 import { themedStyles, spacing, typography } from '@/design-system/tokens';
 
 export const useStyles = themedStyles((colors) => ({
+  terms: { marginTop: spacing.md },
   content: { paddingBottom: spacing.lg },
   createAction: { alignSelf: 'flex-start', maxWidth: '100%', marginBottom: spacing.sm },
   toolbarAction: { flexShrink: 1 },

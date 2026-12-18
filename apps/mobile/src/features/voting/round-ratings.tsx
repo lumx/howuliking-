@@ -9,7 +9,7 @@ import { averageFormat } from '@/score-format';
 type Questions = Round['questions'];
 type Summary = NonNullable<RoundResults['summary']>;
 
-type QuestionAnchor = (id: string, node: ComponentRef<typeof Text> | null) => void;
+type QuestionAnchor = (id: string, node: ComponentRef<typeof View> | null) => void;
 
 export function RoundBallot({ questions, scores, reviewing, disabled, onScore, register, guideRating }: {
   register?: QuestionAnchor;
@@ -46,11 +46,11 @@ const BallotQuestion = memo(function BallotQuestion({ id, label, index, score, d
   const stacked = (width - 2 * spacing.md) / fontScale < 250;
   return <>
     {index > 0 && <Divider />}
-    <View style={styles.questionControls}>
+    <View ref={node => register?.(id, node)} collapsable={false} style={styles.questionControls}>
       <View style={[styles.questionHeading, stacked && styles.stackedRow]}>
-        <Text ref={node => register?.(id, node)} accessible accessibilityRole="header" style={[styles.label, !stacked && styles.flex]}>{label}</Text>
+        <Text accessible accessibilityRole="header" style={[styles.label, !stacked && styles.flex]}>{label}</Text>
         {score === undefined ? <Text style={[styles.selection, !stacked && styles.selectionColumn, highlighted && styles.next]}>
-          {highlighted ? 'Rate next' : 'Not rated'}
+          {highlighted ? 'Rate this question' : 'Not rated'}
         </Text>
           : <RatingValue score={score} label={`Your rating for ${label}`} />}
       </View>

@@ -113,6 +113,46 @@ export function photoOverlayAt(layers: readonly PhotoOverlay[], detail: PhotoRec
   });
 }
 
+// Use the same scaled, rotated artwork bounds as the preview. Prefer a clear
+// spot near the initial position, or the least overlap on a crowded photo.
+export function positionOverlay<T extends PhotoOverlay>(layer: T, layers: readonly PhotoOverlay[], detail: PhotoRect): T {
+  if (!layers.length) return layer;
+  const unit = Math.min(detail.width, detail.height);
+  function bounds(item: PhotoOverlay) {
+    const artwork = overlayArtwork(item, detail.width / unit);
+    const { width, height } = artwork.box;
+    artwork.dispose?.();
+    const angle = item.rotation * Math.PI / 180;
+    const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+    const scale = item.scale * unit / 2000;
+    return { x: item.x, y: item.y, dx: (width * c + height * s) * scale / detail.width,
+      dy: (height * c + width * s) * scale / detail.height };
+  }
+  const occupied = layers.map(bounds);
+  const { dx, dy } = bounds(layer);
+  const fits = (x: number, y: number) => x >= dx && x <= 1 - dx && y >= dy && y <= 1 - dy;
+  const overlap = (x: number, y: number) => occupied.reduce((area, b) => area
+    + Math.max(0, dx + b.dx + 0.025 - Math.abs(x - b.x))
+    * Math.max(0, dy + b.dy + 0.035 - Math.abs(y - b.y)), 0);
+  if (fits(layer.x, layer.y) && !overlap(layer.x, layer.y)) return layer;
+
+  let best = layer, leastOverlap = Infinity, shortest = Infinity;
+  for (let row = 1; row < 20; row++) {
+    for (let col = 1; col < 20; col++) {
+      const x = col / 20, y = row / 20;
+      if (!fits(x, y)) continue;
+      const area = overlap(x, y);
+      const distance = Math.hypot((x - layer.x) * detail.width, (y - layer.y) * detail.height);
+      if (area < leastOverlap || (area === leastOverlap && distance < shortest)) {
+        best = { ...layer, x, y };
+        leastOverlap = area;
+        shortest = distance;
+      }
+    }
+  }
+  return best;
+}
+
 function overlayArtwork(layer: PhotoOverlay, aspect: number): Artwork {
   if (layer.kind === 'sticker') {
     const edge = 340;

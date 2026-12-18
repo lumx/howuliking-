@@ -206,7 +206,9 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     setSearchSort(undefined);
     setDefaultError('');
   }
-  if (currentError?.termsRequired) return <KeyboardLayout>{header}<TermsRecovery onAccepted={retry} /></KeyboardLayout>;
+  if (currentError?.termsRequired) return <KeyboardLayout>{header}<TermsRecovery onAccepted={retry}
+    message={favourites ? 'Review the updated terms to see your favourite templates.'
+      : 'Review the updated terms to browse templates shared by others.'} /></KeyboardLayout>;
   const filterSummary = [sortLabels[sort], minRating === undefined ? undefined : `${minRating}+ stars`, ...tags.map(templateTagLabel)]
     .filter(Boolean).join(' · ');
   const heading = favourites ? (rankedFavourites ? 'Most-used templates' : 'Favourited listings')

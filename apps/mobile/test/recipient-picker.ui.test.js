@@ -19,7 +19,7 @@ jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => n
 jest.doMock("@/design-system/ui", () => ({
     useKeyboardVisible: () => false,
     ChoiceRow: props => { fixture.rows.set(props.label, props); return null; },
-    Button: props => { fixture.individual = props; return null; }, Divider: () => null, SearchEmpty: () => null, SearchField: () => null }));
+    Button: props => { fixture.individual = props; return null; }, Divider: () => null, SearchEmpty: () => null, SearchField: props => { fixture.search = props.onChangeText; return null; } }));
 jest.doMock("@/api", () => ({ api: {} }));
 jest.doMock("@/use-directory", () => ({ useDirectory: kind => ({ items: kind === "groups" ? fixture.groups : fixture.friends ?? [] }), PageControls: () => null }));
 jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session" }), useData: () => ({}) }));
@@ -72,7 +72,7 @@ test('a saved empty group can be deselected and cannot be selected again', async
   }
 });
 
-test('confirmed group members are marked without adding individual selections', async () => {
+test('search preserves the group label and tapping a member removes them in place', async () => {
   const fixture = globalThis.fixture = {
     groups: [{ id: 'group', name: 'Crew', memberCount: 2 }],
     friends: [{ id: 'a', displayName: 'Alex', username: 'alex' }, { id: 'b', displayName: 'Bo', username: 'bo' }],
@@ -80,18 +80,15 @@ test('confirmed group members are marked without adding individual selections', 
   };
   function Draft() {
     const [groupIds, setGroupIds] = useState(['group']);
-    const [reviewing, setReviewing] = useState(false);
-    return createElement(RecipientPicker, { reviewing, onReview: () => setReviewing(true), disabled: false, friendIds: ['b'], groupIds, setGroupIds, chooseIndividually: ids => { fixture.ids = ids; }, audience: fixture.friends });
+    fixture.filter = () => { fixture.groups = []; fixture.search('alex'); };
+    return createElement(RecipientPicker, { reviewing: false, disabled: false, friendIds: ['b'], groupIds, setGroupIds, chooseIndividually: ids => { fixture.ids = ids; }, audience: fixture.friends });
   }
   const page = await mountProvider(Draft, () => {});
   try {
     assert.equal(fixture.rows.get('Alex').checked, true);
     assert.equal(fixture.rows.get('Alex').disabled, false);
     assert.match(fixture.rows.get('Alex').detail, /Crew/);
-    const alex = fixture.rows.get('Alex');
-    fixture.rows.clear();
-    await act(async () => alex.onPress());
-    assert.deepEqual([...fixture.rows.keys()], ['Alex', 'Bo']);
+    await act(async () => fixture.filter());
     assert.match(fixture.rows.get('Alex').detail, /Crew/);
     assert.equal(fixture.ids, undefined);
     await act(async () => fixture.rows.get('Alex').onPress());

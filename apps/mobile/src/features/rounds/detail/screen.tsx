@@ -1,4 +1,4 @@
-import { useCallback, useRef, type ComponentRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { offlineMessage } from '@/load-feedback';
 import { nativeNotificationVisits } from '@/push-open';
 import { AccessibilityInfo, ScrollView, Text, View, useWindowDimensions } from 'react-native';
@@ -79,11 +79,25 @@ function RoundDetail(props: RoundDetailProps) {
   const openPhoto = useCallback(() => setDialog('photo'), [setDialog]);
   const { measureViewport, measureFooter, scrollFooter } = useFooterLayout();
   const content = useRef<ComponentRef<typeof View>>(null);
-  const anchors = useRef(new Map<string, ComponentRef<typeof Text>>());
-  const register = useCallback((key: string, node: ComponentRef<typeof Text> | null) => {
+  const anchors = useRef(new Map<string, ComponentRef<typeof View>>());
+  const register = useCallback((key: string, node: ComponentRef<typeof View> | null) => {
     if (node) anchors.current.set(key, node);
     else anchors.current.delete(key);
   }, []);
+  const missingId = canVote && !reviewing && !submissionPending
+    ? round?.questions.find(question => scores[question.id] === undefined)?.id : undefined;
+  const viewport = useRef({ top: 0, height: 0 });
+  const [outside, setOutside] = useState<string>();
+  const checkMissing = useCallback(() => {
+    const node = missingId && anchors.current.get(missingId);
+    if (!node || !content.current || !viewport.current.height) return;
+    node.measureLayout(content.current, (_x, y, _width, rowHeight) => {
+      if (anchors.current.get(missingId) !== node) return;
+      const { top, height } = viewport.current;
+      setOutside(y < top - 1 || y + rowHeight > top + height + 1 ? missingId : undefined);
+    });
+  }, [missingId]);
+  useLayoutEffect(checkMissing, [checkMissing]);
   const reporting = dialog === 'report' || dialog === 'reportPhoto';
 
   if (unavailable) return <RoundUnavailable fromNotification={fromNotification} />;
@@ -130,10 +144,9 @@ function RoundDetail(props: RoundDetailProps) {
 
   function revealMissing() {
     setGuideRating(true);
-    const missing = round?.questions.find(question => scores[question.id] === undefined);
-    if (!missing) return;
+    if (!missingId) return;
     requestAnimationFrame(() => {
-      const node = anchors.current.get(missing.id);
+      const node = anchors.current.get(missingId);
       if (!node || !content.current) return;
       node.measureLayout(content.current, (_x, y) => {
         list.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
@@ -152,14 +165,16 @@ function RoundDetail(props: RoundDetailProps) {
         {showSubmit && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
         {showSubmit ? <Text style={styles.disclosure}><Text style={styles.host}>{hostName}</Text> can see your name and {singleQuestion ? 'rating' : 'scores'}.</Text>
           : <Text style={styles.progress}>{round.questions.length - unanswered} of {round.questions.length} rated</Text>}
-        <Button label={showSubmit ? submitLabel : answered ? 'Review ratings' : 'Next question'} variant={!reviewing && !answered ? 'secondary' : 'primary'}
+        {!showSubmit && !answered && (!missingId || outside !== missingId)
+          ? <Text style={styles.ratingHelp}>Choose 0 or a star rating for each question.</Text>
+          : <Button label={showSubmit ? submitLabel : answered ? 'Review ratings' : 'Go to first unrated question'} variant={!reviewing && !answered ? 'secondary' : 'primary'}
           testID={showSubmit ? testIds.ballot.submit : testIds.ballot.review}
           onPress={showSubmit ? checkingSubmission ? checkSubmission : submit : () => {
             if (!answered) { revealMissing(); return; }
             setGuideRating(false);
             reviewBallot(true);
           }}
-          disabled={busy || (showSubmit && (writeRetryAt !== undefined || ballotReadFailed || (!submissionPending && !answered)))} busy={busy && showSubmit} />
+          disabled={busy || (showSubmit && (writeRetryAt !== undefined || ballotReadFailed || (!submissionPending && !answered)))} busy={busy && showSubmit} />}
         {reviewing && !submissionPending ? <Button label="Edit ratings" testID={testIds.ballot.edit}
           variant="secondary" onPress={() => reviewBallot(false)} disabled={busy} /> : null}
       </ActionFooter>
@@ -170,7 +185,11 @@ function RoundDetail(props: RoundDetailProps) {
     <Screen accent={canSeeResults ? 'results' : 'round'}>
       <KeyboardLayout>
         <View style={styles.viewport} onLayout={measureViewport}>
-          <ScrollView ref={list} keyboardShouldPersistTaps="handled">
+          <ScrollView ref={list} keyboardShouldPersistTaps="handled"
+            onLayout={event => { viewport.current.height = event.nativeEvent.layout.height; checkMissing(); }}
+            onContentSizeChange={checkMissing}
+            onScroll={missingId ? event => { viewport.current.top = event.nativeEvent.contentOffset.y; checkMissing(); } : undefined}
+            scrollEventThrottle={100}>
             <View ref={content} collapsable={false} style={styles.content}>
               <View style={!canSeeResults && styles.roundIntro}>
                 <ScreenToolbar back={{ onPress: () => {

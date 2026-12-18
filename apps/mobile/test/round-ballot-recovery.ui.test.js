@@ -10,7 +10,7 @@ jest.doMock("react-native", () => {
   const AccessibilityInfo = { announceForAccessibility(message) { fixture.announcements.push(message); }, sendAccessibilityEvent() {} },
       AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) },
       BackHandler = AppState, Platform = { OS: 'android' }, Share = {},
-      View = ({children, ref}) => { if (ref) ref.current = {}; return children; }, ScrollView = ({children}) => children, Pressable = View, Text = ({ children }) => { if (typeof children === 'string') fixture.copy?.add(children); return null; }, Image = Text,
+      View = ({children, ref}) => { if (ref) ref.current = {}; return children; }, ScrollView = ({children, onLayout}) => { fixture.layout = onLayout; return children; }, Pressable = View, Text = ({ children }) => { if (typeof children === 'string') fixture.copy?.add(children); return null; }, Image = Text,
       useWindowDimensions = () => fixture.dimensions ?? {height: 800, width: 390, fontScale: 1};
   return { AccessibilityInfo, AppState, BackHandler, Platform, Share, View, ScrollView, Pressable, Text, Image, useWindowDimensions };
 });
@@ -136,10 +136,14 @@ test('reviewing an incomplete ballot targets the first missing rating and respec
     await act(async () => fixture.ballot.onScore('question', 0));
     const measured = [];
     for (const { id } of fixture.round.questions) {
-      fixture.ballot.register(id, { measureLayout: () => measured.push(id) });
+      fixture.ballot.register(id, { measureLayout: (_, callback) => { measured.push(id); callback(0, 620, 250, 90); } });
     }
+    await act(async () => fixture.layout({ nativeEvent: { layout: { height: 800 } } }));
+    assert.equal(fixture.buttons.has('Go to first unrated question'), false);
+    await act(async () => fixture.layout({ nativeEvent: { layout: { height: 600 } } }));
+    measured.length = 0;
     await act(async () => {
-      fixture.buttons.get('Next question').onPress();
+      fixture.buttons.get('Go to first unrated question').onPress();
       await new Promise(resolve => setImmediate(resolve));
     });
     assert.deepEqual(measured, ['missing']);

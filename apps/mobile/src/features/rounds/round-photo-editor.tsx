@@ -17,6 +17,7 @@ import { centeredPhotoFrame, frameRectangles, homePosterCrop, homePosterHeight, 
 import { layerLabel, maxOverlayText, maxPhotoOverlays, photoEmojis,
   type PhotoOverlay, type PhotoTextAppearance } from '@/photo-overlays';
 import { testIds } from '@/test-ids';
+import { positionOverlay } from '@/render-photo-overlays';
 import { radius } from '@/design-system/tokens';
 
 export type RoundPhotoEditorHandle = { collapse: () => void };
@@ -69,6 +70,7 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   const [cropOnly, setCropOnly] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [text, setText] = useState<TextLayer>();
+  const autoPlaceText = useRef(false);
   const caption = useRef<ComponentRef<typeof TextInput>>(null);
   const [focusText, setFocusText] = useState(false);
   const [tool, setTool] = useState<InkTool>('pen');
@@ -77,7 +79,10 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   const { frame, layers } = edits;
   const oriented = useMemo(() => dimensions && photoSizeAfterRotation(dimensions, frame.rotation), [dimensions, frame.rotation]);
   const crops = useMemo(() => oriented && frameRectangles(oriented.width, oriented.height, frame), [frame, oriented]);
-  const openingWidth = crops ? Math.min(availableWidth, 270 * crops.detail.width / crops.detail.height) : 0;
+  const [toolHeight, setToolHeight] = useState(0);
+  const compactText = useKeyboardVisible(mode === 'text') && toolHeight > 0 && toolHeight < 410;
+  const maxCanvasHeight = compactText ? Math.max(76, toolHeight - 148) : 270;
+  const openingWidth = crops ? Math.min(availableWidth, maxCanvasHeight * crops.detail.width / crops.detail.height) : 0;
   const openingHeight = crops && openingWidth ? openingWidth * crops.detail.height / crops.detail.width : 0;
   const posterHeight = homePosterHeight(height, fontScale);
   const poster = useMemo(() => crops && availableWidth > 2 ? homePosterCrop(crops.detail, availableWidth - 2, posterHeight) : undefined, [availableWidth, crops, posterHeight]);
@@ -107,8 +112,8 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
     setCropOnly(false);
     beginTool();
     beginTextEdit();
-    const shift = (current.current.layers.length % 4) * 0.06;
-    const next = layer ?? { id: randomUUID(), kind: 'text', text: '', x: 0.5 + shift, y: 0.42 - shift,
+    autoPlaceText.current = !layer;
+    const next = layer ?? { id: randomUUID(), kind: 'text', text: '', x: 0.5, y: 0.42,
       scale: 1, rotation: 0, look: 'shadow' };
     setSelected(next.id);
     setText(next);
@@ -119,8 +124,11 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   function changeText(change: PhotoTextAppearance & { text?: string }) {
     if (!text || disabled) return;
     const existing = current.current.layers.find(layer => layer.id === text.id);
-    const next = { ...text, ...(existing?.kind === 'text' ? existing : undefined), ...change };
+    const changed = { ...text, ...(existing?.kind === 'text' ? existing : undefined), ...change };
     const list = current.current.layers;
+    const neighbours = autoPlaceText.current && crops && changed.text.trim()
+      ? list.filter(item => item.id !== changed.id) : [];
+    const next = crops && neighbours.length ? positionOverlay(changed, neighbours, crops.detail) : changed;
     const updated = !next.text.trim() ? list.filter(layer => layer.id !== next.id)
       : existing ? list.map(layer => layer.id === next.id ? next : layer) : [...list, next];
     setText(next);
@@ -151,6 +159,7 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
     current, textBefore, ready: ready && (mode !== 'text' || !!text?.text.trim()), hasLayers: layers.length > 0, cropOnly, mode, dimensions, oriented, crops, openingWidth, openingHeight,
     atDrawingLimit, tool, color, penWidth: penWidths[weight], selected, setSelected, setEdits, editLayer, record, publish,
     onInteracting(value) {
+      if (value && mode === 'text') autoPlaceText.current = false;
       setInteracting(value);
       onInteracting(value);
     },
@@ -230,7 +239,7 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
 
   if (mode) return <PhotoToolScreen title={mode === 'draw' ? 'Draw on photo' : 'Text on photo'}
     undo={undoAction} interacting={interacting} disabled={disabled} onCancel={cancelTool} onDone={finishTool}
-    caption={caption} onShow={() => {
+    caption={caption} onViewport={setToolHeight} compact={compactText} onShow={() => {
       // Android needs the modal window to own keyboard focus before opening the IME.
       const input = caption.current;
       if (input && focusText) setTimeout(() => {
@@ -243,13 +252,15 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
         maxLength={maxOverlayText} editable={ready}
         onChangeText={value => changeText({ text: value })} returnKeyType="done"
         onSubmitEditing={finishTool} />
-      {!!text.text.trim() && <Text style={styles.hint}>{hint}</Text>}
-      <View style={styles.segmentRow}><Segments options={text.look === 'italic' ? textLooks : typeOptions} value={text.look ?? 'label'}
-        onChange={look => changeText({ look })} disabled={!ready} minOptionWidth={68} /></View>
-      <View style={styles.heading}>
-        <Palette colors={textPalette} value={text.color ?? 'cream'} onChange={next => changeText({ color: next })} disabled={!ready} />
-        {!!text.text.trim() && <IconButton label="Remove text" icon="trash-outline" disabled={!ready} onPress={() => removeLayer(text.id)} />}
-      </View>
+      {compactText ? <Button label="Style text" variant="ghost" onPress={Keyboard.dismiss} /> : <>
+        {!!text.text.trim() && <Text style={styles.hint}>{hint}</Text>}
+        <View style={styles.segmentRow}><Segments options={text.look === 'italic' ? textLooks : typeOptions} value={text.look ?? 'label'}
+          onChange={look => changeText({ look })} disabled={!ready} minOptionWidth={68} /></View>
+        <View style={styles.heading}>
+          <Palette colors={textPalette} value={text.color ?? 'cream'} onChange={next => changeText({ color: next })} disabled={!ready} />
+          {!!text.text.trim() && <IconButton label="Remove text" icon="trash-outline" disabled={!ready} onPress={() => removeLayer(text.id)} />}
+        </View>
+      </>}
     </View>}
     {mode === 'draw' && <View style={styles.panel}>
       <View style={styles.segmentRow}><Segments options={drawingTools} value={tool} onChange={setTool} disabled={!ready} minOptionWidth={78} /></View>
@@ -292,7 +303,7 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
         </View>
         {namedLayer ? <View style={styles.heading}>
           <Text style={[styles.hint, styles.layerHint]}>{hint}</Text>
-          <Button compact variant="secondary" label="Edit crop" disabled={!ready} onPress={() => editLayer()} />
+          <Button compact variant="secondary" label="Crop photo" disabled={!ready} onPress={() => editLayer()} />
         </View> : <Text style={styles.hint}>{hint}</Text>}
         {layers.length >= maxPhotoOverlays && <Text style={styles.hint}>Remove text or an emoji to add another.</Text>}
         <View style={styles.previews}>
@@ -325,8 +336,10 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
       </> : <Text style={styles.hint}>Opening photo…</Text>}
     {(menu === 'Thumbnail' || menu === 'Home preview') && crops && dimensions && poster &&
       <Dialog title={menu} closeLabel="Close" onClose={() => setMenu(undefined)}>
-        <CropPreview uri={uri} dimensions={dimensions} crop={menu === 'Thumbnail' ? crops.thumb : poster}
-          detail={crops.detail} frame={frame} overlays={layers} width={Math.min(availableWidth - 48, 280)} cornerRadius={radius.control} />
+        <View style={styles.stage}>
+          <CropPreview uri={uri} dimensions={dimensions} crop={menu === 'Thumbnail' ? crops.thumb : poster}
+            detail={crops.detail} frame={frame} overlays={layers} width={Math.min(availableWidth - 48, 280)} cornerRadius={radius.control} />
+        </View>
       </Dialog>}
     <Dialog visible={menu === 'replace'} title="Change photo" onDismiss={openPicker} onClose={() => setMenu(undefined)}>
       <Button testID={testIds.draft.choosePhoto} label="Choose photo" icon="images-outline" variant="secondary"
@@ -336,11 +349,11 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
         onPress={() => { setMenu(undefined); onRestorePhoto(); }} />}
     </Dialog>
     <Dialog visible={menu === 'tools'} title="Photo tools" onClose={() => setMenu(undefined)}>
-      {layers.length > 0 && <RowGroup>
-        <ChoiceRow label="Edit crop" checked={!selected} role="radio" onPress={() => { editLayer(); setMenu(undefined); }} />
-        {layers.map(layer => <ChoiceRow key={layer.id} label={layerLabel(layer)} checked={selected === layer.id} role="radio"
+      {layers.length > 0 && <><Text style={styles.hint}>Select a layer to edit</Text><RowGroup>
+        <ChoiceRow label="Crop photo" checked={!selected} role="radio" onPress={() => { editLayer(); setMenu(undefined); }} />
+        {layers.map(layer => <ChoiceRow key={layer.id} label={layer.kind === 'text' ? `Text · ${layer.text}` : layerLabel(layer)} checked={selected === layer.id} role="radio"
           onPress={() => { editLayer(layer); setMenu(undefined); }} />)}
-      </RowGroup>}
+      </RowGroup></>}
       <ActionFooter>
         <Button label="Rotate photo 90°" variant="ghost" onPress={() => reframe(true)} />
         <Button label="Reset framing" variant="ghost" onPress={() => reframe(false)} />
@@ -357,7 +370,8 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
             finishText();
             const before = current.current;
             if (before.layers.length >= maxPhotoOverlays) return;
-            const layer = { id: randomUUID(), kind: 'emoji', emoji, x: 0.7, y: 0.36, scale: 1, rotation: 0 } as const;
+            const emojiLayer = { id: randomUUID(), kind: 'emoji', emoji, x: 0.7, y: 0.36, scale: 1, rotation: 0 } as const;
+            const layer = crops && before.layers.length ? positionOverlay(emojiLayer, before.layers, crops.detail) : emojiLayer;
             const next = { ...before, layers: [...before.layers, layer] };
             record(before, next);
             publish(next);

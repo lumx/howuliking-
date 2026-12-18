@@ -70,7 +70,7 @@ jest.doMock("@/features/rounds/question-editor", () => {
   return { QuestionEditor: ({ header, afterQuestions, footer }) => createElement(Fragment, null, header, afterQuestions, footer) };
 });
 jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: fixture.online ?? [], refresh() {}, remove() {} }), PageControls: () => null, templateRow: value => value }));
+jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: fixture.online ?? [], termsRequired: fixture.termsRequired, error: fixture.termsRequired ? 'Terms required' : undefined, refresh() {}, remove() {} }), PageControls: () => null, templateRow: value => value }));
 jest.doMock("@/features/templates/phone-templates", () => ({ loadPhoneLibrary: async (_owner, signal) => {
   fixture.phoneReads?.push(signal);
   return fixture.readPhone ? fixture.readPhone() : { items: [...fixture.library.values()], unreadable: [] };
@@ -175,6 +175,27 @@ test('opening the picker waits for the transition and switching tabs cancels the
   } finally {
     await screen.close();
     delete globalThis.fixture;
+  }
+});
+
+test('pending terms keep phone creation available in the library and picker', async () => {
+  for (const params of [{}, { picker: '1' }]) {
+    const fixture = globalThis.fixture = {
+      params, termsRequired: true, buttons: new Map(), fields: new Map(), choices: new Map(), nextId: 0,
+      session: { user: { id: 'owner' }, sessionId: 'session' }, library: new Map(), journal: new Map(),
+    };
+    const screen = await mountProvider(Templates, () => {});
+    try {
+      assert.ok(fixture.buttons.has('Review terms'));
+      await act(async () => fixture.buttons.get('New template').onPress());
+      assert.ok(fixture.buttons.has('Save template'));
+      await act(async () => fixture.buttons.get('Template visibility').onPress());
+      assert.equal(fixture.choices.get('On this phone').checked, true);
+      fixture.buttons.clear();
+      await act(async () => fixture.choices.get('Private online').onPress());
+      assert.ok(fixture.buttons.has('Review terms'));
+      assert.equal(fixture.buttons.has('Save template'), false);
+    } finally { await screen.close(); delete globalThis.fixture; }
   }
 });
 

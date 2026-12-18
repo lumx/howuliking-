@@ -36,7 +36,7 @@ jest.doMock("@shopify/react-native-skia", () => {
     } };
 });
 
-const { photoOverlayAt, photoOverlayPicture, composeDecoratedPhoto } = require('../src/render-photo-overlays.ts');
+const { positionOverlay, photoOverlayAt, photoOverlayPicture, composeDecoratedPhoto } = require('../src/render-photo-overlays.ts');
 const { isPhotoOverlay } = require('../src/photo-overlays.ts');
 const detail = { x: 0, y: 0, width: 800, height: 400 };
 const layers = [
@@ -101,4 +101,17 @@ test('source-relative ink follows rotation and the same drawing is rendered into
   assert.ok(fixture.operations.some(([name, angle]) => name === 'rotate' && angle === 90));
   assert.equal(fixture.operations.filter(([name]) => name === 'lineTo').length, 3);
   assert.ok(fixture.operations.some(([name]) => name === 'drawPath'));
+});
+
+test('new captions and emoji avoid existing scaled and rotated artwork', () => {
+  globalThis.fixture = { operations: [] };
+  const existing = { ...layers[0], scale: 1.6, rotation: 30 };
+  const second = positionOverlay({ ...layers[0], id: 'second' }, [existing], detail);
+  const emoji = positionOverlay({ ...layers[2], x: second.x, y: second.y }, [existing, second], detail);
+  assert.equal(photoOverlayAt([existing], detail, second, 0), undefined);
+  assert.equal(photoOverlayAt([existing, second], detail, emoji, 0), undefined);
+  assert.ok(isPhotoOverlay(second) && isPhotoOverlay(emoji));
+  assert.equal(positionOverlay(second, [existing], detail), second);
+  const larger = positionOverlay({ ...second, scale: 2.5 }, [existing], detail);
+  assert.notDeepEqual([larger.x, larger.y], [second.x, second.y]);
 });

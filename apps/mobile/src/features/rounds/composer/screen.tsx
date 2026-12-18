@@ -229,9 +229,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
     const actions = (
       <View onLayout={measureFooter} style={styles.measuredFooter}>
         <ActionFooter pinned>
-          <AudienceCount count={audience?.length} remaining={remaining} reviewing={reviewingFriends} checking={audienceState === 'checking'}
-            disabled={busy} onToggle={friendIds.length || groupIds.length || reviewingFriends ? () => setReviewingFriends(!reviewingFriends) : undefined} />
-          {reviewingFriends && <Button label={audience?.length
+          {!reviewingFriends && <AudienceCount count={audience?.length} remaining={remaining} reviewing={reviewingFriends} checking={audienceState === 'checking'}
+            disabled={busy} onToggle={friendIds.length || groupIds.length ? () => setReviewingFriends(true) : undefined} />}
+          {reviewingFriends && <Button label={audienceState === 'checking' ? 'Checking friends…' : audience?.length
             ? `Send to ${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}` : 'Send round'} testID={testIds.draft.send}
             disabled={busy || !audience?.length || Boolean(audienceIssue) || templateUnresolved || draft.textRejected}
             onPress={() => {
@@ -247,14 +247,20 @@ function RoundComposer({ accountId }: { accountId: string }) {
     return <Screen accent="audience">
       <KeyboardLayout>
         <View style={styles.audienceLayout} onLayout={measureViewport}>
-          <RecipientPicker onReview={() => setReviewingFriends(true)} expanded reviewing={reviewingFriends} audience={audience} friendIds={friendIds} groupIds={groupIds} disabled={busy}
+          <RecipientPicker expanded reviewing={reviewingFriends} audience={audience} friendIds={friendIds} groupIds={groupIds} disabled={busy}
             intro={<>
               <ScreenHeader banner="audience" title={reviewingFriends ? 'Review friends' : 'Choose friends'}
                 back={{ onPress: closeAudience }} />
-              <View style={[styles.photoChoice, styles.audiencePhoto]}>
-                {displayedThumb && <DraftPhotoPreview photo={displayedThumb} compact label="Selected round photo" />}
-                <Text style={styles.audienceTitle}>{title}</Text>
-              </View>
+              {reviewingFriends ? (
+                <Text style={styles.reviewSummary}>
+                  {title}{!!audience?.length && ` · ${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}`}
+                </Text>
+              ) : (
+                <View style={[styles.photoChoice, styles.audiencePhoto]}>
+                  {displayedThumb && <DraftPhotoPreview photo={displayedThumb} compact label="Selected round photo" />}
+                  <Text style={styles.audienceTitle}>{title}</Text>
+                </View>
+              )}
             </>}
             header={<>
               {audienceIssue && <Notice message={audienceIssue}

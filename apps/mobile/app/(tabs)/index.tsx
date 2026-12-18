@@ -47,6 +47,8 @@ function HomeScreen({ accountId, canReadFriends }: { accountId?: string; canRead
   const showingRounds = view === 'rounds';
   const resumableDraft = showingRounds && !upload.pending && !upload.loading ? draft : undefined;
   const summary = homeFilterSummary(filters);
+  const includesAllRounds = filters.view === 'rounds' && filters.includeHidden && filters.status === 'ALL'
+    && filters.year === undefined && !feed.search.trim();
   const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
   const friends = useDirectory('friends', '', emptyHome && canReadFriends);
   const noFriends = emptyHome && canReadFriends && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
@@ -114,10 +116,12 @@ function HomeScreen({ accountId, canReadFriends }: { accountId?: string; canRead
       emptyContent={emptyHome ? (showingRounds && upload.pending ? <></>
         : <HomeEmpty view={view} noFriends={noFriends} draft={resumableDraft} onShowOther={() => applyFilters(showingRounds
           ? { ...defaultHomeFilters.rounds, includeHidden: true } : { ...defaultHomeFilters.active, status: 'CLOSED' })} />) : undefined}
-      emptyAction={summary ? { label: 'Clear filters', onPress: () => applyFilters(defaultHomeFilters[view]) } : undefined}
-      emptyTitle={showingRounds ? 'No matching rounds' : filters.status === 'CLOSED' ? 'No closed invitations'
+      emptyAction={includesAllRounds && !resumableDraft && !upload.pending
+        ? { label: 'New round', onPress: () => router.push('/new-round') }
+        : summary ? { label: 'Clear filters', onPress: () => applyFilters(defaultHomeFilters[view]) } : undefined}
+      emptyTitle={includesAllRounds ? 'No hidden rounds' : showingRounds ? 'No matching rounds' : filters.status === 'CLOSED' ? 'No closed invitations'
         : summary ? 'No matching invitations' : 'Nothing to vote on yet'}
-      emptyDetail={summary ? 'Try changing your filters.' : undefined}
+      emptyDetail={includesAllRounds ? 'Start a round to invite friends.' : summary ? 'Try changing your filters.' : undefined}
     />
   );
   return (

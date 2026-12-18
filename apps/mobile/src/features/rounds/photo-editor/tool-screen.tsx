@@ -6,7 +6,8 @@ import { ActionFooter, Button, ButtonRow, KeyboardLayout, Screen, ScreenModal } 
 import { spacing } from '@/design-system/tokens';
 import { useStyles } from './styles';
 
-export function PhotoToolScreen({ title, undo, children, interacting, disabled, onCancel, onDone, onShow, caption }: PropsWithChildren<{
+export function PhotoToolScreen({ title, undo, children, interacting, disabled, onCancel, onDone, onShow, caption, onViewport, compact }: PropsWithChildren<{
+  compact?: boolean; onViewport: (height: number) => void;
   caption?: RefObject<ComponentRef<typeof TextInput> | null>;
   title: string; undo: ReactNode; interacting: boolean; disabled?: boolean; onCancel: () => void; onDone: () => void; onShow?: () => void;
 }>) {
@@ -18,6 +19,7 @@ export function PhotoToolScreen({ title, undo, children, interacting, disabled, 
 
   function revealCaption(height: number) {
     viewport.current = height;
+    onViewport(height);
     const input = caption?.current;
     if (!input?.isFocused() || !content.current) return;
     input.measureLayout(content.current, (_x, y, _width, fieldHeight) => {
@@ -34,10 +36,10 @@ export function PhotoToolScreen({ title, undo, children, interacting, disabled, 
           <ScrollView ref={scroll} scrollEnabled={!interacting} keyboardShouldPersistTaps="handled"
             onLayout={event => revealCaption(event.nativeEvent.layout.height)}>
             <View ref={content} collapsable={false} style={styles.toolContent}>
-              <View style={styles.toolHeading}>
+              {!compact && <View style={styles.toolHeading}>
                 <Text accessibilityRole="header" style={styles.toolTitle}>{title}</Text>
                 {undo}
-              </View>
+              </View>}
               {children}
             </View>
           </ScrollView>

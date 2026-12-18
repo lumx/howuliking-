@@ -2,6 +2,7 @@ import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useS
 import { useFocusEffect, usePreventRemove } from 'expo-router';
 import { BackHandler, Text, View } from 'react-native';
 import { Button, ChoiceRow, Dialog, FormSection, Notice, RowGroup, Screen, ScreenHeader, TextField } from '@/design-system/ui';
+import { TermsRecovery } from '@/features/account/terms-consent';
 import { TagPicker } from '@/features/templates/template-tags';
 import { QuestionEditor } from '@/features/rounds/question-editor';
 import { useStyles } from './styles';
@@ -124,8 +125,10 @@ export function TemplateEditor({ draft, library, previewModal, saveDraft, openOn
             setDraft({ ...draft, original: undefined, sourceId: draft.conflictSourceId, conflictSourceId: undefined });
             setError(undefined);
           }} />}
-          <Button label={saving ? 'Saving…' : draft.destination === 'LISTED' ? 'Publish to Discover' : 'Save template'} icon="checkmark" busy={saving}
-            onPress={saveDraft} disabled={saving || Boolean(draft.conflictSourceId)} />
+          {library.page.termsRequired && draft.destination !== 'PHONE'
+            ? <TermsRecovery message="Review the updated terms to save online, or choose On this phone." />
+            : <Button label={saving ? 'Saving…' : draft.destination === 'LISTED' ? 'Publish to Discover' : 'Save template'} icon="checkmark" busy={saving}
+            onPress={saveDraft} disabled={saving || Boolean(draft.conflictSourceId)} />}
         </>}
       />
       {discard && <Dialog title="Discard changes?" message="Your edits to this template will be lost."

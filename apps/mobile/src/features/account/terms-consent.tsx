@@ -20,12 +20,14 @@ export function TermsLink() {
   </>;
 }
 
-export function TermsRecovery({ onAccepted }: { onAccepted?: () => void }) {
+export function TermsRecovery({ onAccepted, message, secondary }: {
+  onAccepted?: () => void; message?: string; secondary?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const styles = useStyles();
   return <>
-    <Text style={styles.copy}>Review the updated Terms of Use to continue.</Text>
-    <Button label="Review terms" onPress={() => setOpen(true)} />
+    <Text style={styles.copy}>{message ?? 'Review the updated Terms of Use to continue.'}</Text>
+    <Button label="Review terms" variant={secondary ? 'secondary' : 'primary'} onPress={() => setOpen(true)} />
     {open && <TermsConsent onClose={() => setOpen(false)} onAccepted={onAccepted} />}
   </>;
 }

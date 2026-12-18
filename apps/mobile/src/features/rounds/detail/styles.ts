@@ -19,6 +19,7 @@ export const useStyles = themedStyles((colors) => ({
   deadline: { ...typography.caption, color: colors.muted },
   host: { fontWeight: '700' },
   disclosure: { ...typography.body, color: colors.ink, marginBottom: spacing.sm },
+  ratingHelp: { ...typography.caption, color: colors.muted, textAlign: 'center', paddingVertical: spacing.sm },
   progress: { ...typography.caption, color: colors.ink, fontWeight: '600', textAlign: 'center' },
   preview: { width: '100%', height: 156 },
   compactPreview: { width: 84, height: 72 },
