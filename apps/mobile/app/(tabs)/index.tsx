@@ -103,7 +103,7 @@ function HomeScreen({ accountId, canReadFriends }: { accountId?: string; canRead
       </> : undefined}
       feed={feed}
       view={view}
-      searchVisible
+      searchVisible={!emptyHome}
       searchFilter={searchFilter}
       afterSearch={!emptyHome && resumableDraft ? (
         <ActionRow icon={resumableDraft.publishPending ? 'time-outline' : 'pencil-outline'}
@@ -112,7 +112,8 @@ function HomeScreen({ accountId, canReadFriends }: { accountId?: string; canRead
           onPress={() => router.push('/new-round')} />
       ) : undefined}
       emptyContent={emptyHome ? (showingRounds && upload.pending ? <></>
-        : <HomeEmpty view={view} noFriends={noFriends} draft={resumableDraft} />) : undefined}
+        : <HomeEmpty view={view} noFriends={noFriends} draft={resumableDraft} onShowOther={() => applyFilters(showingRounds
+          ? { ...defaultHomeFilters.rounds, includeHidden: true } : { ...defaultHomeFilters.active, status: 'CLOSED' })} />) : undefined}
       emptyAction={summary ? { label: 'Clear filters', onPress: () => applyFilters(defaultHomeFilters[view]) } : undefined}
       emptyTitle={showingRounds ? 'No matching rounds' : filters.status === 'CLOSED' ? 'No closed invitations'
         : summary ? 'No matching invitations' : 'Nothing to vote on yet'}
@@ -176,7 +177,7 @@ const HomeFeedPanel = memo(function HomeFeedPanel({ content }: { content?: React
   );
 });
 
-function HomeEmpty({ view, noFriends, draft }: { view: HomeView; noFriends: boolean; draft?: RoundDraft }) {
+function HomeEmpty({ view, noFriends, draft, onShowOther }: { onShowOther: () => void; view: HomeView; noFriends: boolean; draft?: RoundDraft }) {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
@@ -185,20 +186,20 @@ function HomeEmpty({ view, noFriends, draft }: { view: HomeView; noFriends: bool
   const addFriends = () => router.push({ pathname: '/friends', params: { view: 'add' } });
 
   let title = 'Start a round';
-  let detail = 'Share a photo and ask friends to rate it, like “How was the pizza?” Their ratings will show up here.';
+  let detail = 'Share a photo for friends to rate.';
   let roundAction = noFriends ? 'Start a draft' : 'New round';
   if (voting) {
-    title = noFriends ? 'Add your first friend' : 'Nothing to vote on yet';
+    title = noFriends ? 'Add your first friend' : 'No open invitations';
     detail = noFriends
-      ? 'A round is a photo with questions to rate, like “How was the pizza?” Add a friend so you can send rounds to each other.'
-      : 'When a friend sends you a round, like “How was the pizza?”, you can rate it here.';
+      ? 'Add a friend to exchange rounds.'
+      : 'Rate photos your friends send you.';
   } else if (draft) {
     title = draft.publishPending ? 'Delivery unconfirmed' : 'Your round draft';
     detail = draft.publishPending ? 'Check whether your round was sent.' : draft.title.trim();
     roundAction = draft.publishPending ? 'Check delivery' : 'Continue draft';
   } else if (noFriends) {
-    title = 'Make a round to get feedback';
-    detail = 'Share a photo and ask a question like “How was the pizza?” Start a draft now and send it after adding a friend.';
+    title = 'Start a round';
+    detail = 'Add friends when you’re ready to send.';
   }
 
   return (
@@ -216,6 +217,7 @@ function HomeEmpty({ view, noFriends, draft }: { view: HomeView; noFriends: bool
           <Button label={roundAction} onPress={startRound} />
           {noFriends && !draft?.publishPending && <Button label="Add friends" variant="ghost" onPress={addFriends} />}
         </>}
+        <Button label={voting ? 'View closed invitations' : 'Include hidden rounds'} variant="ghost" onPress={onShowOther} />
       </View>
     </Card>
   );

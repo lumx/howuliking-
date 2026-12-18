@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { act, createElement, Fragment } from 'react';
+import { act, createElement, Fragment, useReducer } from 'react';
 import { renderHook } from '@testing-library/react-native';
 import { mountProvider } from './mount-provider';
 
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}) }));
 jest.doMock("@/client-policy", () => ({ ...jest.requireActual('@/client-policy'), searchDebounceMs: 0, staggeredPollMs: ms => ms }));
 const appStateListeners = [];
 const networkListeners = new Set();
@@ -14,7 +15,7 @@ jest.doMock('expo-network', () => ({ getNetworkStateAsync: async () => ({ isConn
 } }));
 const { foregroundPush } = require('../src/foreground-notifications');
 jest.doMock("react-native", () => ({
-  AppState: {
+  Text: () => null, AppState: {
     currentState: 'active',
     addEventListener: (_event, listener) => {
       appStateListeners.push(listener);
@@ -35,9 +36,11 @@ jest.doMock("@/api", () => ({ api: { clients: () => ({
   groups: { pageGroups: params => fixture.read(params.cursor) },
   templates: { pageTemplates: params => fixture.read(params.cursor) },
 }) } }));
-jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session" }) }));
-jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.status, describeApiError: async cause => ({ message: cause.message }) }));
-jest.doMock("@/design-system/ui", () => ({ Button: () => null, ErrorState: props => { fixture.feedback.push({ type: 'screen', ...props }); return null; }, Notice: props => { fixture.feedback.push({ type: 'banner', ...props }); return null; } }));
+jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session", user: { acceptedTermsVersion: fixture.terms }, acceptTerms: () => fixture.accept() }) }));
+jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.status, describeApiError: async cause => ({ message: cause.message, code: cause.code }) }));
+jest.doMock("@/design-system/ui", () => ({ Button: props => { fixture.actions?.set(props.label, props.onPress); return null; },
+  ActionFooter: ({children}) => children, Dialog: ({children, onClose}) => { fixture.cancel = onClose; return children; },
+  ErrorState: props => { fixture.feedback.push({ type: 'screen', ...props }); return null; }, Notice: props => { fixture.feedback.push({ type: 'banner', ...props }); return null; } }));
 const { PageControls, useDirectory } = require('../src/use-directory.tsx');
 
 test('only the right placement renders a recovery action for each list failure', async () => {
@@ -411,4 +414,38 @@ test('scrolling during a poll checks the newly visible page when the pending rea
     await act(async () => screen.state.setVisible(['c']));
     assert.equal(calls.length, 4);
   } finally { await screen?.close(); jest.useRealTimers(); }
+});
+
+test('terms denial offers consent instead of retry and reloads only after acceptance', async () => {
+  jest.useFakeTimers();
+  const read = jest.fn().mockRejectedValueOnce(Object.assign(new Error('Terms required'), {
+    status: 403, code: 'TERMS_REQUIRED',
+  })).mockResolvedValue({ items: [{ id: 'friend' }] });
+  const fixture = globalThis.fixture = { read, terms: 1, feedback: [], actions: new Map() };
+  function Directory() {
+    const [, refresh] = useReducer(n => n + 1, 0);
+    fixture.accept = () => { fixture.terms = 2; refresh(); };
+    fixture.page = useDirectory('friends', '');
+    return createElement(PageControls, { page: fixture.page });
+  }
+  const screen = await mountProvider(Directory, () => {});
+  try {
+    await act(async () => { await jest.advanceTimersByTimeAsync(1); });
+    assert.equal(fixture.page.termsRequired, true);
+    assert.deepEqual(fixture.feedback, []);
+    await act(async () => fixture.actions.get('Review terms')());
+    await act(async () => fixture.cancel());
+    assert.equal(read.mock.calls.length, 1);
+    await act(async () => fixture.actions.get('Review terms')());
+    const accept = fixture.accept;
+    fixture.accept = () => Promise.reject(new Error('Couldn’t save your agreement.'));
+    await act(async () => fixture.actions.get('Agree to the Terms of Use')());
+    assert.equal(fixture.feedback.at(-1).message, 'Couldn’t save your agreement.');
+    assert.equal(read.mock.calls.length, 1);
+    fixture.accept = accept;
+    await act(async () => fixture.actions.get('Agree to the Terms of Use')());
+    await act(async () => { await jest.advanceTimersByTimeAsync(1); });
+    assert.deepEqual(fixture.page.items, [{ id: 'friend' }]);
+    assert.equal(read.mock.calls.length, 2);
+  } finally { await screen.close(); jest.useRealTimers(); }
 });

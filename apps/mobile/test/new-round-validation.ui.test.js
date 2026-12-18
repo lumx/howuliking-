@@ -88,7 +88,7 @@ jest.doMock("@/features/rounds/round-photo-editor", () => ({ RoundPhotoEditor: p
 jest.doMock("@/features/photos/photo-progress-bar", () => ({ PhotoProgressBar: () => null, RoundProgressRing: () => null, PhotoProgressSummary: jest.requireActual("../src/features/photos/photo-progress-bar.tsx").PhotoProgressSummary }));
 jest.doMock("@/features/rounds/recipient-picker", () => {
   const { createElement, Fragment } = require("react");
-  return { AudienceCount: () => null, RecipientPicker: props => {
+  return { AudienceCount: props => { fixture.audienceCount = props; return null; }, RecipientPicker: props => {
       fixture.picker = props;
       return createElement(Fragment, null, props.intro, props.header, props.footer);
     }, useAudience: ({friendIds}) => ({state:'verified', audience:friendIds.map(id=>({id})), retry() {},
@@ -409,10 +409,12 @@ test('editing the starter removes its default status without a removal dialog', 
 test('Send round blocks an empty selection and starts one valid round after selection', async () => {
   await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'How does it look?' });
   await act(async () => fixture.buttons.get('Choose friends').onPress());
-  assert.equal(fixture.buttons.get('Send round').disabled, true);
-  await act(async () => fixture.buttons.get('Send round').onPress());
+  assert.equal(fixture.buttons.has('Send round'), false);
   assert.equal(fixture.uploads.length, 0);
   await act(async () => fixture.picker.setFriendIds(['friend']));
+  assert.equal(fixture.buttons.has('Send to 1 friend'), false);
+  await act(async () => fixture.audienceCount.onToggle());
+  assert.equal(fixture.picker.reviewing, true);
   await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
   assert.equal(fixture.uploads.length, 1);
   assert.deepEqual(fixture.uploads[0][1], ['friend']);
@@ -430,12 +432,14 @@ test('an audience issue disables Send round until the selection can be verified'
     try {
       await act(async () => fixture.buttons.get('Choose friends').onPress());
       await act(async () => fixture.picker.setFriendIds(['unchecked']));
-      assert.equal(fixture.buttons.get('Send round').disabled, true);
+      assert.equal(fixture.buttons.has('Send round'), false);
       assert.ok(fixture.errors.includes(issue));
       assert.equal(fixture.noticeAction?.label, state === 'failed' ? 'Check friends again' : undefined);
       assert.equal(fixture.uploads.length, 0);
 
       await act(async () => fixture.picker.setFriendIds(['friend']));
+      assert.equal(fixture.buttons.has('Send to 1 friend'), false);
+      await act(async () => fixture.audienceCount.onToggle());
       assert.equal(fixture.buttons.get('Send to 1 friend').disabled, false);
       await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
       assert.deepEqual(fixture.uploads.map(([, ids]) => ids), [['friend']]);
@@ -451,15 +455,14 @@ test('the audience action and validation scroll with the list when there is litt
   await act(async () => fixture.audienceLayout({ nativeEvent: { layout: { height: 340 } } }));
   assert.ok(fixture.picker.footer);
   fixture.errors.length = 0;
-  await act(async () => fixture.buttons.get('Send round').onPress());
-  assert.equal(fixture.buttons.get('Send round').disabled, true);
+  assert.equal(fixture.buttons.has('Send round'), false);
   await act(async () => fixture.audienceLayout({ nativeEvent: { layout: { height: 520 } } }));
   assert.equal(fixture.picker.footer, undefined);
   await act(async () => fixture.keyboard.get('keyboardDidShow')());
   assert.ok(fixture.picker.footer);
   await act(async () => fixture.keyboard.get('keyboardDidHide')());
   assert.equal(fixture.picker.footer, undefined);
-  assert.equal(fixture.buttons.get('Send round').disabled, true);
+  assert.equal(fixture.buttons.has('Send round'), false);
   assert.equal(fixture.uploads.length, 0);
 });
 

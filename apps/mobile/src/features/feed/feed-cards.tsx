@@ -80,13 +80,16 @@ function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
     <FeedList feed={feed} view={view} openedNotificationId={openedNotificationId}
       header={<ScreenHeader mainBanner banner={notifications ? 'alerts' : 'activity'} title={notifications ? 'Notifications' : 'Voting history'}
         back={{ onPress: () => exitScreen(router, notifications ? '/(tabs)' : '/(tabs)/profile') }}
-        actions={<SearchToggleButton label={notifications ? 'Search notifications' : 'Search submitted votes'} open={searchOpen} onPress={() => {
+        actions={(searchOpen || feed.sections.length > 0) && <SearchToggleButton label={notifications ? 'Search notifications' : 'Search submitted votes'} open={searchOpen} onPress={() => {
           if (searchOpen) feed.setSearch('');
           setSearchOpen(!searchOpen);
         }} />} />}
       searchVisible={searchOpen} focusSearch={searchOpen}
       emptyTitle={notifications ? 'No notifications yet' : 'No submitted votes yet'}
-      emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : undefined}
+      emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : 'Rounds you vote on will appear here.'}
+      emptyAction={notifications || feed.search.trim() ? undefined : {
+        label: 'View invitations', onPress: () => router.navigate({ pathname: '/(tabs)', params: { view: 'active' } }),
+      }}
     />
   );
 }

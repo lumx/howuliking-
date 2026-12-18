@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
 import { AccountScreen } from '@/features/account/account-screen';
@@ -8,6 +9,7 @@ import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
 
 export default function AnalyticsSettings() {
+  const [details, setDetails] = useState(false);
   const analytics = useProductAnalytics();
   const { demoMode } = useSession();
   const router = useRouter();
@@ -23,7 +25,9 @@ export default function AnalyticsSettings() {
           : available ? <Text accessibilityLiveRegion="polite" style={styles.name}>{analytics.choice?.enabled ? 'On for this account.' : 'Off for this account.'}</Text>
           : demoMode || analytics.choice ? <Text style={styles.detail}>Product analytics is unavailable for this account.</Text>
           : !analytics.error ? <ActivityIndicator accessibilityLabel="Checking analytics preference" /> : null}
-        <AnalyticsNotice />
+        <Text style={styles.detail}>Share how you use rounds, votes and notifications to help improve the app. All features work either way.</Text>
+        <Button variant="ghost" label={details ? 'Hide details' : 'What we collect and keep'} onPress={() => setDetails(!details)} />
+        {details && <AnalyticsNotice />}
         {analytics.pending ? <ActionFooter>
           <Button label="Try turning off analytics again" variant="secondary" disabled={analytics.busy} onPress={analytics.refresh} />
         </ActionFooter> : available ? <ActionFooter>

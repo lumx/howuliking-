@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading } from '@/design-system/ui';
@@ -33,6 +34,7 @@ export default function NewRound() {
 function RoundComposer({ accountId }: { accountId: string }) {
   const styles = useStyles();
   const state = useRoundComposer(accountId);
+  const [editingPhoto, setEditingPhoto] = useState(false);
   const {
     router, selection, sessionId, demoMode, background, draft,
     choosingAudience, setChoosingAudience, audienceFooterLayout, showMomentErrors,
@@ -172,7 +174,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
             <MomentFields title={title} image={displayedThumb}
               photoEditor={sourcePhoto && !publishPending ? <RoundPhotoEditor key={sourcePhoto.frame.sourceRevision}
                 ref={photoEditor} initiallyCollapsed uri={sourcePhoto.uri} initialFrame={sourcePhoto.frame} initialOverlays={sourcePhoto.overlays}
-                onRestorePhoto={state.restorePhoto}
+                onRestorePhoto={state.restorePhoto} onEditingChange={setEditingPhoto}
                 disabled={busy} onChange={updatePhotoEdits} onInteracting={setPhotoGesturing}
                 onChangePhoto={() => pickPhoto(false)} onTakePhoto={() => void pickPhoto(true)} /> : undefined}
               uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
@@ -195,14 +197,13 @@ function RoundComposer({ accountId }: { accountId: string }) {
               update({ closesAt, votingDurationMinutes });
             }} />
         </View>}
-        footer={<>
+        footer={editingPhoto ? <Button label="Done editing" disabled={busy || photoGesturing} onPress={collapsePhoto} /> :
           <Button label={friendIds.length || groupIds.length ? 'Review friends' : 'Choose friends'} testID={testIds.draft.continue} disabled={busy || templateUnresolved}
             onPress={() => {
               if (!validateMoment()) return;
               finishEditingQuestions('moment');
               openAudience();
-            }} />
-        </>}
+            }} />}
       />
       {templateDialog}
     </Screen>
@@ -230,7 +231,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
         <ActionFooter pinned>
           <AudienceCount count={audience?.length} remaining={remaining} reviewing={reviewingFriends} checking={audienceState === 'checking'}
             disabled={busy} onToggle={friendIds.length || groupIds.length || reviewingFriends ? () => setReviewingFriends(!reviewingFriends) : undefined} />
-          <Button label={audience?.length
+          {reviewingFriends && <Button label={audience?.length
             ? `Send to ${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}` : 'Send round'} testID={testIds.draft.send}
             disabled={busy || !audience?.length || Boolean(audienceIssue) || templateUnresolved || draft.textRejected}
             onPress={() => {
@@ -239,7 +240,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
               setChoosingAudience(false);
               if (step === 'moment') update({ step: 'send' });
               void publish(true);
-            }} />
+            }} />}
         </ActionFooter>
       </View>
     );

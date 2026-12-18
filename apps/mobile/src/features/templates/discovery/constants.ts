@@ -23,7 +23,6 @@ export const sortDescriptions: Record<TemplateSort, string> = {
 };
 export const sorts = Object.keys(sortLabels) as TemplateSort[];
 export const minimumRatings = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
-export const filterStarSize = 12;
 export type DefaultSort = Exclude<TemplateSort, 'match'>;
 export const defaultDiscoverSort: DefaultSort = 'used';
 

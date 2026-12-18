@@ -45,6 +45,7 @@ function Library() {
   } = libraryActions(library);
 
   const picker = params.picker || params.fromDraft;
+  const blocked = page.termsRequired && !items.length && !search.trim();
   const emptyLibrary = !selecting && !items.length && !search.trim() && !loading && !loadError && !page.restoring && !page.hasMore;
   const [views] = useState(() => ({
     mine: createListPosition(),
@@ -59,9 +60,9 @@ function Library() {
     ? `Remove ${selected.length} phone ${selected.length === 1 ? 'copy' : 'copies'}`
     : `Delete ${selected.length} ${selected.length === 1 ? 'template' : 'templates'}`;
   const closeLibrary = () => exitScreen(router, '/(tabs)/profile');
-  const selectAction = tab === 'mine' && !emptyLibrary && (picker || items.length > 0) ? <View style={styles.toolbarAction}>
+  const selectAction = tab === 'mine' && !blocked && !emptyLibrary && (picker || items.length > 1 || page.hasMore) ? <View style={styles.toolbarAction}>
     {picker ? <Button label="New template" variant="ghost" onPress={startNew} /> :
-    <Button label="Select to delete" accessibilityLabel="Select templates for deletion"
+    <Button label="Select" accessibilityLabel="Select templates for deletion"
       variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />}
   </View> : undefined;
   const latestPreview = previewState?.mode === 'latest';
@@ -126,11 +127,11 @@ function Library() {
                 <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
               </>}
               {picker && !selecting && items.length > 0 && <Text style={styles.pickerHint}>Tap a template to preview its questions.</Text>}
-              {!selecting && !emptyLibrary && <SearchField wrapLabel label="Search names or questions" value={search} onChangeText={setSearch} />}
+              {!blocked && !selecting && !emptyLibrary && <SearchField wrapLabel label="Search names or questions" value={search} onChangeText={setSearch} />}
               {selecting && !!search.trim() && <Text style={styles.pickerHint}>Matching “{search.trim()}”</Text>}
               {!selecting && owner && !search.trim() && <UnfinishedTemplates owner={owner} resume={library.resume} />}
               {emptyLibrary && <Text style={styles.pickerHint}>No saved templates yet. Create one to reuse questions across rounds.</Text>}
-              {!selecting && !search.trim() && (!picker || emptyLibrary) && <View style={!emptyLibrary && styles.createAction}>
+              {!blocked && !selecting && !search.trim() && (!picker || emptyLibrary) && <View style={!emptyLibrary && styles.createAction}>
                 <Button label="New template" icon="add-outline" onPress={startNew} />
               </View>}
               <PageControls page={page} placement="header" />

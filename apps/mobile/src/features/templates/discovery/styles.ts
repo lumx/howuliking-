@@ -1,6 +1,5 @@
 import { iconButtonSize } from '@/design-system/ui';
 import { listRowInsets, radius, spacing, themedStyles, typography } from '@/design-system/tokens';
-import { filterStarSize } from './constants';
 
 export const useStyles = themedStyles(colors => ({
   content: { paddingBottom: spacing.lg },
@@ -19,8 +18,8 @@ export const useStyles = themedStyles(colors => ({
   detailRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
   rating: { flexWrap: 'wrap', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   shrink: { minWidth: 0, flexShrink: 1 },
-  filterStars: { flexDirection: 'row', gap: 1 },
-  halfStar: { position: 'absolute', top: 0, start: 0, width: filterStarSize / 2, overflow: 'hidden', alignItems: 'flex-start' },
+  ratingPicker: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.inset, borderRadius: radius.control },
+  ratingValue: { flex: 1, textAlign: 'center', ...typography.item, color: colors.ink },
   expandedContent: { gap: spacing.md, marginVertical: spacing.sm },
   fill: { flex: 1, minWidth: 0, gap: spacing.xs },
   heading: { color: colors.ink, ...typography.item }, body: { color: colors.ink, ...typography.body },

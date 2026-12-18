@@ -237,3 +237,15 @@ test('leaving during the transfer aborts the stream before opening the share she
   await act(async () => { finishTransfer(); });
   expect(mockShare).not.toHaveBeenCalled();
 });
+
+test('an expired download keeps the request reference inside support details', async () => {
+  mockReadStatus.mockResolvedValueOnce({ id: requestId, state: 'EXPIRED' });
+  await render(createElement(DataDownload));
+  expect(await screen.findByText('Your download expired. Request a new copy.')).toBeOnTheScreen();
+  const reference = `Request reference ${requestId}`;
+  expect(screen.queryByText(reference)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Show support details' }));
+  expect(screen.getByText(reference)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Hide support details' }));
+  expect(screen.queryByText(reference)).toBeNull();
+});

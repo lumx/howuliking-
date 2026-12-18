@@ -60,6 +60,7 @@ function ExportScreen({ requestId, token, readNotificationId, onBack }: {
   const { status, failed, refresh, setStatus } = useDataExport(session.demoMode || review ? undefined : sessionId, true);
   useMarkActivityAfterLoad(readNotificationId, Boolean(requestId && requestId === status?.id && !failed));
   const { busy, error, setError, perform } = useSettingsAction();
+  const [referenceOpen, setReferenceOpen] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState('');
   const [verified, setVerified] = useState(false);
@@ -231,7 +232,7 @@ function ExportScreen({ requestId, token, readNotificationId, onBack }: {
         <Button label="Contact support" variant="secondary" onPress={contactSupport} />
       </> : state === 'NONE' || state === 'EXPIRED' ? <>
         {!codeSent && <Text style={styles.detail}>{exportFailed ? 'We couldn’t prepare your download. You can try requesting a new copy.' :
-          state === 'EXPIRED' ? 'This download is no longer available. You can request a new copy.' :
+          state === 'EXPIRED' ? 'Your download expired. Request a new copy.' :
             'Verify your email to request a ZIP file with selected account records and photos you uploaded.'}</Text>}
         {session.needsEmailVerification ? <>
           <Text style={styles.detail}>Verify your email address first.</Text>
@@ -252,7 +253,11 @@ function ExportScreen({ requestId, token, readNotificationId, onBack }: {
       </Text>}
       {failed && status && <Notice message={statusError} action={retryStatus} />}
       {!oldLink && status?.id && state !== 'UNAVAILABLE' && (
-        <Text selectable style={styles.detail}>Request reference {status.id}</Text>
+        <>
+          <Button variant="ghost" label={referenceOpen ? 'Hide support details' : 'Show support details'}
+            onPress={() => setReferenceOpen(!referenceOpen)} />
+          {referenceOpen && <Text selectable style={styles.detail}>Request reference {status.id}</Text>}
+        </>
       )}
       <Notice message={error ?? ''} />
     </DownloadLayout>

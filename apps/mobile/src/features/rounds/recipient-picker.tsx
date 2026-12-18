@@ -1,7 +1,8 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, SectionList, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Button, ChoiceRow, Divider, SearchEmpty, SearchField } from '@/design-system/ui';
+import { Button, ChoiceRow, Divider, SearchEmpty, SearchField, useKeyboardVisible } from '@/design-system/ui';
+import { TermsRecovery } from '@/features/account/terms-consent';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { api } from '@/api';
 import type { AudiencePreview, GroupSummary, Person } from '@howuliking/api-client';
@@ -26,12 +27,13 @@ type Props = Selection & {
 };
 
 export function useAudience({ friendIds, groupIds }: Selection, roundId?: string, previewEmpty = false) {
-  const { sessionId, demoMode } = useSession();
+  const { sessionId, demoMode, user } = useSession();
+  const terms = user?.acceptedTermsVersion;
   const { people, groups } = useData();
   const [result, setResult] = useState<{ key: string; value?: AudiencePreview; error?: string }>();
   const [revision, setRevision] = useState(0);
-  const key = useMemo(() => demoMode ? '' : JSON.stringify([sessionId, roundId, friendIds, groupIds, revision]),
-    [demoMode, sessionId, roundId, friendIds, groupIds, revision]);
+  const key = useMemo(() => demoMode ? '' : JSON.stringify([sessionId, terms, roundId, friendIds, groupIds, revision]),
+    [demoMode, sessionId, terms, roundId, friendIds, groupIds, revision]);
   const selected = useMemo(() => ({ friendIds, groupIds }), [friendIds, groupIds]);
   useFocusEffect(useCallback(() => {
     if (demoMode || !sessionId || (!previewEmpty && !selected.friendIds.length && !selected.groupIds.length)) return;
@@ -77,8 +79,8 @@ export function AudienceCount({ count, remaining, reviewing, checking, onToggle,
   useEffect(() => {
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
   }, [message]);
-  if (onToggle) return <Button compact variant="ghost" disabled={disabled || (checking && !reviewing)} onPress={onToggle}
-    label={reviewing ? 'Back to selection' : checking ? 'Checking friends…' : count ? `Review selection (${count})${capacity}` : 'Review selection'} />;
+  if (onToggle) return <Button variant={reviewing ? 'ghost' : 'primary'} disabled={disabled || (!reviewing && (checking || !count))} onPress={onToggle}
+    label={reviewing ? 'Back to selection' : checking ? 'Checking friends…' : count ? `Review ${count} ${count === 1 ? 'friend' : 'friends'}${capacity}` : 'Review selection'} />;
   return <Text accessibilityLiveRegion="polite" style={styles.detail}>{message}</Text>;
 }
 
@@ -88,6 +90,7 @@ export function RecipientPicker({ reviewing, onReview, chooseIndividually, audie
   const colors = useColors();
   const { sessionId } = useSession();
   const [search, setSearch] = useState('');
+  const typing = useKeyboardVisible(!reviewing && !!intro);
   const people = useDirectory('friends', search);
   const groups = useDirectory('groups', search);
   const showPeople = people.setVisible;
@@ -108,6 +111,15 @@ export function RecipientPicker({ reviewing, onReview, chooseIndividually, audie
     setLabels(previous => new Map(previous).set(id, label));
   }
 
+  const groupName = selectedGroup?.name ?? (groupIds.length === 1 ? labels.get(groupIds[0]) : undefined);
+  const recipientDetail = (username: string, viaGroup: boolean) =>
+    viaGroup ? `@${username} · ${groupName ?? 'Via group'}` : `@${username}`;
+
+  if (groups.termsRequired || people.termsRequired) return <View style={expanded ? styles.expanded : styles.list}>
+    {intro}
+    <TermsRecovery />
+  </View>;
+
   if (reviewing) {
     const eligible = new Set(audience?.map(friend => friend.id));
     const unavailable = friendIds.filter(id => !eligible.has(id));
@@ -116,18 +128,15 @@ export function RecipientPicker({ reviewing, onReview, chooseIndividually, audie
       ItemSeparatorComponent={Divider} ListFooterComponent={footer} ListHeaderComponent={<>
         {intro}
         {header}
-        {groupIds.map((id, index) => <ChoiceRow key={id} checked label={groups.items.find(group => group.id === id)?.name
-          ?? labels.get(id) ?? `Selected group ${index + 1}`} detail="Saved group"
-          disabled={disabled} onPress={() => setGroupIds(toggle(groupIds, id))} />)}
         {unavailable.map((id, index) => <ChoiceRow key={id} checked label={labels.get(id) ?? `Selected friend ${index + 1}`}
           detail={audience ? 'Cannot receive this invite · Tap to remove' : 'Not confirmed · Tap to remove'}
           disabled={disabled} onPress={() => setFriendIds(toggle(friendIds, id))} />)}
         {!!audience?.length && <View style={styles.reviewHeading}>
-          <Text accessibilityRole="header" style={styles.label}>Friends</Text>
-          {groupIds.length > 0 && <Text style={styles.detail}>Changes here won’t edit your saved groups.</Text>}
+          <Text accessibilityRole="header" style={styles.label}>{audience.length} {audience.length === 1 ? 'friend' : 'friends'}</Text>
+          {groupIds.length > 0 && <Text style={styles.detail}>Each friend gets one invitation. Your saved groups won’t change.</Text>}
         </View>}
         {audience?.length === 0 && <Text style={styles.detail}>No eligible friends selected.</Text>}
-      </>} renderItem={({ item }) => <ChoiceRow label={item.displayName} detail={`@${item.username}`}
+      </>} renderItem={({ item }) => <ChoiceRow label={item.displayName} detail={recipientDetail(item.username, groupIds.length > 0 && !friendIds.includes(item.id))}
         leading={<ProfileAvatar label={item.displayName} sessionId={sessionId} />}
         checked disabled={disabled || (groupIds.length > 0 && !chooseIndividually)} onPress={() => {
           if (!groupIds.length) return setFriendIds(toggle(friendIds, item.id));
@@ -148,8 +157,8 @@ export function RecipientPicker({ reviewing, onReview, chooseIndividually, audie
       keyboardShouldPersistTaps="handled"
       onEndReached={() => { people.more(); groups.more(); }}
       ListHeaderComponent={<>
-        {intro}
-        <SearchField label="Search friends and groups" value={search} onChangeText={setSearch} maxLength={120} autoCapitalize="none" editable={!disabled} />
+        {!typing && intro}
+        <SearchField wrapLabel label="Search friends and groups" value={search} onChangeText={setSearch} maxLength={120} autoCapitalize="none" editable={!disabled} />
         {header}
       </>}
       ListFooterComponent={<>
@@ -180,7 +189,7 @@ export function RecipientPicker({ reviewing, onReview, chooseIndividually, audie
         if ('username' in item) {
           const selected = friendIds.includes(item.id);
           const viaGroup = !selected && included.has(item.id);
-          return <ChoiceRow label={item.displayName} detail={`@${item.username}${viaGroup ? ` · ${selectedGroup?.name ?? 'Via group'}` : ''}`}
+          return <ChoiceRow label={item.displayName} detail={recipientDetail(item.username, viaGroup)}
             leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
             checked={selected || viaGroup} disabled={disabled} onPress={() => {
               if (viaGroup) return onReview();

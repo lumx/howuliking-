@@ -45,7 +45,7 @@ export function useRoundSession(props: RoundDetailProps) {
     }
   }, [questions, setScores]);
   const [reviewing, setReviewing] = useState(false);
-  const [showRatingErrors, setShowRatingErrors] = useState(false);
+  const [guideRating, setGuideRating] = useState(false);
   const [showInviteError, setShowInviteError] = useState(false);
   const [showBallots, setShowBallots] = useState(false);
   const [ballotsError, setBallotsError] = useState('');
@@ -172,8 +172,8 @@ export function useRoundSession(props: RoundDetailProps) {
   return {
     id, sessionId, accountId, pushInvite, fromNotification, returnPath, demo, router, signOut,
     setRound, setResults, setSavedBallot, round, results, ownBallot, celebrate, setCelebrate,
-    clearCelebration, scores, setScores, selectScore, reviewing, setReviewing, showRatingErrors,
-    setShowRatingErrors, showInviteError, setShowInviteError, showBallots, setShowBallots,
+    clearCelebration, scores, setScores, selectScore, reviewing, setReviewing, guideRating,
+    setGuideRating, showInviteError, setShowInviteError, showBallots, setShowBallots,
     ballotsError, setBallotsError, requestBallotsRef, reloadResultsRef, unavailable, signInRequired,
     inviting, setInviting, inviteMessage, setInviteMessage, friendIds,
     setFriendIds, groupIds, setGroupIds, audience, remaining, audienceState, audienceIssue,

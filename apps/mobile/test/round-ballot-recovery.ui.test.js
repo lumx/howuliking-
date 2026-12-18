@@ -139,11 +139,11 @@ test('reviewing an incomplete ballot targets the first missing rating and respec
       fixture.ballot.register(id, { measureLayout: () => measured.push(id) });
     }
     await act(async () => {
-      fixture.buttons.get('Next unanswered question').onPress();
+      fixture.buttons.get('Next question').onPress();
       await new Promise(resolve => setImmediate(resolve));
     });
     assert.deepEqual(measured, ['missing']);
-    assert.equal(fixture.ballot.showErrors, true);
+    assert.equal(fixture.ballot.guideRating, true);
     assert.equal(fixture.ballot.reviewing, false);
     assert.equal(fixture.buttons.has('Submit ratings'), false);
   } finally { await app.close(); }

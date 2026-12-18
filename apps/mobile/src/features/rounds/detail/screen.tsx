@@ -68,8 +68,8 @@ function RoundDetail(props: RoundDetailProps) {
   const { height, width, fontScale } = useWindowDimensions();
   const {
     id, sessionId, fromNotification, returnPath, demo, router, signOut, setResults,
-    round, ownBallot, celebrate, clearCelebration, scores, selectScore, reviewing, showRatingErrors,
-    setShowRatingErrors, showBallots, setShowBallots, ballotsError, setBallotsError,
+    round, ownBallot, celebrate, clearCelebration, scores, selectScore, reviewing, guideRating,
+    setGuideRating, showBallots, setShowBallots, ballotsError, setBallotsError,
     requestBallotsRef, reloadResultsRef, unavailable, signInRequired, inviting, inviteMessage,
     inviteAttempt, submissionPending, ballotReadFailed, resubmitReady, writeRetryAt, busy, offline, error,
     actionError, shareError, reportSent, setReportSent, dialog, setDialog, list,
@@ -129,7 +129,7 @@ function RoundDetail(props: RoundDetailProps) {
   const showInviteDialog = isHost && (!closed || Boolean(inviteAttempt)) && inviting;
 
   function revealMissing() {
-    setShowRatingErrors(true);
+    setGuideRating(true);
     const missing = round?.questions.find(question => scores[question.id] === undefined);
     if (!missing) return;
     requestAnimationFrame(() => {
@@ -152,11 +152,11 @@ function RoundDetail(props: RoundDetailProps) {
         {showSubmit && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
         {showSubmit ? <Text style={styles.disclosure}><Text style={styles.host}>{hostName}</Text> can see your name and {singleQuestion ? 'rating' : 'scores'}.</Text>
           : <Text style={styles.progress}>{round.questions.length - unanswered} of {round.questions.length} rated</Text>}
-        <Button label={showSubmit ? submitLabel : answered ? 'Review ratings' : 'Next unanswered question'} variant={!reviewing && !answered ? 'secondary' : 'primary'}
+        <Button label={showSubmit ? submitLabel : answered ? 'Review ratings' : 'Next question'} variant={!reviewing && !answered ? 'secondary' : 'primary'}
           testID={showSubmit ? testIds.ballot.submit : testIds.ballot.review}
           onPress={showSubmit ? checkingSubmission ? checkSubmission : submit : () => {
             if (!answered) { revealMissing(); return; }
-            setShowRatingErrors(false);
+            setGuideRating(false);
             reviewBallot(true);
           }}
           disabled={busy || (showSubmit && (writeRetryAt !== undefined || ballotReadFailed || (!submissionPending && !answered)))} busy={busy && showSubmit} />
@@ -252,7 +252,7 @@ function RoundDetail(props: RoundDetailProps) {
               {canVote ? <View style={styles.ballotBody} onLayout={() => { if (!busy && !reviewing) ballotOutcome(false); }}>
                 <Divider />
                 {!showSubmit && <Text style={styles.deadline}>{hostName} can see your name and scores.</Text>}
-                <RoundBallot register={register} showErrors={showRatingErrors} questions={round.questions} scores={scores} reviewing={reviewing || submissionPending} disabled={busy} onScore={selectScore} />
+                <RoundBallot register={register} guideRating={guideRating} questions={round.questions} scores={scores} reviewing={reviewing || submissionPending} disabled={busy} onScore={selectScore} />
               </View> : null}
               {canVote ? (scrollFooter && footer) : round.voted && !isHost ? (
                 <ActionFooter>

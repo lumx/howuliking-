@@ -21,7 +21,7 @@ import { useFocusedActionScope } from '@/use-focused-action-scope';
 export default function BlockedAccounts() {
   const { sessionId } = useSession();
   return (
-    <AccountScreen banner="blocked" destination="/settings/blocked" title="Blocked accounts" signInMessage="Sign in to manage blocked accounts."
+    <AccountScreen requiresTerms banner="blocked" destination="/settings/blocked" title="Blocked accounts" signInMessage="Sign in to manage blocked accounts."
       exitLabel="Back" exitFallback="/settings">
       <BlockedDirectory key={sessionId} />
     </AccountScreen>

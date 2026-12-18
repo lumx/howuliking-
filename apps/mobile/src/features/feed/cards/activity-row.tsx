@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import type { ActivityItem } from '@howuliking/api-client';
 import { GalleryIcon, IconButton, type GalleryIconName } from '@/design-system/ui';
 import { showNotificationDot } from '@/feed-pages';
-import { formatVotingDeadline } from '@/features/rounds/round-deadline';
+import { invitationDetails } from '../featured-invitation';
 import { useActivityRead } from '@/activity-read';
 import type { ActivityView } from '@/use-home-feed';
 import { useColors } from '@/design-system/tokens';
@@ -55,10 +55,7 @@ export function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPho
   const readNotificationId = unread ? item.id : undefined;
   let detail: string;
   if (active) {
-    const count = item.roundQuestionCount;
-    const questions = count ? `${count} ${count === 1 ? 'question' : 'questions'}` : 'Open for voting';
-    const status = !item.pending ? 'Voting ended'
-      : item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : questions;
+    const status = item.pending ? invitationDetails(item, Boolean(demoPhoto)) : 'Voting ended';
     detail = [host, status].filter(Boolean).join(' · ');
   } else if (item.submittedAt || view === 'submitted') detail = person ? `${person} · Your ratings saved` : 'Your ratings saved';
   else if (item.kind === 'ROUND_INVITE' && !item.pending) detail = 'Voting ended';
@@ -104,6 +101,7 @@ export function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPho
             {inbox && <View style={[styles.unreadDot, showDot && styles.visibleDot]} />}
           </View>
           <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
+          {active && item.pending && <Text style={styles.action}>Vote now</Text>}
           {view === 'submitted' && item.submittedAt && <Text style={styles.eventDetail}>{inboxDate.format(item.submittedAt)}</Text>}
           {when && <Text style={styles.eventDetail}>{when}</Text>}
           {readMessage && <Text accessibilityLiveRegion="polite" style={styles.eventDetail}>{readMessage}</Text>}

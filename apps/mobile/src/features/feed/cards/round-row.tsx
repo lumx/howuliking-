@@ -90,7 +90,7 @@ export function RoundRow({ round, sessionId, onChangeVisibility, updatePending, 
           </Text>
           <Text style={styles.average}>{average}</Text>
         </View>
-        <IconButton icon={round.hidden ? 'eye-outline' : 'eye-off-outline'} label={`${label} ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
+        <IconButton icon="ellipsis-horizontal" label={`More options for ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
         {!compact && <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" demoPhoto={demoPhoto} />}
       </View>
     </Swipeable>

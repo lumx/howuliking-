@@ -17,6 +17,7 @@ jest.doMock("react-native", () => {
 });
 jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => null }));
 jest.doMock("@/design-system/ui", () => ({
+    useKeyboardVisible: () => false,
     ChoiceRow: props => { fixture.rows.set(props.label, props); return null; },
     Button: props => { fixture.individual = props; return null; }, Divider: () => null, SearchEmpty: () => null, SearchField: () => null }));
 jest.doMock("@/api", () => ({ api: {} }));
@@ -87,14 +88,34 @@ test('confirmed group members are marked without adding individual selections', 
     assert.equal(fixture.rows.get('Alex').checked, true);
     assert.equal(fixture.rows.get('Alex').disabled, false);
     assert.match(fixture.rows.get('Alex').detail, /Crew/);
-    await act(async () => fixture.rows.get('Alex').onPress());
+    const alex = fixture.rows.get('Alex');
+    fixture.rows.clear();
+    await act(async () => alex.onPress());
+    assert.deepEqual([...fixture.rows.keys()], ['Alex', 'Bo']);
+    assert.match(fixture.rows.get('Alex').detail, /Crew/);
     assert.equal(fixture.ids, undefined);
     await act(async () => fixture.rows.get('Alex').onPress());
     assert.deepEqual(fixture.ids, ['b']);
-    await act(async () => fixture.rows.get('Crew').onPress());
     assert.equal(fixture.rows.get('Bo').checked, true);
   } finally {
     await page.close();
     delete globalThis.fixture;
+  }
+});
+
+test('review is available only for confirmed nonempty selections', async () => {
+  const fixture = globalThis.fixture = {};
+  for (const [count, checking, label, disabled] of [
+    [undefined, true, 'Checking friends…', true],
+    [0, false, 'Review selection', true],
+    [1, false, 'Review 1 friend', false],
+    [4, false, 'Review 4 friends', false],
+  ]) {
+    const page = await mountProvider(AudienceCount, () => {}, { count, checking, onToggle() {} });
+    try {
+      assert.equal(fixture.individual.label, label);
+      assert.equal(fixture.individual.disabled, disabled);
+      assert.equal(fixture.individual.variant, 'primary');
+    } finally { await page.close(); }
   }
 });

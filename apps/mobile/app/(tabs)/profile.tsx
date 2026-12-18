@@ -18,7 +18,6 @@ const sections = [
     { label: 'Groups', icon: 'group-outline', href: '/groups' },
   ] },
   { label: 'Account', rows: [
-    { label: 'Notification settings', icon: 'notifications-outline', href: '/notifications' },
     { label: 'Settings and privacy', icon: 'options-outline', href: '/settings' },
   ] },
 ] as const;

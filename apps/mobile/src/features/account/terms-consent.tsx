@@ -20,7 +20,17 @@ export function TermsLink() {
   </>;
 }
 
-export function TermsConsent({ onClose, global }: { onClose: () => void; global?: boolean }) {
+export function TermsRecovery({ onAccepted }: { onAccepted?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const styles = useStyles();
+  return <>
+    <Text style={styles.copy}>Review the updated Terms of Use to continue.</Text>
+    <Button label="Review terms" onPress={() => setOpen(true)} />
+    {open && <TermsConsent onClose={() => setOpen(false)} onAccepted={onAccepted} />}
+  </>;
+}
+
+export function TermsConsent({ onClose, global, onAccepted }: { onClose: () => void; global?: boolean; onAccepted?: () => void }) {
   const { acceptTerms } = useSession();
   const styles = useStyles();
   const [busy, setBusy] = useState(false);
@@ -33,6 +43,7 @@ export function TermsConsent({ onClose, global }: { onClose: () => void; global?
     try {
       await acceptTerms();
       onClose();
+      onAccepted?.();
     } catch (cause) {
       const { message } = await describeApiError(cause, 'Couldn’t save your agreement. Try again.');
       setError(message);
@@ -43,7 +54,7 @@ export function TermsConsent({ onClose, global }: { onClose: () => void; global?
 
   const ConsentDialog = global ? AppDialog : Dialog;
   return <ConsentDialog title="Terms of Use" onClose={onClose}>
-    <Text style={styles.copy}>Review the updated terms before posting, uploading photos or editing your profile.</Text>
+    <Text style={styles.copy}>Review the updated terms to use friends, groups and online templates, post rounds, upload photos or edit your profile.</Text>
     <ActionFooter>
       <TermsLink />
       {error && <Notice message={error} />}

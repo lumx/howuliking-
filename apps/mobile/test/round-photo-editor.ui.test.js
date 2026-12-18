@@ -39,7 +39,7 @@ jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto"
 const { RoundPhotoEditor } = require('../src/features/rounds/round-photo-editor.tsx');
 const frame = centeredPhotoFrame('fixture', 'wide');
 
-async function open(initiallyCollapsed = false, initialFrame = frame) {
+async function open(initiallyCollapsed = false, initialFrame = frame, onEditingChange) {
   globalThis.fixture = { buttons: new Map(), segments: new Map(), previews: [], committed: [], interaction: [], photoChanges: 0 };
   const frames = new Map();
   let next = 0;
@@ -49,7 +49,7 @@ async function open(initiallyCollapsed = false, initialFrame = frame) {
   });
   jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => frames.delete(id));
   await mountProvider(RoundPhotoEditor, () => null, {
-    uri: 'file:///fixture.jpg', initialFrame, initiallyCollapsed,
+    uri: 'file:///fixture.jpg', initialFrame, initiallyCollapsed, onEditingChange,
     onChange: (frame, layers) => fixture.committed.push({ frame, layers }),
     onInteracting: value => fixture.interaction.push(value),
     onChangePhoto: () => { fixture.photoChanges++; },
@@ -247,4 +247,22 @@ test('the text tool scrolls the active caption above Done when the keyboard shri
   assert.equal(fixture.scrolled, undefined);
   fixture.resize(424);
   assert.deepEqual(fixture.scrolled, { y: 75, animated: true });
+});
+
+test('Done returns to the composer and keeps the edited caption available to undo', async () => {
+  const changes = [];
+  await open(true, frame, value => changes.push(value));
+  await click('Edit photo');
+  assert.equal(fixture.buttons.has('Done editing'), false);
+  await click('Add text to photo');
+  await act(async () => fixture.input.onChangeText('Encore!'));
+  const done = fixture.buttons.get('Done');
+  fixture.buttons.clear();
+  await act(async () => done.onPress());
+  assert.deepEqual(changes, [true, false]);
+  assert.deepEqual([...fixture.buttons.keys()], ['Edit photo']);
+  assert.equal(fixture.previews.at(-1).overlays[0].text, 'Encore!');
+  await click('Edit photo');
+  await click('Undo photo edit');
+  assert.deepEqual(fixture.committed.at(-1).layers, []);
 });

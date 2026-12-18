@@ -86,7 +86,7 @@ test('empty voting shows how to get started once the friends list is confirmed e
   await screen();
   assert.equal(home.readFriends, true);
   assert.ok(home.text.includes('Add your first friend'));
-  assert.ok(home.text.some(text => text.includes('How was the pizza?')));
+  assert.ok(home.text.some(text => text.includes('Add a friend to exchange rounds.')));
   home.actions.get('Add friends')();
   assert.deepEqual(home.links, [{ pathname: '/friends', params: { view: 'add' } }]);
 });
@@ -95,7 +95,7 @@ test('connections and unavailable friend data use neutral voting copy', async ()
   for (const friends of [{ items: [{ id: 'friend' }] }, { loading: true }, { error: 'Offline' }]) {
     const app = await screen({ friends });
     try {
-      assert.ok(home.text.includes('Nothing to vote on yet'));
+      assert.ok(home.text.includes('No open invitations'));
       assert.equal(home.actions.has('Add friends'), true);
     } finally { await app.close(); }
   }
@@ -103,19 +103,18 @@ test('connections and unavailable friend data use neutral voting copy', async ()
 
 test('empty My rounds can start a draft and still offers access to hidden rounds', async () => {
   await screen({ view: 'rounds' });
-  assert.ok(home.text.includes('Make a round to get feedback'));
-  assert.equal(home.list.searchVisible, true);
+  assert.ok(home.text.includes('Start a round'));
+  assert.equal(home.list.searchVisible, false);
   home.actions.get('Start a draft')();
   assert.deepEqual(home.links, ['/new-round']);
-  await act(async () => home.actions.get('Filters')());
-  await act(async () => home.filters.onApply({ ...home.filters.filters, includeHidden: true }));
+  await act(async () => home.actions.get('Include hidden rounds')());
   assert.equal(home.readFriends, false);
   assert.equal(home.list.emptyContent, undefined);
   assert.equal(home.list.searchVisible, true);
   assert.equal(home.list.emptyAction.label, 'Clear filters');
 });
 
-test('My rounds keeps search and filters together as the feed loads, fills, and becomes empty', async () => {
+test('My rounds hides the toolbar only when the default feed finishes empty', async () => {
   await screen({ view: 'rounds', feed: { ready: false } });
   function assertToolbar() {
     assert.equal(home.list.searchVisible, true);
@@ -126,7 +125,7 @@ test('My rounds keeps search and filters together as the feed loads, fills, and 
   await act(async () => home.updateFeed({ ready: true, sections: [{ data: [{ id: 'round' }] }], search: '' }));
   assertToolbar();
   await act(async () => home.updateFeed({ ready: true, sections: [], search: '' }));
-  assertToolbar();
+  assert.equal(home.list.searchVisible, false);
 });
 
 test('To vote exposes search and filters while loading and can clear an empty filtered list', async () => {
@@ -144,8 +143,8 @@ test('To vote exposes search and filters while loading and can clear an empty fi
 
 test('switching Home sections preserves the selected filters for each list', async () => {
   await screen();
-  await act(async () => home.actions.get('Filters')());
-  await act(async () => home.filters.onApply({ ...home.filters.filters, status: 'CLOSED' }));
+  assert.equal(home.list.searchVisible, false);
+  await act(async () => home.actions.get('View closed invitations')());
   await act(async () => {
     home.segments.onChange('rounds');
     home.updateFeed({ ...home.feed });
@@ -167,8 +166,8 @@ test('switching Home sections preserves the selected filters for each list', asy
 
 test('switching accounts resets local Home filters', async () => {
   await screen();
-  await act(async () => home.actions.get('Filters')());
-  await act(async () => home.filters.onApply({ ...home.filters.filters, status: 'CLOSED' }));
+  assert.equal(home.list.searchVisible, false);
+  await act(async () => home.actions.get('View closed invitations')());
   assert.equal(home.list.searchFilter.label, 'Filters applied');
   await act(async () => {
     home.accountId = 'other-account';

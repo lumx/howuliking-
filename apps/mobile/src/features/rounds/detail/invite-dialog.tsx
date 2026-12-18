@@ -31,8 +31,8 @@ export function InviteDialog({ state, cancelInvites, sendInvites }: {
           onToggle={friendIds.length || groupIds.length || reviewing ? () => setReviewing(!reviewing) : undefined} />}
         <Notice message={actionError} />
         {showInviteError && !inviteAttempt && !audienceIssue && !audience?.length && <FieldError message="Choose at least one friend." />}
-        <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
-          disabled={busy || (!inviteAttempt && (!audience?.length || Boolean(audienceIssue)))} onPress={sendInvites} />
+        {(inviteAttempt || reviewing) && <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
+          disabled={busy || (!inviteAttempt && (!audience?.length || Boolean(audienceIssue)))} onPress={sendInvites} />}
       </ActionFooter>
     </Dialog>
   );

@@ -17,7 +17,7 @@ import { useStyles } from './styles';
 export default function Groups() {
   const { sessionAccountId } = useSession();
   return (
-    <AccountScreen mainBanner banner="groups" destination="/groups" title="Groups" signInMessage="Sign in to manage your groups.">
+    <AccountScreen requiresTerms mainBanner banner="groups" destination="/groups" title="Groups" signInMessage="Sign in to manage your groups.">
       <GroupDirectory key={sessionAccountId} />
     </AccountScreen>
   );
@@ -53,18 +53,18 @@ function GroupDirectory() {
           ListHeaderComponent={
             <>
               <ScreenHeader mainBanner banner="groups" title="Groups" back={{ onPress: () => exitScreen(router, '/(tabs)/profile') }}
-                actions={<SearchToggleButton label="Search groups" open={searching}
+                actions={!page.termsRequired && <SearchToggleButton label="Search groups" open={searching}
                   onPress={() => { setSearching(!searching); setSearch(''); }} />} />
               <Notice message={pendingError} action={{ label: 'Retry', onPress: retryPending }} />
               <Notice message={notice} tone="info" />
-              {pendingAttempt && <Notice message={`Unfinished group: ${pendingAttempt.name}`} tone="info" action={starting ? undefined
+              {!page.termsRequired && pendingAttempt && <Notice message={`Unfinished group: ${pendingAttempt.name}`} tone="info" action={starting ? undefined
                 : { label: 'Resume', onPress: () => { if (!startingNow.current) setEditing({ pending: pendingAttempt }); } }} />}
               {searching && <SearchField autoFocus label="Search groups" value={search} onChangeText={setSearch} />}
-              <View style={styles.createAction}>
+              {!page.termsRequired && <View style={styles.createAction}>
                 <Button label="New group" icon="add-outline" busy={starting || checkingAttempt} onPress={() => {
                   void startNew().catch(() => setPendingError('Could not start a new group. Try again.'));
                 }} />
-              </View>
+              </View>}
               <PageControls page={page} placement="header" />
             </>
           }

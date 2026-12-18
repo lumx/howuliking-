@@ -438,3 +438,19 @@ Signed-device crash symbolication, hosted storage controls, hosted trace and ale
 - [x] Local push no-op verified. Activity displayed events, the simulator saved a notification preference, and local tests confirmed zero push registrations and queued deliveries.
 
 The later Release simulator build passed the token-handling smoke tests in R7. Distribution checks are tracked in R1 and R4.
+
+## Build 40 follow-up · Android Expo visual checks
+
+- [x] Consent, Friends and Groups (1–3) — explain access, replace dead-end retries, gate creation.
+- [x] Recipient selection (4, 5, 16) — unique recipients, review before sending, responsive search.
+- [x] Ballot (6) — navigate without premature errors.
+- [x] Home (7–10) — empty controls, large text, invitation metadata and round options.
+- [x] Templates (11–13) — consent state, bulk threshold and rating selector.
+- [x] Photo editor (14–15) — collapse on return and retain the full preview label.
+- [x] Profile, analytics and downloads (17, 18, 20) — remove duplicate shortcut, disclose details on demand.
+- [x] Voting history (19) — link the empty state to invitations.
+- [x] Check Expo comparisons and run regression suites.
+
+Checked on the Android Expo client against the working tree based on `10f00de`. Compared light and dark views, the keyboard, and 200% text down to 320 dp. The keyboard check also led to hiding the picker introduction while typing and replacing the round action with Done editing during photo edits. Used temporary local fixtures for gated, empty, expired and discovery filter states and removed them before final checks. No live invitations, consent or account changes.
+
+`./scripts/dev quiet mobile:verify` passed, including type checking and lint. Separate totals were 431 UI tests and 65 Node tests. Local comparisons are in `.dev/mobile-visual/build40-followup/` with the original on the left. Signed APK and iOS checks remain outside this Expo pass.

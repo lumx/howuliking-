@@ -6,8 +6,8 @@ import { DiscoveryApi, type Listing, type ListingPage, type TemplateSort } from 
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import {
-  Button, ChoiceRow, Dialog, Divider, ErrorState, LoadingState, FilterChip, FilterChipGroup, FormSection,
-  GalleryIcon, KeyboardLayout, Notice, RowGroup, SearchField, SectionHeading,
+  Button, ChoiceRow, Dialog, Divider, ErrorState, LoadingState, IconButton, FormSection,
+  KeyboardLayout, Notice, RowGroup, SearchField, SectionHeading,
 } from '@/design-system/ui';
 import { searchDebounceMs } from '@/client-policy';
 import { templatePositions } from '@/features/templates/listing-podium';
@@ -16,9 +16,10 @@ import { useTemplateListScroll } from '../template-list-scroll';
 import { useFocusedReload } from '@/use-focused-reload';
 import { useStyles } from './styles';
 import {
-  defaultDiscoverSort, filterStarSize, isDefaultSort, minimumRatings, ratingSummary, roundedRating,
+  defaultDiscoverSort, isDefaultSort, minimumRatings, ratingSummary, roundedRating,
   sortDescriptions, sortLabels, sorts, type CardProps, type DefaultSort,
 } from './constants';
+import { TermsRecovery } from '@/features/account/terms-consent';
 import { ListingCard } from './listing-card';
 import { DirectorySkeleton } from './directory-skeleton';
 import { createDirectoryView } from './directory-view';
@@ -73,6 +74,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const [filters, setFilters] = useState<{
     sort: TemplateSort; tags: string[]; minRating?: number; makeDefault?: boolean;
   }>();
+  const ratingIndex = minimumRatings.indexOf(filters?.minRating ?? 0);
   const [advancedFilters, setAdvancedFilters] = useState(false);
   function openFilters() {
     setDefaultError('');
@@ -104,7 +106,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   }
   const queryKey = JSON.stringify([sessionId, owner, query, tags, sort, favourites, minRating]);
   const [page, setPage] = useState<ListingPage & { queryKey: string; signal: AbortSignal }>();
-  const [error, setError] = useState<{ key: string; message: string; cursor?: string }>();
+  const [error, setError] = useState<{ key: string; message: string; termsRequired?: boolean; cursor?: string }>();
   const [loading, setLoading] = useState(false);
   const active = useRef<AbortController | null>(null);
   const loadingPage = useRef(false);
@@ -143,7 +145,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           localView.forgetResults();
           setPage(undefined);
         }
-        setError({ key: queryKey, message: failure.message, cursor: denied ? undefined : cursor });
+        setError({ key: queryKey, message: failure.message, termsRequired: failure.code === 'TERMS_REQUIRED', cursor: denied ? undefined : cursor });
       }
     } finally {
       if (current()) { loadingPage.current = false; setLoading(false); }
@@ -204,6 +206,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     setSearchSort(undefined);
     setDefaultError('');
   }
+  if (currentError?.termsRequired) return <KeyboardLayout>{header}<TermsRecovery onAccepted={retry} /></KeyboardLayout>;
   const filterSummary = [sortLabels[sort], minRating === undefined ? undefined : `${minRating}+ stars`, ...tags.map(templateTagLabel)]
     .filter(Boolean).join(' · ');
   const heading = favourites ? (rankedFavourites ? 'Most-used templates' : 'Favourited listings')
@@ -306,22 +309,16 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           onPress={() => setAdvancedFilters(!advancedFilters)} />
         {advancedFilters && <>
           <FormSection>
-            <FilterChipGroup label="Minimum rating" inline={
-              <FilterChip label="Any rating" checked={filters.minRating === undefined} onPress={() => setFilters({ ...filters, minRating: undefined })} />
-            }>
-              {minimumRatings.map(value => <FilterChip equalWidth iconOnly key={value} label={`${value}+ stars`} checked={filters.minRating === value}
-                icon={(_size, color) => <View style={styles.filterStars}>
-                  {Array.from({ length: Math.ceil(value) }, (_, index) => index + 1 <= value
-                    ? <GalleryIcon key={index} name="star" size={filterStarSize} color={color} />
-                    : <View key={index}>
-                      <GalleryIcon name="star-outline" size={filterStarSize} color={color} />
-                      <View style={styles.halfStar}>
-                        <GalleryIcon name="star" size={filterStarSize} color={color} />
-                      </View>
-                    </View>)}
-                </View>}
-                onPress={() => setFilters({ ...filters, minRating: value })} />)}
-            </FilterChipGroup>
+            <SectionHeading title="Minimum rating" />
+            <View style={styles.ratingPicker}>
+              <IconButton icon="chevron-back" label="Lower minimum rating" disabled={filters.minRating === undefined}
+                onPress={() => setFilters({ ...filters, minRating: minimumRatings[ratingIndex - 1] })} />
+              <Text style={styles.ratingValue} accessibilityLiveRegion="polite">
+                {filters.minRating === undefined ? 'Any rating' : filters.minRating === 5 ? '5 stars' : `${filters.minRating}+ stars`}
+              </Text>
+              <IconButton icon="chevron-forward" label="Raise minimum rating" disabled={ratingIndex === minimumRatings.length - 1}
+                onPress={() => setFilters({ ...filters, minRating: minimumRatings[ratingIndex + 1] })} />
+            </View>
           </FormSection>
           <TagPicker inline sessionId={sessionId} value={filters.tags} onChange={update => setFilters(current => current && ({ ...current, tags: update(current.tags) }))} />
         </>}

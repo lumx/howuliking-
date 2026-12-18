@@ -7,6 +7,13 @@ import { homePosterHeight } from '@/photo-framing';
 import { formatVotingDeadline } from '@/features/rounds/round-deadline';
 import { radius, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
 
+export function invitationDetails(item: Pick<ActivityItem, 'roundQuestionCount' | 'roundClosesAt'>, demo: boolean) {
+  return [
+    item.roundQuestionCount !== undefined ? `${item.roundQuestionCount} ${item.roundQuestionCount === 1 ? 'question' : 'questions'}` : undefined,
+    item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : demo ? 'No voting deadline' : undefined,
+  ].filter(Boolean).join(' · ');
+}
+
 export function FeaturedInvitation({ item, sessionId, showPhoto, demoPhoto }: {
   item: ActivityItem;
   sessionId?: string;
@@ -42,10 +49,7 @@ export function InvitationCard({ item, image, demo, onVote }: {
   const title = item.label || 'Round invitation';
   const byline = item.roundHostName ? `${item.roundHostName} invited you` : 'Invited to vote';
 
-  const details = [
-    item.roundQuestionCount !== undefined ? `${item.roundQuestionCount} ${item.roundQuestionCount === 1 ? 'question' : 'questions'}` : undefined,
-    item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : demo ? 'No voting deadline' : undefined,
-  ].filter(Boolean).join(' · ');
+  const details = invitationDetails(item, demo);
 
   return (
     <Pressable style={({ pressed }) => [styles.card, pressed && styles.pressed]} onPress={onVote} accessibilityRole="button"

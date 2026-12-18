@@ -302,7 +302,7 @@ test('template rows summarize the question count and storage and open the full s
   } finally { await screen.close(); delete globalThis.fixture; }
 });
 
-test('the toolbar selects personal templates and ignores starters from older servers', async () => {
+test('the toolbar hides bulk selection when only one personal template remains after excluding starters', async () => {
   const personal = { id: 'mine', title: 'Dinner', questions: [], builtIn: false };
   const fixture = globalThis.fixture = {
     params: {}, buttons: new Map(), session: { user: { id: 'owner' }, sessionId: 'session' },
@@ -311,9 +311,7 @@ test('the toolbar selects personal templates and ignores starters from older ser
   const screen = await mountProvider(Templates, () => {});
   try {
     assert.deepEqual(fixture.items, [personal]);
-    await act(async () => fixture.buttons.get('Select to delete').onPress());
-    assert.equal(fixture.buttons.get('Delete selected').disabled, true);
-    assert.deepEqual(fixture.items, [personal]);
+    assert.equal(fixture.buttons.has('Select'), false);
   } finally { await screen.close(); delete globalThis.fixture; }
 });
 
@@ -359,22 +357,23 @@ test('missing customization and round drafts explain why the editor did not open
 });
 
 test('selecting a synced copy only removes it from the phone and keeps the online row', async () => {
+  const second = { id: 'second', title: 'Dinner', questions: [] };
   const online = { id: 'online', title: 'Weekend', borrowed: true, sourceId: 'original', questions: [] };
   const fixture = globalThis.fixture = {
     params: {}, session: { user: { id: 'owner' }, sessionId: 'session' },
-    buttons: new Map(), choices: new Map(), renderFirst: true, synced: true, online: [online],
+    buttons: new Map(), choices: new Map(), renderFirst: true, synced: true, online: [online, second],
     library: new Map([['phone-copy', { ...online, id: 'phone-copy', phone: true }]]),
   };
   const screen = await mountProvider(Templates, () => {});
   try {
-    await act(async () => fixture.buttons.get('Select to delete').onPress());
+    await act(async () => fixture.buttons.get('Select').onPress());
     await act(async () => fixture.choices.get('Weekend').onPress());
     await act(async () => fixture.buttons.get('Remove 1 phone copy').onPress());
     assert.equal(fixture.dialog.title, 'Remove 1 phone copy?');
     assert.match(fixture.dialog.message, /private online copy will stay/);
     await act(async () => fixture.buttons.get('Remove 1 phone copy').onPress());
     assert.equal(fixture.library.size, 0);
-    assert.deepEqual(fixture.items, [online]);
+    assert.deepEqual(fixture.items, [online, second]);
     assert.match(fixture.notice, /Phone copy removed/);
   } finally { await screen.close(); delete globalThis.fixture; }
 });

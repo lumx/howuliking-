@@ -26,7 +26,7 @@ export default function Friends() {
   const selectedRequest = requests && isNotificationId(requestId) ? requestId : undefined;
   const destination = friendsReturnPath({ view: requests ? 'requests' : view === 'add' ? 'add' : undefined,
     requestId: selectedRequest, readNotificationId });
-  return <AccountScreen mainBanner={view !== 'add'} banner="friends" title="Friends" destination={destination}
+  return <AccountScreen requiresTerms mainBanner={view !== 'add'} banner="friends" title="Friends" destination={destination}
     signInMessage="Sign in to see your friends.">
     <FriendDirectory key={sessionAccountId} view={requests ? 'requests' : 'friends'}
       requestId={selectedRequest} openLookup={view === 'add'}
@@ -126,9 +126,9 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
                 }} />
               </View>
               {!requestId && searching && <SearchField autoFocus label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
-              <View style={styles.addAction}>
+              {!page.termsRequired && <View style={styles.addAction}>
                 <Button label={view === 'friends' && search.trim() ? 'Find new friends' : 'Add friends'} icon="person-add-outline" onPress={openAddFriends} />
-              </View>
+              </View>}
               {!!visibleNotice && <Text style={styles.status} accessibilityLiveRegion="polite">{visibleNotice}</Text>}
               <Notice message={noticeError} />
               <Notice message={requestNotice} tone="info" />

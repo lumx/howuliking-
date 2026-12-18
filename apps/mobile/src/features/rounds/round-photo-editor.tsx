@@ -1,4 +1,4 @@
-import { type ComponentRef, type Ref, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, Text, type TextInput, useWindowDimensions, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { GestureDetector } from 'react-native-gesture-handler';
@@ -29,6 +29,7 @@ type Props = {
   initialOverlays?: PhotoOverlay[];
   disabled?: boolean;
   onChange: (frame: PhotoFrame, overlays: PhotoOverlay[]) => void;
+  onEditingChange?: (editing: boolean) => void;
   onInteracting: (interacting: boolean) => void;
   onChangePhoto: () => void;
   onTakePhoto: () => void;
@@ -37,7 +38,7 @@ type Props = {
 type TextLayer = Extract<PhotoOverlay, { kind: 'text' }>;
 const defaultLayers: PhotoOverlay[] = [];
 export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initialFrame, initialOverlays = defaultLayers, disabled,
-  onChange, onInteracting, onChangePhoto, onTakePhoto, onRestorePhoto }: Props) {
+  onChange, onEditingChange, onInteracting, onChangePhoto, onTakePhoto, onRestorePhoto }: Props) {
   const styles = useStyles();
   const { dimensions, imageError } = usePhotoSize(uri);
   const { onLayout, availableWidth, textWidth } = useContentWidth();
@@ -45,6 +46,11 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
   const { beginTool, closeTool, edits, setEdits, current, textBefore, canUndo, record, publish, beginTextEdit, endTextEdit, undoLast } =
     usePhotoHistory({ frame: initialFrame, layers: initialOverlays }, onChange);
   const [collapsed, setCollapsed] = useState(initiallyCollapsed);
+  useLayoutEffect(() => {
+    if (collapsed || imageError || !onEditingChange) return;
+    onEditingChange(true);
+    return () => onEditingChange(false);
+  }, [collapsed, imageError, onEditingChange]);
   const typing = useKeyboardVisible(collapsed && initiallyCollapsed);
   const [mode, setMode] = useState<'draw' | 'text'>();
   const pendingPicker = useRef<() => void>(undefined);
@@ -161,6 +167,10 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
     } else {
       closeTool(true);
       setMode(undefined);
+    }
+    if (initiallyCollapsed) {
+      setSelected(undefined);
+      setCollapsed(true);
     }
   }
 
@@ -304,13 +314,13 @@ export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initial
                   overlays={layers} width={66} cornerRadius={radius.control} />
               </View>
             </View>
-            <Text style={styles.previewLabel}>{compactPreviews ? 'Home' : 'Home preview'}</Text>
+            <Text style={styles.previewLabel}>Home preview</Text>
           </Pressable>}
         </View>
         <ButtonRow>
           <Button label="Change photo" icon="images-outline" variant="ghost" disabled={disabled} onPress={() => setMenu('replace')} />
-          <Button label="Done editing" variant="secondary" disabled={!ready || interacting}
-            onPress={() => { setSelected(undefined); setCollapsed(true); }} />
+          {!onEditingChange && <Button label="Done editing" variant="secondary" disabled={!ready || interacting}
+            onPress={() => { setSelected(undefined); setCollapsed(true); }} />}
         </ButtonRow>
       </> : <Text style={styles.hint}>Opening photo…</Text>}
     {(menu === 'Thumbnail' || menu === 'Home preview') && crops && dimensions && poster &&

@@ -9,12 +9,13 @@ import { api, type Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { Button, ErrorState, Notice } from '@/design-system/ui';
+import { TermsRecovery } from '@/features/account/terms-consent';
 import { foregroundPush } from '@/foreground-notifications';
 
 type Page<T> = { items: T[]; nextCursor?: string | null };
 type DirectoryErrorKind = 'initial' | 'refresh' | 'more';
 type LoadedPage<T> = Page<T> & { cursor?: string; stale?: boolean };
-type Window<T> = Page<T> & { key: string; pages?: LoadedPage<T>[]; denied?: boolean; loading?: boolean; restoring?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
+type Window<T> = Page<T> & { key: string; pages?: LoadedPage<T>[]; denied?: boolean; termsRequired?: boolean; loading?: boolean; restoring?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
 type Rows = { people: PersonLookup; friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
 
 // Relationship state can change on another phone while this directory remains open.
@@ -130,7 +131,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       if (request.signal.aborted) return false;
       const items = denied || mode === 'restore' ? [] : cached?.items ?? [];
       const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
-      save({ key, items, denied: Boolean(denied), pages: denied ? undefined : cached?.pages,
+      save({ key, items, denied: Boolean(denied), termsRequired: error.code === 'TERMS_REQUIRED', pages: denied ? undefined : cached?.pages,
         nextCursor: denied ? undefined : cursor ?? cached?.nextCursor, errorKind,
         error: offline ? offlineMessage('this list') : error.message,
         retryAt: error.retryAfterSeconds ? backgroundRetryAt(error.retryAfterSeconds) : undefined });
@@ -238,12 +239,12 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   };
   return { setVisible, onViewableItemsChanged, items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
     restoring: Boolean(restorePageDepth && enabled && (!current || current.restoring)),
-    error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
+    termsRequired: current?.termsRequired, error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
     retry: () => { if (current?.errorKind === 'more' && current.nextCursor) void read(current.nextCursor); else void refresh(); },
     refresh, remove: (id: string) => updateRow(id), replace: (row: Row) => updateRow(row.id, row) };
 }
 
-type Paging = { loading: boolean; error?: string; errorKind?: DirectoryErrorKind; hasMore: boolean; more: () => void; retry: () => void };
+type Paging = { termsRequired?: boolean; loading: boolean; error?: string; errorKind?: DirectoryErrorKind; hasMore: boolean; more: () => void; retry: () => void };
 
 export function PageControls({ page, label = 'Load more', placement, section }: {
   page: Paging; label?: string; placement?: 'header' | 'footer'; section?: boolean;
@@ -251,6 +252,7 @@ export function PageControls({ page, label = 'Load more', placement, section }: 
   if (page.error) {
     const location = page.errorKind === 'refresh' ? 'header' : 'footer';
     if (placement && placement !== location) return null;
+    if (page.termsRequired) return <TermsRecovery />;
     const Feedback = page.errorKind === 'initial' && !section ? ErrorState : Notice;
     return <Feedback message={page.error} action={{ label: 'Retry', onPress: page.retry }} />;
   }

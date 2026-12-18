@@ -11,6 +11,7 @@ jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: tr
     },
   } }));
 jest.doMock("../src/features/moderation/safety-report-dialog", () => ({ SafetyReportDialog: props => { fixture.reportDialog = props; return null; } }));
+jest.doMock("@/state", () => ({ useSession: () => ({}) }));
 jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
   return { useFocusEffect: cb => useEffect(cb, [cb]), useRouter: () => fixture.router ?? {} };
@@ -97,10 +98,6 @@ jest.doMock("../src/design-system/ui", () => {
     fixture.sortAvailability?.set(label, !disabled);
     return null;
   },
-    FilterChipGroup: ({ inline, children }) => createElement(Fragment, null, inline, children), FilterChip: props => {
-    fixture.ratingChoices?.set(props.label, props);
-    return null;
-  },
     TopicIcon: () => null, GalleryIcon: ({ name }) => {
   fixture.icons?.add(name);
   return null;
@@ -139,7 +136,8 @@ jest.doMock("../src/design-system/ui", () => {
     ScreenHeader: () => null, ActionFooter: ({ children, pinned }) => { fixture.pinned = pinned; return children; },
     ScrollScreen: ({ children, footer }) => createElement(Fragment, null, children, footer),
     ButtonRow, KeyboardLayout, RowGroup, FormSection: ({ title, children }) => { fixture.sections?.add(title); return children; }, IconButton: props => {
-      if (props.label.startsWith('More options for ')) fixture.copyOptions = props.onPress;
+      if (props.label.endsWith('minimum rating')) fixture.ratingChoices?.set(props.label, props);
+      else if (props.label.startsWith('More options for ')) fixture.copyOptions = props.onPress;
       else fixture.hearts?.set(props.label, props);
       return null;
     }, useSelectionColors: () => ({}) };
@@ -859,16 +857,11 @@ test('a minimum rating filters favourites across pages and reacts when a rating 
     await act(async () => fixture.filter());
     assert.equal(fixture.ratingChoices.size, 0);
     await act(async () => fixture.advanced());
-    assert.equal(fixture.ratingChoices.get('Any rating').checked, true);
-    const halfRating = fixture.ratingChoices.get('4.5+ stars');
-    assert.equal(halfRating.iconOnly, true);
-    const stars = halfRating.icon(18, '#fff').props.children;
-    assert.deepEqual(stars.slice(0, 4).map(star => star.props.name), ['star', 'star', 'star', 'star']);
-    assert.equal(stars[4].props.children[0].props.name, 'star-outline');
-    assert.equal(stars[4].props.children[1].props.children.props.name, 'star');
-    await act(async () => fixture.ratingChoices.get('4.5+ stars').onPress());
-    await settleSearch();
-    assert.equal(fixture.ratingChoices.get('4.5+ stars').checked, true);
+    assert.equal(fixture.ratingChoices.get('Lower minimum rating').disabled, true);
+    for (let step = 0; step < 8; step++) {
+      await act(async () => fixture.ratingChoices.get('Raise minimum rating').onPress());
+    }
+    assert.ok(fixture.text.has('4.5+ stars'));
     assert.equal(fixture.filterSummary, 'Newest');
     await act(async () => fixture.done());
     await settleSearch();
@@ -884,7 +877,8 @@ test('a minimum rating filters favourites across pages and reacts when a rating 
     assert.deepEqual(fixture.list.data.map(row => row.id), ['b']);
 
     await act(async () => fixture.filter());
-    await act(async () => fixture.ratingChoices.get('5+ stars').onPress());
+    await act(async () => fixture.ratingChoices.get('Raise minimum rating').onPress());
+    assert.equal(fixture.ratingChoices.get('Raise minimum rating').disabled, true);
     await act(async () => fixture.done());
     await settleSearch();
     assert.deepEqual(fixture.list.data, []);
