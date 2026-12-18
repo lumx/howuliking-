@@ -136,7 +136,7 @@ Use shared Expo Router controls, 16-point gutters, 48-unit targets and visible f
 **Signed review.** Disable demo mode. Run `node scripts/test-local-auth.mjs --seed-review` on the isolated workstation backend. Search [Mailpit](http://127.0.0.1:18025) for the printed suffix to find the synthetic host, voter, outsider and deletion accounts. Sign in with fresh codes. Use only the deletion account for erasure, then confirm the other three accounts can still exercise the original round links.
 
 1. Reopen the app to check session restore. As voter, find the saved **Karaoke playlist** ballot in Profile and **Last song of the night** under To vote.
-2. As host, send a photo with ordered template questions. Interrupt and resume the upload. Check signed invitation return and denied outsider access.
+2. As host, send a photo with ordered template questions. Disconnect during upload, reconnect and check that only one round appears. Repeat with a failed photo read and an open friends list. Verify recovery without reopening the screen and confirm that denied content stays hidden. Check signed invitation return and denied outsider access.
 3. Vote with a zero. Recover a lost reply, reopen the saved ballot and verify named host results. Report or block the sender and verify access loss after blocking.
 4. For account changes, check [deletion](http://127.0.0.1:8080/delete-account) with a fresh code on a disposable account. Verify actual [haptics](runbooks/android-push-release-check.md#haptic-feedback-on-a-phone) on a handset during release qualification.
 

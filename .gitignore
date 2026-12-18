@@ -1,6 +1,7 @@
 /.env*
 !/.env.example
 /.dev/
+/.codex-attachments/
 /.data/
 /.aws/
 /backend/.data/
