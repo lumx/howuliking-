@@ -1,0 +1,35 @@
+name: Retire verified merged branches
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/retire-merged-branches.yml]
+permissions:
+  contents: write
+jobs:
+  retire:
+    if: github.repository == 'lumx/howuliking-' && github.event.before == '78d89bd3a6008fa982cf5ef9e423b0ef34d920f2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Delete only the three merged tips with atomic leases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin https://github.com/lumx/howuliking-.git
+          gh auth setup-git
+          git fetch --no-tags --filter=blob:none origin main
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          leases=()
+          refs=()
+          while read -r name sha; do
+            git merge-base --is-ancestor "$sha" origin/main
+            leases+=("--force-with-lease=refs/heads/$name:$sha")
+            refs+=(":refs/heads/$name")
+          done <<'TIPS'
+          master 734639325d84341d26aef4a4d5e8a1b4f3add14e
+          codex/public-beta-fixes 675b9701041608b1c9ee97f7d13296b7a256b587
+          codex/templates-library-review b7fa52ff47086d180e38e19c07836fba71ed0470
+          TIPS
+          git push --atomic "${leases[@]}" origin "${refs[@]}"
