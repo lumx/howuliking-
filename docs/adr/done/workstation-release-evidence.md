@@ -2,6 +2,16 @@
 
 [Full record at 3d6a930](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-release-evidence.md) includes the detailed checks and supporting evidence. Use the [operator guides](../../runbooks/README.md) for current procedures.
 
+## Invited beta on 19 December 2026
+
+Helm revision 84 deployed [7541b16](https://github.com/lumx/howuliking-/commit/7541b16997f5063538f86ad586deb782dfd2ba63) with chart 0.17.4. The API, migration runner and both privacy deployments use verified image digests. Trivy’s 19 December database found 123 medium and three low findings per image, with none rated high or critical. The upload webhook remains off.
+
+The encrypted backup passed its checksum and archive read before migration. Flyway applied V92 on the primary. The shared runtime role executed the new function and the refresh queue was empty. Revision 83 remains the application rollback target against V92.
+
+Both API replicas and both privacy workers were ready. The installed changes matched the reviewed chart. All 60 live checks, four admission metrics, public route restrictions and reviewer isolation passed. Registration stayed closed. Some idle dashboard filters had no samples.
+
+[Android 0.1.40, build 43](https://github.com/lumx/howuliking-/commit/c581ea2fbb7eaa2331a4b8320627486970972ea0) passed [CI](https://github.com/lumx/howuliking-/actions/runs/50526790455) and the workstation release checks. The existing emulator started on build 41. The archived build 42 was installed first, then build 43 preserved the installation and opened the signed-in home screen after dismissing the terms prompt. The installed bytes and private downloads matched the signed APK and checksum. Physical device push delivery and native iOS were not tested.
+
 ## Invited beta on 18 December 2026
 
 Helm revision 83 deployed [4602663](https://github.com/lumx/howuliking-/commit/460266377cd7713d884326c8a0cc04c697114823) with chart 0.17.3+beta.apk38.1. The site package retained revision 82’s Redis certificate annotation and ExternalSecret retention policy. The rollback target is revision 82. The only application image change was the API at `sha256:2fc0eeb3f52cd4e047f9b9a24ed9ab0f990e4947d84482aca5ab34efbe82cfc1`. Trivy’s 17 December database reported 111 medium, three low and no high or critical findings.
