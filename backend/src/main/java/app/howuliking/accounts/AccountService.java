@@ -86,14 +86,18 @@ public class AccountService {
     }
 
     public UUID requireTerms(UUID id) {
-        Boolean accepted = jdbc.queryForObject("""
-            select exists (select from accounts
-                where id = ? and deleted_at is null and suspended_at is null and accepted_terms_version = ?)
-            """, Boolean.class, id, TERMS_VERSION);
-        if (!Boolean.TRUE.equals(accepted)) {
+        int version = jdbc.queryForList("""
+                select accepted_terms_version from accounts
+                where id = ? and deleted_at is null and suspended_at is null
+                """, Integer.class, id).stream().findFirst().orElse(0);
+        requireTermsVersion(version);
+        return id;
+    }
+
+    public static void requireTermsVersion(int version) {
+        if (version != TERMS_VERSION) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "TERMS_REQUIRED", "Accept the Terms of Use in Settings and privacy to continue.");
         }
-        return id;
     }
 
     @Transactional

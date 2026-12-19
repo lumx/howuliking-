@@ -92,8 +92,8 @@ export function Notice({ message, tone = 'error', action, transient, persistent 
 
 type NoticeProps = { message: string; tone?: FeedbackTone; action?: FeedbackAction; transient?: boolean; persistent?: boolean };
 
-export function FeedbackMessage({ message, tone, action, actionAccent, variant = 'notice', announce = true }:
-  FloatingFeedback & { action?: FeedbackAction; actionAccent?: string; variant?: 'notice' | 'field' | 'recovery'; announce?: boolean }) {
+export function FeedbackMessage({ message, tone, action, actionAccent, variant = 'notice' }:
+  FloatingFeedback & { action?: FeedbackAction; actionAccent?: string; variant?: 'notice' | 'field' | 'recovery' }) {
   const { fill, badge, icon } = appearance[tone];
   const colors = useColors();
   const field = variant === 'field';
@@ -113,7 +113,7 @@ export function FeedbackMessage({ message, tone, action, actionAccent, variant =
         <GalleryIcon name={icon} color={bannerInk} size={field ? 14 : 17} />
       </View>}
       accessibilityRole={recovery && Platform.OS === 'ios' ? 'alert' : undefined}
-      accessibilityLiveRegion={announce ? liveRegion : undefined}
+      accessibilityLiveRegion={liveRegion}
       labelStyle={[type, field && styles.fieldLabel, labelInk]} />
     {action && (recovery ? <View style={styles.recoveryAction}><ButtonControl {...action} variant="secondary" accent={actionAccent} /></View>
       : <ButtonControl {...action} variant="ghost" inNotice />)}

@@ -11,8 +11,6 @@ import app.howuliking.generated.model.ReportResolution;
 import app.howuliking.media.ImageObservation;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Component
 class ReviewDecisionMetrics {
@@ -29,13 +27,10 @@ class ReviewDecisionMetrics {
         } else {
             collectModelSignals(evidence, signals);
         }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                for (var signal : signals) {
-                    meters.counter("rating.moderation.review.decisions", "source", signal.source(), "category", signal.category(),
-                            "action", action.name().toLowerCase(Locale.ROOT)).increment();
-                }
+        AfterCommit.register(() -> {
+            for (var signal : signals) {
+                meters.counter("rating.moderation.review.decisions", "source", signal.source(), "category", signal.category(),
+                        "action", action.name().toLowerCase(Locale.ROOT)).increment();
             }
         });
     }

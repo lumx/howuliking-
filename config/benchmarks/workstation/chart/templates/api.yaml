@@ -2,6 +2,9 @@
 {{- $domain := default "bench.test" .Values.device.domain }}
 {{- $live := eq .Values.environment "production" }}
 {{- $liveAnalytics := .Values.production.productAnalytics | default dict }}
+{{- if and .Values.production.uploadWebhook (not (and $live .Values.production.workstationMedia)) }}
+{{- fail "Upload webhooks require production workstation media" }}
+{{- end }}
 {{- $beta := .Values.privateBetaModeration }}
 {{- if and $live (or $beta.observeOnly $beta.singleOwner) (not (and .Values.production.workstationMedia .Values.production.runtimeAdmission)) }}
 {{- fail "Private-beta moderation requires the invited workstation profile" }}
@@ -86,6 +89,13 @@ spec:
             {{- end }}
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
             - {name: RATING_TRACING_SAMPLE_RATE, value: {{ $.Values.tracing.sampleRate | quote }}}
+            {{- if $.Values.production.uploadWebhook }}
+            - {name: RATING_PHOTO_WEBHOOK_ENABLED, value: "true"}
+            - {name: RATING_PHOTO_WEBHOOK_BIND, value: "0.0.0.0"}
+            - {name: RATING_PHOTO_WEBHOOK_PORT, value: "8082"}
+            - name: RATING_PHOTO_WEBHOOK_TOKEN
+              valueFrom: {secretKeyRef: {name: app-storage, key: upload-webhook-token}}
+            {{- end }}
             - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
             {{- if and $live $.Values.production.publicAdmission }}
             - {name: RATING_PUBLIC_ADMISSION, value: "true"}

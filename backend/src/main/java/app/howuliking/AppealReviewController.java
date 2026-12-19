@@ -13,14 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-class AppealReviewController implements AppealReviewApi {
-    private final AppealReviews reviews;
-    private final ModerationAccess moderation;
-
-    AppealReviewController(AppealReviews reviews, ModerationAccess moderation) {
-        this.reviews = reviews;
-        this.moderation = moderation;
-    }
+record AppealReviewController(AppealReviews reviews, ModerationAccess moderation) implements AppealReviewApi {
 
     @Override
     public ResponseEntity<ReviewBacklog> pendingReviews() {

@@ -1,4 +1,39 @@
 {{- if and (eq .Values.environment "production") .Values.production.workstationMedia (not .Values.production.secretsOnly) }}
+{{- if .Values.production.uploadWebhook }}
+apiVersion: v1
+kind: Service
+metadata: {name: upload-webhook}
+spec:
+  type: ClusterIP
+  selector: {app: api}
+  ports: [{name: callback, port: 8082}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: upload-webhook}
+spec:
+  podSelector: {matchLabels: {app: api}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: storage}}}]
+      ports: [{protocol: TCP, port: 8082}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: upload-webhook}
+data:
+  notification.toml: |
+    [notification.webhook]
+    enabled = true
+    endpoint = "http://upload-webhook:8082/internal/storage/upload"
+    timeout_seconds = 2
+    max_retries = 3
+    backoff_seconds = 1
+    workers = 4
+    event_types = ["create", "update"]
+    path_prefixes = ["/buckets/photos/staging/"]
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: storage}
@@ -19,6 +54,11 @@ spec:
           securityContext:
             {{- include "bench.storageEntrypoint" . | nindent 12 }}
           resources: {{- toYaml .Values.resources.storage | nindent 12 }}
+          {{- if .Values.production.uploadWebhook }}
+          env:
+            - name: WEED_NOTIFICATION_WEBHOOK_BEARER_TOKEN
+              valueFrom: {secretKeyRef: {name: app-storage, key: upload-webhook-token}}
+          {{- end }}
           args:
             - mini
             - -ip=storage
@@ -32,9 +72,15 @@ spec:
             {{- include "app.mediaUploadLimits" . | nindent 12 }}
           readinessProbe: {httpGet: {path: /readyz, port: 8333}}
           volumeMounts:
+            {{- if .Values.production.uploadWebhook }}
+            - {name: notifications, mountPath: /etc/seaweedfs/notification.toml, subPath: notification.toml, readOnly: true}
+            {{- end }}
             - {name: data, mountPath: /data}
             - {name: iam, mountPath: /iam, readOnly: true}
       volumes:
+        {{- if .Values.production.uploadWebhook }}
+        - {name: notifications, configMap: {name: upload-webhook}}
+        {{- end }}
         - {name: data, persistentVolumeClaim: {claimName: storage}}
         - {name: iam, secret: {secretName: app-storage, items: [{key: identities.json, path: identities.json}]}}
 ---

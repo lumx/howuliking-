@@ -114,8 +114,7 @@ public class BallotService {
                 """).param("round", roundId).param("voter", voter).param("measure", measure)
                 .param("questions", new SqlArrayValue("uuid", questions.toArray()))
                 .param("scores", new SqlArrayValue("integer", (Object[]) orderedScores))
-                .query((row, index) -> new StoredBallot(row.getObject("id", UUID.class),
-                        row.getObject("submitted_at", OffsetDateTime.class))).optional();
+                .query(StoredBallot.class).optional();
         if (inserted.isEmpty()) {
             // A concurrent insert can win outside this statement's snapshot.
             return replay(voter, roundId, input);

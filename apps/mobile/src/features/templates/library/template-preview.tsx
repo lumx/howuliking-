@@ -1,3 +1,4 @@
+import { TemplatesApi } from '@howuliking/api-client';
 import { TemplateQuestions } from '../template-questions';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Text, View } from 'react-native';
@@ -6,10 +7,10 @@ import { ActionFooter, Button, ErrorState, FormSection, ScreenModal, ScrollScree
 import { GalleryBack } from '@/design-system/art';
 import { OwnedTemplateFavourite } from '@/features/templates/template-favourite';
 import { TemplateTags } from '@/features/templates/template-tags';
-import { isApiSessionCurrent } from '@/api';
+import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { useColors } from '@/design-system/tokens';
 import { useStyles } from './styles';
-import { type TemplateRow, libraryStatus, templateClient } from './model';
+import { type TemplateRow, libraryStatus } from './model';
 
 export function SourceCredit({ sourceId, sessionId, onOpen, rateOriginal = false }: {
   sourceId: string; sessionId: string; onOpen: (shareId: string) => void; rateOriginal?: boolean;
@@ -18,7 +19,7 @@ export function SourceCredit({ sourceId, sessionId, onOpen, rateOriginal = false
   const [credit, setCredit] = useState<{ title: string; shareId: string }>();
   useEffect(() => {
     const request = new AbortController();
-    templateClient(sessionId).getTemplate({ id: sourceId }, { signal: request.signal }).then(value => {
+    new TemplatesApi(createApiConfiguration({ sessionId })).getTemplate({ id: sourceId }, { signal: request.signal }).then(value => {
       if (!request.signal.aborted && isApiSessionCurrent(sessionId) && value.listed && value.shareId) {
         setCredit({ title: value.name, shareId: value.shareId });
       }

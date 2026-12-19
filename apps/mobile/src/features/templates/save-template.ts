@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { TemplateInput, TemplatesApi } from '@howuliking/api-client';
+import type { Template, TemplateInput, TemplatesApi } from '@howuliking/api-client';
 import { ResponseError } from '@howuliking/api-client';
 import { newIdempotencyKey } from '@/api';
 
@@ -81,9 +81,9 @@ async function submitCreate(client: TemplatesApi, original: TemplateAttempt,
   }
 }
 
-const copying = new Map<string, Promise<string>>();
+const copying = new Map<string, Promise<Template>>();
 
-export function copyOrRetryTemplate(client: TemplatesApi, owner: string, shareId: string): Promise<string> {
+export function copyOrRetryTemplate(client: TemplatesApi, owner: string, shareId: string): Promise<Template> {
   const storageKey = `hul-template-copy:${owner}:${shareId}`;
   const pending = copying.get(storageKey);
   if (pending) return pending;
@@ -96,7 +96,7 @@ export function copyOrRetryTemplate(client: TemplatesApi, owner: string, shareId
     }
     const template = await client.copyPublicTemplate({ shareId, idempotencyKey: key });
     await AsyncStorage.removeItem(storageKey);
-    return template.id;
+    return template;
   }
   const result = copy().finally(() => copying.delete(storageKey));
   copying.set(storageKey, result);

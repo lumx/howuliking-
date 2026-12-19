@@ -39,21 +39,18 @@ public class PublicationModerationService {
     private final MeterRegistry meters;
     private final ShadowMetrics metrics;
     private final boolean enabled;
-    @Value("${rating.moderation.async:false}")
-    private boolean async;
-
     PublicationModerationService(JdbcClient jdbc, ObjectMapper json, ShadowTextClient text, MeterRegistry meters, ShadowMetrics metrics,
-            @Value("${rating.moderation-enforcement.enabled:false}") boolean enabled) {
+            @Value("${rating.moderation-enforcement.enabled:false}") boolean enabled, ModerationMode mode) {
         this.jdbc = jdbc;
         this.json = json;
         this.text = text;
         this.meters = meters;
         this.metrics = metrics;
-        this.enabled = enabled;
+        this.enabled = enabled && mode != ModerationMode.ASYNC;
     }
 
     public boolean enabled() {
-        return !async && enabled;
+        return enabled;
     }
 
     /**
@@ -100,7 +97,7 @@ public class PublicationModerationService {
             observation.put("checks", evaluation.checks());
             if (intention != null) {
                 var round = new RoundText(intention.getTitle(), intention.getQuestions());
-                observation.put("roundTextKey", contentKey(Map.of("title", round.title(), "questions", round.questions())));
+                observation.put("roundTextKey", contentKey(round.moderationFields()));
             }
             details = json.writeValueAsString(observation);
         } catch (RuntimeException failure) {

@@ -41,3 +41,20 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "Moderation worker metrics unavailable"}
+  - interval: 30s
+    name: Repeated incomplete checks and scanner outages alert across replicas while successful checks do not
+    input_series:
+      - series: 'rating_photo_prepublish_checks_total{job="spring",instance="first",outcome="incomplete"}'
+        values: '0 1 2 2+0x12'
+      - series: 'rating_photo_malware_total{job="spring",instance="second",outcome="unavailable"}'
+        values: '0 0 1 1+0x12'
+      - series: 'rating_photo_prepublish_checks_total{job="spring",instance="second",outcome="passed"}'
+        values: '0+12x15'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: BetaPhotoChecksIncomplete, exp_alerts: []}
+      - eval_time: 2m
+        alertname: BetaPhotoChecksIncomplete
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Photo checks repeatedly incomplete or scanner unavailable"}
+      - {eval_time: 7m, alertname: BetaPhotoChecksIncomplete, exp_alerts: []}

@@ -1,3 +1,4 @@
+import { SerialQueue } from './serial-queue.ts';
 import * as Sentry from '@sentry/react-native';
 import { requireOptionalNativeModule } from 'expo';
 import Constants from 'expo-constants';
@@ -19,13 +20,7 @@ export const crashSmokeAvailable = crashReportingAvailable && config.smoke === t
 let sending = false;
 // Invalidate pending starts and old SDK callbacks synchronously on withdrawal.
 let consentRevision = 0;
-let setting: Promise<unknown> = Promise.resolve();
-
-function serialize<T>(work: () => Promise<T>) {
-  const next = setting.then(work);
-  setting = next.catch(() => {});
-  return next;
-}
+const queue = new SerialQueue();
 
 const bundleName = /^(app:\/\/\/)?(index(\.android)?\.bundle|main\.jsbundle)$/;
 const debugId = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -112,7 +107,7 @@ function startJavaScript(revision: number) {
 
 export function restoreCrashReporting() {
   const revision = consentRevision;
-  return serialize(async () => {
+  return queue.run(async () => {
     if (!native || !config.dsn || !(await native.isEnabled()) || revision !== consentRevision) return false;
     await native.start(config.dsn, environment);
     return startJavaScript(revision);
@@ -126,7 +121,7 @@ export function setCrashReporting(enabled: boolean) {
     setCrashCorrelationEnabled(false);
   }
   const revision = consentRevision;
-  return serialize(async () => {
+  return queue.run(async () => {
     if (!native || !config.dsn) return;
     if (enabled) {
       if (revision !== consentRevision) return;

@@ -1,7 +1,6 @@
 package app.howuliking.media;
 
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -18,11 +17,10 @@ public class ReviewEvents {
     private final ApplicationEventPublisher events;
     private final boolean enabled;
 
-    ReviewEvents(JdbcClient jdbc, ApplicationEventPublisher events,
-                 @Value("${rating.moderation.async:false}") boolean enabled) {
+    ReviewEvents(JdbcClient jdbc, ApplicationEventPublisher events, ModerationMode mode) {
         this.jdbc = jdbc;
         this.events = events;
-        this.enabled = enabled;
+        this.enabled = mode == ModerationMode.ASYNC;
     }
 
     boolean enabled() { return enabled; }

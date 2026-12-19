@@ -4,9 +4,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import app.howuliking.AfterCommit;
 import app.howuliking.ApiFailure;
 import app.howuliking.WriteReplay;
 import app.howuliking.accounts.AccountService;
@@ -21,8 +23,11 @@ import app.howuliking.generated.model.QueuedRoundInput;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import app.howuliking.rounds.RoundService;
 import app.howuliking.rounds.RoundText;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.opentelemetry.api.trace.Span;
 import org.postgresql.util.PSQLException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -41,8 +46,11 @@ class MediaUploads {
     }
     record Claim(UUID id, UUID owner, UUID token, String payload, OffsetDateTime uploadUntil,
                  OffsetDateTime processingUntil, int retries, String traceId, String spanId) {}
+    record Wake(long delayMillis) {}
     private record Reservation(MediaUploadStatus status, String fingerprint) {}
 
+    private final boolean webhook;
+    private final ApplicationEventPublisher events;
     private final ReviewEvents reviews;
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
@@ -52,9 +60,27 @@ class MediaUploads {
     private final ObjectMapper json;
     private final ObjectStore storage;
     private final Clock clock;
+    private final MeterRegistry meters;
 
     MediaUploads(JdbcClient jdbc, TransactionTemplate transactions, AccountService accounts,
-                 RoundService rounds, WriteReplay replay, ObjectMapper json, ObjectStore storage, Clock clock, ReviewEvents reviews) {
+                 RoundService rounds, WriteReplay replay, ObjectMapper json, ObjectStore storage, Clock clock, ReviewEvents reviews,
+                 ApplicationEventPublisher events, MeterRegistry meters,
+                 @Value("${rating.photo-webhook.enabled:false}") boolean webhook,
+                 ModerationMode mode) {
+        this.webhook = webhook;
+        this.events = events;
+        this.meters = meters;
+        // A zero baseline lets Prometheus see the first upload after a quiet period.
+        for (String status : Set.of("UPLOADING", "PROCESSING"))
+            meters.timer("rating.photo.upload.dispatch.delay", "status", status);
+        for (var kind : MediaUploadKind.values())
+            meters.timer("rating.photo.upload.completion", "kind", kind.name());
+        if (mode == ModerationMode.PRE_PUBLISH) {
+            for (String outcome : Set.of("passed", "incomplete"))
+                meters.counter("rating.photo.prepublish.checks", "outcome", outcome);
+            for (String outcome : Set.of("clean", "flagged", "unavailable"))
+                meters.counter("rating.photo.malware", "outcome", outcome);
+        }
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.accounts = accounts;
@@ -68,16 +94,7 @@ class MediaUploads {
 
     MediaUploadStatus reserve(UUID owner, UUID key, MediaUploadInput input) {
         accounts.requireTerms(owner);
-        boolean round = input.getKind() == MediaUploadKind.ROUND;
-        boolean hasThumbnail = input.getThumbnail() != null;
-        var crop = input.getThumbnailCrop();
-        if (round ? hasThumbnail == (crop != null) : hasThumbnail || crop != null || input.getRound() != null) {
-            throw PreparedJpeg.invalid();
-        }
-        PreparedJpeg.detail(round).validateLength(input.getDetail().getByteLength());
-        if (hasThumbnail) PreparedJpeg.ROUND_THUMBNAIL.validateLength(input.getThumbnail().getByteLength());
-        if (crop != null) RoundThumbnail.validateBounds(crop);
-        normalizeRound(input.getRound());
+        validateInput(input);
         String fingerprint = replay.fingerprint(fingerprintInput(json, input));
         var existing = find(owner, key, true);
         boolean resuming = existing != null;
@@ -99,18 +116,20 @@ class MediaUploads {
         WriteReplay.requireMatch(existing.fingerprint(), fingerprint);
         var status = existing.status();
         var validity = Duration.between(clock.instant(), status.getUploadUntil().toInstant()).minusSeconds(1);
+        if (status.getStatus() != StatusEnum.UPLOADING || validity.toSeconds() <= 0) return status;
         try {
-            if (status.getStatus() == StatusEnum.UPLOADING && validity.toSeconds() > 0) {
-                if (!resuming || !storage.staged(status.getId(), false)) {
-                    status.addTransfersItem(storage.sign(status.getId(), false, input.getDetail(), validity));
-                }
-                if (hasThumbnail && (!resuming || !storage.staged(status.getId(), true))) {
-                    status.addTransfersItem(storage.sign(status.getId(), true, input.getThumbnail(), validity));
-                }
+            if (!resuming || !storage.staged(status.getId(), false)) {
+                status.addTransfersItem(storage.sign(status.getId(), false, input.getDetail(), validity));
+            }
+            if (input.getThumbnail() != null && (!resuming || !storage.staged(status.getId(), true))) {
+                status.addTransfersItem(storage.sign(status.getId(), true, input.getThumbnail(), validity));
             }
         } catch (SdkException failure) {
             throw MediaService.unavailable();
         }
+        // Give the client time to start its signed PUT. A resumed transfer may be on the long idle interval.
+        if (resuming) queueTransfer(status.getId(), owner, 150);
+        else if (!webhook) events.publishEvent(new Wake(150));
         return status;
     }
 
@@ -119,10 +138,12 @@ class MediaUploads {
             lockAccountWithTerms(owner);
             var context = Span.current().getSpanContext();
             int inserted = jdbc.sql("""
-                    insert into media_uploads(id, owner_id, upload_key, kind, fingerprint, reservation_trace_id, reservation_span_id)
-                    values (:id, :owner, :key, :kind, :fingerprint, :trace, :span)
+                    insert into media_uploads(id, owner_id, upload_key, kind, fingerprint, reservation_trace_id,
+                                              reservation_span_id, next_attempt_at)
+                    values (:id, :owner, :key, :kind, :fingerprint, :trace, :span, now() + make_interval(secs => :grace))
                     on conflict (owner_id, upload_key) do nothing
                     """).param("id", id).param("owner", owner).param("key", key)
+                    .param("grace", webhook ? 5 : 0)
                     .param("kind", input.getKind().name()).param("fingerprint", fingerprint)
                     .param("trace", context.isValid() ? context.getTraceId() : null)
                     .param("span", context.isValid() ? context.getSpanId() : null).update();
@@ -139,6 +160,22 @@ class MediaUploads {
             }
             return find(owner, key, true);
         });
+    }
+
+    private static void validateInput(MediaUploadInput input) {
+        boolean round = input.getKind() == MediaUploadKind.ROUND;
+        var thumbnail = input.getThumbnail();
+        var crop = input.getThumbnailCrop();
+        if (round) {
+            // A round has exactly one thumbnail source, either an older client's JPEG or a crop.
+            if ((thumbnail == null) == (crop == null)) throw PreparedJpeg.invalid();
+        } else if (thumbnail != null || crop != null || input.getRound() != null) {
+            throw PreparedJpeg.invalid();
+        }
+        PreparedJpeg.detail(round).validateLength(input.getDetail().getByteLength());
+        if (thumbnail != null) PreparedJpeg.ROUND_THUMBNAIL.validateLength(thumbnail.getByteLength());
+        if (crop != null) RoundThumbnail.validateBounds(crop);
+        normalizeRound(input.getRound());
     }
 
     private static void normalizeRound(QueuedRoundInput round) {
@@ -203,22 +240,58 @@ class MediaUploads {
                         rs.getString("fingerprint"))).optional().orElse(null);
     }
 
+    // A callback is only a hint. Never revive completed work, revoke a lease or skip provider backoff.
+    boolean queueTransfer(UUID id) {
+        return queueTransfer(id, null, 0);
+    }
+
+    private boolean queueTransfer(UUID id, UUID owner, long delayMillis) {
+        var update = jdbc.sql("""
+                update media_uploads set next_attempt_at = now()
+                where id = :id and status = 'UPLOADING' and claim_id is null
+                  and retries = 0 and next_attempt_at > now()
+                """ + (owner == null ? "" : " and owner_id = :owner")).param("id", id);
+        if (owner != null) update.param("owner", owner);
+        if (update.update() == 0) return false;
+        events.publishEvent(new Wake(delayMillis));
+        return true;
+    }
+
     Claim claim() {
+        return claim(null);
+    }
+
+    // Only the authenticated storage listener can request immediate pickup of a particular reservation.
+    Claim claim(UUID ready) {
         var token = UUID.randomUUID();
-        return jdbc.sql("""
+        String eligible = ready == null
+                ? "status in ('UPLOADING', 'PROCESSING') and next_attempt_at <= now()"
+                : "id = :ready and status = 'UPLOADING' and claim_id is null and retries = 0";
+        var statement = jdbc.sql("""
                 with due as (
-                    select id from media_uploads where status in ('UPLOADING', 'PROCESSING') and next_attempt_at <= now()
+                    select id, status, next_attempt_at from media_uploads
+                    where %s
                     order by next_attempt_at, id limit 1 for update skip locked
                 )
                 update media_uploads m set claim_id = :token, next_attempt_at = now() + interval '2 minutes'
                 from due where m.id = due.id
                 returning m.id, m.owner_id, m.payload, m.upload_until, m.processing_until, m.retries,
-                          m.reservation_trace_id, m.reservation_span_id
-                """).param("token", token).query((rs, row) -> new Claim(rs.getObject("id", UUID.class),
-                        rs.getObject("owner_id", UUID.class), token, rs.getString("payload"),
-                        rs.getObject("upload_until", OffsetDateTime.class),
-                        rs.getObject("processing_until", OffsetDateTime.class), rs.getInt("retries"),
-                        rs.getString("reservation_trace_id"), rs.getString("reservation_span_id"))).optional().orElse(null);
+                          m.reservation_trace_id, m.reservation_span_id, due.status as prior_status,
+                          extract(epoch from now() - due.next_attempt_at) as delay
+                """.formatted(eligible)).param("token", token);
+        if (ready != null) statement.param("ready", ready);
+        long started = System.nanoTime();
+        return statement.query((rs, row) -> {
+            // A callback makes a future reservation eligible immediately. Measure its actual claim round trip.
+            long nanos = ready == null ? (long) (rs.getDouble("delay") * 1_000_000_000) : System.nanoTime() - started;
+            meters.timer("rating.photo.upload.dispatch.delay", "status", rs.getString("prior_status"))
+                    .record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+            return new Claim(rs.getObject("id", UUID.class),
+                    rs.getObject("owner_id", UUID.class), token, rs.getString("payload"),
+                    rs.getObject("upload_until", OffsetDateTime.class),
+                    rs.getObject("processing_until", OffsetDateTime.class), rs.getInt("retries"),
+                    rs.getString("reservation_trace_id"), rs.getString("reservation_span_id"));
+        }).optional().orElse(null);
     }
 
     Payload payload(Claim claim) {
@@ -234,21 +307,36 @@ class MediaUploads {
                 """, claim).update() == 1;
     }
 
-    void retry(Claim claim, int delaySeconds) {
-        owned("""
-                update media_uploads set claim_id = null, retries = retries + 1,
-                    next_attempt_at = now() + make_interval(secs => least(30, :delay * (1 + random() * 0.25)))
-                where
-                """, claim).param("delay", delaySeconds).update();
+    // Use the database delay, including jitter, without assuming matching host and database clocks.
+    private void reschedule(Claim claim, String update, Map<String, ?> parameters) {
+        owned(update, claim, " returning ceil(extract(epoch from next_attempt_at - now()) * 1000)::bigint")
+                .params(parameters).query(Long.class).optional()
+                .ifPresent(delay -> events.publishEvent(new Wake(delay)));
     }
 
-    void retryChecks(Claim claim, int delaySeconds, PrePublishChecks.Progress progress) {
-        owned("""
+    void waitForTransfer(Claim claim) {
+        // Missing bytes are normal during a PUT. Do not spend the provider retry budget.
+        reschedule(claim, """
+                update media_uploads set claim_id = null, next_attempt_at = now() + case
+                    when reserved_at > now() - interval '2 seconds' then interval '350 milliseconds'
+                    when reserved_at > now() - interval '10 seconds' then interval '1 second'
+                    when reserved_at > now() - interval '1 minute' then interval '5 seconds'
+                    else interval '30 seconds' end
+                where
+                """, Map.of());
+    }
+
+    void retry(Claim claim, int delaySeconds, PrePublishChecks.Progress progress) {
+        // An ordinary storage or provider failure must preserve any checks already saved.
+        var params = new java.util.HashMap<String, Object>();
+        params.put("delay", delaySeconds);
+        params.put("progress", progress == null ? null : json.writeValueAsString(progress));
+        reschedule(claim, """
                 update media_uploads set claim_id = null, retries = retries + 1,
-                    payload = jsonb_set(payload, '{progress}', cast(:progress as jsonb)),
+                    payload = coalesce(jsonb_set(payload, '{progress}', cast(:progress as jsonb)), payload),
                     next_attempt_at = now() + make_interval(secs => least(30, :delay * (1 + random() * 0.25)))
                 where
-                """, claim).param("delay", delaySeconds).param("progress", json.writeValueAsString(progress)).update();
+                """, params);
     }
 
     void terminal(Claim claim, StatusEnum status, String errorCode) {
@@ -297,10 +385,17 @@ class MediaUploads {
             roundId = round.getId();
         }
         // The locked row cannot be reclaimed during publication, even if its lease expires here.
-        jdbc.sql("""
+        long elapsedMicros = jdbc.sql("""
                 update media_uploads set status = 'SUCCEEDED', asset_id = :asset, round_id = :round,
                     claim_id = null, payload = null where id = :id
-                """).param("asset", claim.token()).param("round", roundId).param("id", claim.id()).update();
+                returning (extract(epoch from clock_timestamp() - reserved_at) * 1000000)::bigint
+                """).param("asset", claim.token()).param("round", roundId).param("id", claim.id()).query(Long.class).single();
+        var kind = payload.input().getKind().name();
+        // Both timestamps come from the primary. A rollback must not count as a publication.
+        AfterCommit.register(() -> {
+            meters.timer("rating.photo.upload.completion", "kind", kind)
+                    .record(elapsedMicros, java.util.concurrent.TimeUnit.MICROSECONDS);
+        });
     }
 
     private JdbcClient.StatementSpec owned(String prefix, Claim claim) {
@@ -313,13 +408,14 @@ class MediaUploads {
     }
 
     private void lockAccountWithTerms(UUID owner) {
-        lockActiveAccount(owner);
-        accounts.requireTerms(owner);
+        AccountService.requireTermsVersion(lockActiveAccount(owner));
     }
 
-    private void lockActiveAccount(UUID owner) {
-        if (jdbc.sql("select id from accounts where id = :id and deleted_at is null and suspended_at is null for share")
-                .param("id", owner).query(UUID.class).optional().isEmpty()) throw missing();
+    private int lockActiveAccount(UUID owner) {
+        return jdbc.sql("""
+                select accepted_terms_version from accounts
+                where id = :id and deleted_at is null and suspended_at is null for share
+                """).param("id", owner).query(Integer.class).optional().orElseThrow(MediaUploads::missing);
     }
 
     private static ApiFailure missing() {

@@ -67,12 +67,12 @@ final class PhotoChecks {
 
     static ModerationPhotoVariantEvidence run(String variant, byte[] bytes, Supplier<ImageObservation> image,
             String unchecked, VisualShadow visual, ModerationPhotoVariantEvidence previous, Supplier<String> readText) {
-        var old = previous == null ? new ModerationPhotoVariantEvidence() : previous;
-        var gate = old.getOpenModerate();
+        var gate = previous == null ? null : previous.getOpenModerate();
         boolean reuseImage = imageDone(gate);
-        boolean reuseGuard = guardDone(old);
-        boolean reuseOcr = ocrDone(old);
+        boolean reuseGuard = previous != null && guardDone(previous);
+        boolean reuseOcr = previous != null && ocrDone(previous);
 
+        if (reuseImage && reuseGuard && reuseOcr) return previous;
         var moderate = new FutureTask<>(image::get);
         var ocr = new FutureTask<>(readText::get);
         try {
@@ -81,7 +81,7 @@ final class PhotoChecks {
             if (!reuseOcr) Thread.startVirtualThread(parent.wrap(ocr));
             VisualShadow.SingGuardResult guard;
             if (reuseGuard) {
-                guard = new VisualShadow.SingGuardResult(old.getSingGuard(), old.getSingGuardVerdictScore());
+                guard = new VisualShadow.SingGuardResult(previous.getSingGuard(), previous.getSingGuardVerdictScore());
             } else {
                 try {
                     guard = visual.checkSingGuard(variant, bytes);
@@ -96,7 +96,7 @@ final class PhotoChecks {
             }
             if (!reuseGuard) visual.recordDecision(variant, gate.getOutcome(), guard.verdict());
             return new ModerationPhotoVariantEvidence().openModerate(gate).singGuard(guard.verdict())
-                    .singGuardVerdictScore(guard.score()).ocr(reuseOcr ? old.getOcr() : await(ocr, "ocr_failed"));
+                    .singGuardVerdictScore(guard.score()).ocr(reuseOcr ? previous.getOcr() : await(ocr, "ocr_failed"));
         } finally {
             moderate.cancel(true);
             ocr.cancel(true);

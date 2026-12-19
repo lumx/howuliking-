@@ -23,11 +23,15 @@ jest.doMock("expo-router", () => {
 });
 jest.doMock("expo-network", () => ({ addNetworkStateListener: () => ({ remove() {} }) }));
 jest.doMock("expo-crypto", () => ({ randomUUID: () => String(++fixture.visit) }));
-jest.doMock("@howuliking/api-client", () => ({ ResponseError: fixture.ResponseError }));
-jest.doMock("@/api", () => ({ api: { clients: session => ({ activity: {
-      markActivityRead: ({id}) => fixture.read(id),
-      getActivityUnreadCount: (_query, {signal}) => fixture.count(session, signal),
-    } }) }, isApiSessionCurrent: () => true }));
+jest.doMock("@howuliking/api-client", () => ({
+  ResponseError: fixture.ResponseError,
+  ActivityApi: class {
+    constructor({ sessionId }) { this.session = sessionId; }
+    markActivityRead({ id }) { return fixture.read(id); }
+    getActivityUnreadCount(_query, { signal }) { return fixture.count(this.session, signal); }
+  },
+}));
+jest.doMock("@/api", () => ({ createApiConfiguration: config => config, isApiSessionCurrent: () => true }));
 jest.doMock("@/api-errors", () => ({ describeApiError: async error => ({ status: error.status, retryAfterSeconds: error.retryAfterSeconds }), writeOutcomeUncertain: jest.requireActual("../src/client-policy.ts").writeOutcomeUncertain }));
 jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: fixture.session, user: { username: "local" }, demoMode: false }) }));
 jest.doMock("@/foreground-notifications", () => ({ foregroundPush: { subscribe(_session, callback) {

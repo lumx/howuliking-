@@ -1,5 +1,5 @@
 import { failedOffline, offlineMessage } from '@/load-feedback';
-import { backgroundRetryAt, privateViewTiming, searchDebounceMs } from '@/client-policy';
+import { backgroundRetryAt, onRetryDue, privateViewTiming, searchDebounceMs } from '@/client-policy';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -11,9 +11,9 @@ import {
 import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { defaultRoundFilters, defaultVotingFilters, type HomeFilters, type HomeView, type RoundFilters } from '@/home-filters';
-import { FeedPageError, feedItems, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, type FeedPage } from '@/feed-pages';
+import { FeedPageError, feedSnapshot, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, type FeedPage } from '@/feed-pages';
 import { demoFeedItems, type DemoRoundCard } from './demo-data.ts';
-import { useData, useSession } from '@/state';
+import { useDemoRounds, useSession, hideDemoRound } from '@/state';
 import { useRoundUpload } from '@/round-upload';
 
 const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
@@ -24,6 +24,14 @@ type FeedView = HomeView | ActivityView;
 type FeedRound = RoundCard | DemoRoundCard;
 export type FeedItem = FeedRound | ActivityItem;
 type FeedPageMode = 'refresh' | 'poll' | 'more';
+type FeedVisit = {
+  key: string;
+  controller: AbortController;
+  loading?: { request: AbortController; mode: FeedPageMode; openingInbox: boolean };
+  recheckVisible?: boolean;
+  waitingForNetwork?: boolean;
+  updatingRound?: boolean;
+};
 type FeedError = {
   kind: 'initial' | 'refresh' | 'more' | 'denied';
   message: string;
@@ -56,21 +64,17 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
   const q = search.trim();
   const viewports = useRef<Partial<Record<FeedView, FeedViewport>>>({});
   const activeKey = useRef<string>(undefined);
-  const recheckVisible = useRef(false);
   const [markedReadAt, setMarkedReadAt] = useState<string>();
   const [rowRevision, redrawVisibleRows] = useState(0);
   const { sessionId, demoMode } = useSession();
-  const { demoRounds, hideDemoRound } = useData();
+  const demoRounds = useDemoRounds();
   const { roundId } = useRoundUpload();
   const [pendingKey, setPendingKey] = useState<string>();
   const [windows, setWindows] = useState<FeedWindows>({});
   const [accessRevision, setAccessRevision] = useState(0);
   const lastWindows = useRef<FeedWindows>({});
-  const loading = useRef<{ request: AbortController; mode: FeedPageMode; openingInbox: boolean }>(undefined);
-  const focus = useRef<AbortController>(undefined);
+  const focus = useRef<FeedVisit>(undefined);
   const checkedInboxOpening = useRef<typeof claimInboxOpening>(undefined);
-  const waitingForInboxNetwork = useRef(false);
-  const updatingRound = useRef<AbortSignal>(undefined);
   const [visibility, setVisibility] = useState<{ key: string; id: string; error?: string }>();
   const showingRounds = view === 'rounds';
   const showingActivity = view === 'notifications' || view === 'submitted';
@@ -114,22 +118,21 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
     return () => { activeKey.current = undefined; };
   }, [key, view]);
 
-  const load = useCallback(async function load(mode: FeedPageMode, focusSignal?: AbortSignal): Promise<void> {
-    if (AppState.currentState !== 'active' || !sessionId || demoMode || !focusSignal || focusSignal.aborted) return;
+  const load = useCallback(async function load(mode: FeedPageMode): Promise<void> {
+    const visit = focus.current;
+    if (!visit || visit.key !== key || AppState.currentState !== 'active' || !sessionId || demoMode) return;
     const cached = lastWindows.current[view];
     const current = cached?.key === key ? cached : undefined;
     if ((current?.error?.retryAt ?? 0) > Date.now()) return;
-    const running = loading.current;
+    const running = visit.loading;
     if (running && !running.request.signal.aborted
         && (running.openingInbox || mode === 'poll' || (mode === 'more' && (!showingActivity || running.mode !== 'poll')))) return;
     const openInbox = mode !== 'more' && !q && checkedInboxOpening.current !== claimInboxOpening ? claimInboxOpening : undefined;
     running?.request.abort();
     const request = new AbortController();
     const { signal } = request;
-    const abort = () => request.abort();
-    focusSignal.addEventListener('abort', abort);
-    loading.current = { request, mode, openingInbox: Boolean(openInbox) };
-    const isCurrent = () => loading.current?.request === request && !signal.aborted;
+    visit.loading = { request, mode, openingInbox: Boolean(openInbox) };
+    const isCurrent = () => visit.loading?.request === request && !signal.aborted;
     if (mode !== 'poll') setPendingKey(key);
 
     const previous = current?.pages;
@@ -141,9 +144,9 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
         if (openInbox && !cursor) {
           const network = await getNetworkStateAsync().catch(() => undefined);
           if (signal.aborted) throw signal.reason;
-          waitingForInboxNetwork.current = network?.isConnected === false;
-          if (waitingForInboxNetwork.current) {
-            if (loading.current?.request === request) loading.current.openingInbox = false;
+          visit.waitingForNetwork = network?.isConnected === false;
+          if (visit.waitingForNetwork) {
+            if (visit.loading?.request === request) visit.loading.openingInbox = false;
           } else {
             const release = openInbox();
             checkedInboxOpening.current = openInbox;
@@ -223,13 +226,12 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
         },
       });
     } finally {
-      focusSignal.removeEventListener('abort', abort);
-      if (loading.current?.request === request) {
-        loading.current = undefined;
+      if (focus.current === visit && visit.loading?.request === request) {
+        visit.loading = undefined;
         setPendingKey(undefined);
-        if (recheckVisible.current) {
-          recheckVisible.current = false;
-          void load('poll', focusSignal);
+        if (visit.recheckVisible) {
+          visit.recheckVisible = false;
+          void load('poll');
         }
       }
     }
@@ -237,14 +239,16 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
-    focus.current = controller;
+    const visit: FeedVisit = { controller, key };
+    focus.current = visit;
+    setPendingKey(undefined);
     setVisibility(undefined);
     let timer: ReturnType<typeof setTimeout>;
     let check = 0;
     const revalidate = (mode: 'refresh' | 'poll') => {
       const currentCheck = ++check;
       const startedAt = performance.now();
-      void load(mode, controller.signal).finally(() => {
+      void load(mode).finally(() => {
         if (controller.signal.aborted || AppState.currentState !== 'active' || demoMode || currentCheck !== check) return;
         timer = setTimeout(() => revalidate('poll'), feedPollDelay(startedAt));
       });
@@ -255,95 +259,78 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
       if (state === 'active') revalidate('refresh');
       else {
         check++;
-        recheckVisible.current = false;
-        loading.current?.request.abort();
+        visit.recheckVisible = false;
+        visit.loading?.request.abort();
       }
     });
     const network = claimInboxOpening ? addNetworkStateListener(state => {
-      if (!state.isConnected || !waitingForInboxNetwork.current || AppState.currentState !== 'active') return;
+      if (!state.isConnected || !visit.waitingForNetwork || AppState.currentState !== 'active') return;
       clearTimeout(timer);
       revalidate('refresh');
     }) : undefined;
     return () => {
       controller.abort();
       focus.current = undefined;
-      loading.current = undefined;
-      recheckVisible.current = false;
-      waitingForInboxNetwork.current = false;
+      visit.loading?.request.abort();
       clearTimeout(timer);
       listener.remove();
       network?.remove();
     };
-  }, [claimInboxOpening, demoMode, load, q]));
+  }, [claimInboxOpening, demoMode, key, load, q]));
 
   useEffect(() => {
-    if (showingRounds && roundId) void load('refresh', focus.current?.signal);
+    if (!showingRounds || !roundId) return;
+    const visit = focus.current;
+    queueMicrotask(() => { if (visit === focus.current) void load('refresh'); });
   }, [load, roundId, showingRounds]);
 
   const changeVisibility = useCallback(async (round: FeedRound) => {
-    const signal = focus.current?.signal;
-    if (!signal || signal.aborted || updatingRound.current === signal) return;
-    updatingRound.current = signal;
+    const visit = focus.current;
+    if (!visit || visit.key !== key || visit.updatingRound) return;
+    const { signal } = visit.controller;
+    visit.updatingRound = true;
     setVisibility({ key, id: round.id });
     try {
       if (demoMode) {
         await hideDemoRound(round.id, !round.hidden);
       } else {
         await clients.rounds.setRoundHidden({ id: round.id, hiddenInput: { hidden: !round.hidden } }, { signal });
-        await load('refresh', signal);
+        if (!signal.aborted) await load('refresh');
       }
     } catch (cause) {
       const error = await describeApiError(cause, round.hidden ? 'Couldn’t unhide this round.' : 'Couldn’t hide this round.');
       if (signal.aborted) return;
       if (accessDenialStatus(cause)) {
-        loading.current?.request.abort();
-        loading.current = undefined;
+        visit.loading?.request.abort();
+        visit.loading = undefined;
         setPendingKey(undefined);
         saveWindow({ key, error: { message: error.message, kind: 'denied' } }, true);
       } else {
         setVisibility({ key, id: round.id, error: error.message });
       }
     } finally {
-      if (updatingRound.current === signal) {
-        updatingRound.current = undefined;
-        if (!signal.aborted) setVisibility(current => current?.error ? current : undefined);
-      }
+      visit.updatingRound = false;
+      if (!signal.aborted) setVisibility(current => current?.error ? current : undefined);
     }
-  }, [clients, demoMode, hideDemoRound, key, load, saveWindow]);
+  }, [clients, demoMode, key, load, saveWindow]);
 
   const current = windows[view]?.key === key && !demoMode ? windows[view] : undefined;
   const retryAt = current?.error?.retryAt;
-  useEffect(() => {
-    if (retryAt === undefined) return;
-    const deadline = retryAt;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function releaseRetry() {
-      const remaining = deadline - Date.now();
-      if (remaining > 0) timer = setTimeout(releaseRetry, Math.min(remaining, 2_147_483_647));
-      else redrawVisibleRows(value => value + 1);
-    }
-    releaseRetry();
-    return () => clearTimeout(timer);
-  }, [retryAt]);
+  useEffect(() => onRetryDue(retryAt, () => redrawVisibleRows(value => value + 1)), [retryAt]);
   useFocusEffect(useCallback(() => {
     if (!current?.pages) return;
-    const deadlines = [...new Set(current.pages.map(page => (page.verifiedAt ?? 0) + privateViewTiming.maxAgeMs))].sort((a, b) => a - b);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function schedule() {
-      const now = performance.now();
-      const next = deadlines.find(deadline => deadline > now);
-      if (next !== undefined) timer = setTimeout(() => {
-        redrawVisibleRows(value => value + 1);
-        schedule();
-      }, Math.ceil(next - now));
-    }
-    schedule();
+    const now = performance.now();
+    const next = Math.min(...current.pages.map(page => (page.verifiedAt ?? 0) + privateViewTiming.maxAgeMs)
+      .filter(deadline => deadline > now));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => redrawVisibleRows(value => Math.max(value, rowRevision + 1)), Math.ceil(next - now));
     return () => clearTimeout(timer);
-  }, [current?.pages]));
+  }, [current?.pages, rowRevision]));
 
+  const { items: rows, verified } = useMemo(() => feedSnapshot(current?.pages ?? []), [current?.pages]);
   const sections = useMemo<FeedSection[]>(() => {
     const items = demoMode ? demoFeedItems(demoRounds, view, q, homeFilters)
-      : feedItems(current?.pages ?? []);
+      : rows;
     if (!items.length) return [];
     if (!showingRounds || (sort === 'DATE' && month !== undefined)) return [{ title: '', data: items }];
     const groups = new Map<string, FeedRound[]>();
@@ -355,17 +342,8 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
       else groups.set(label, [round]);
     }
     return [...groups].map(([title, data]) => ({ title, data }));
-  }, [current, demoMode, demoRounds, homeFilters, month, q, showingRounds, sort, view]);
+  }, [rows, demoMode, demoRounds, homeFilters, month, q, showingRounds, sort, view]);
 
-  const verified = useMemo(() => {
-    const times = new Map<string, number>();
-    for (const page of current?.pages ?? []) {
-      for (const item of page.items) {
-        if (!times.has(item.id) && page.verifiedAt !== undefined) times.set(item.id, page.verifiedAt);
-      }
-    }
-    return times;
-  }, [current?.pages]);
   const getViewport = () => {
     if (activeKey.current !== key) return undefined;
     return viewports.current[view] ??= { key, visible: new Set() };
@@ -378,8 +356,8 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
     if (demoMode) return;
     if (ids.some(id => !previous.has(id) && !hasCurrentFeedAccess(verified.get(id)))) {
       redrawVisibleRows(value => value + 1);
-      if (loading.current) recheckVisible.current = true;
-      else void load('poll', focus.current?.signal);
+      if (focus.current?.loading) focus.current.recheckVisible = true;
+      else void load('poll');
     }
   };
   return {
@@ -397,11 +375,11 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
     hasMore: Boolean(current?.pages?.at(-1)?.next),
     sessionId,
     demoMode,
-    refresh: () => load('refresh', focus.current?.signal),
+    refresh: () => load('refresh'),
     retry: () => {
-      if (loading.current?.mode !== 'refresh') void load(current?.error?.kind === 'more' ? 'more' : 'refresh', focus.current?.signal);
+      if (focus.current?.loading?.mode !== 'refresh') void load(current?.error?.kind === 'more' ? 'more' : 'refresh');
     },
-    loadMore: () => { void load('more', focus.current?.signal); },
+    loadMore: () => { void load('more'); },
     changeVisibility,
     visibility: visibility?.key === key ? visibility : undefined,
   };

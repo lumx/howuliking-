@@ -8,7 +8,6 @@ import app.howuliking.ApiFailure;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -53,18 +52,13 @@ public class MediaService {
     private final JdbcClient jdbc;
     private final ObjectStore storage;
     private final TransactionTemplate transactions;
-    private final boolean observeOnly;
-    @Value("${rating.moderation.async:false}")
-    private boolean async;
-    @Value("${rating.moderation.pre-publish:false}")
-    private boolean prePublish;
+    private final ModerationMode mode;
 
-    MediaService(JdbcClient jdbc, ObjectStore storage, TransactionTemplate transactions,
-                 @Value("${rating.moderation.observe-only:false}") boolean observeOnly) {
+    MediaService(JdbcClient jdbc, ObjectStore storage, TransactionTemplate transactions, ModerationMode mode) {
         this.jdbc = jdbc;
         this.storage = storage;
         this.transactions = transactions;
-        this.observeOnly = observeOnly;
+        this.mode = mode;
     }
 
     public void requireOwnedPhoto(UUID owner, UUID assetId) {
@@ -83,10 +77,11 @@ public class MediaService {
                 from media_assets where owner_id = :owner and id = :id
                     and ready and moderation_asset_visible(id) and kind in ('LEGACY', 'ROUND') for update
                 """)
-                .param("prePublish", prePublish).param("observe", async || observeOnly).param("owner", owner).param("id", assetId)
+                .param("prePublish", mode == ModerationMode.PRE_PUBLISH).param("observe", mode.deferred())
+                .param("owner", owner).param("id", assetId)
                 .query(String.class).optional().orElseThrow(MediaService::missing);
         if (verdict.equals("flag"))
-            throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
+            throw flagged();
         if (verdict.equals("reupload"))
             throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_REUPLOAD_REQUIRED",
                     "Upload the photo again to complete its required checks.");
@@ -120,15 +115,6 @@ public class MediaService {
         return new StoredPhoto(rs.getObject("id", UUID.class), rs.getBoolean("has_thumbnail"), rs.getBoolean("approved_upload"));
     }
 
-    private void removeObjects(StoredPhoto photo) {
-        try {
-            storage.delete(photo.id(), false, photo.approved());
-            if (photo.hasThumbnail()) storage.delete(photo.id(), true, photo.approved());
-        } catch (SdkException exception) {
-            throw unavailable();
-        }
-    }
-
     // Keep both probes indexable and repeat the same exclusions after taking the asset locks.
     private static final String UNATTACHED = """
             and not exists (select from moderation_reviews v where v.target_id=m.id
@@ -160,7 +146,7 @@ public class MediaService {
         });
         for (StoredPhoto photo : pending) {
             try {
-                removeObjects(photo);
+                storage.deletePhoto(photo.id(), photo.hasThumbnail(), photo.approved());
                 jdbc.sql("delete from media_assets where id = :id and purge_after is not null")
                         .param("id", photo.id()).update();
             } catch (RuntimeException failure) {
@@ -171,6 +157,10 @@ public class MediaService {
 
     private static ApiFailure missing() {
         return new ApiFailure(HttpStatus.NOT_FOUND, "PHOTO_NOT_FOUND", "This photo is unavailable.");
+    }
+
+    static ApiFailure flagged() {
+        return new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
     }
 
     static ApiFailure unavailable() {

@@ -42,6 +42,16 @@ data:
             labels: {severity: warning}
             annotations: {summary: "Beta infrastructure snapshot is stale or a collector has failed"}
           {{- end }}
+          {{- if .Values.production.uploadWebhook }}
+          - alert: StorageWebhookDeliveryFailed
+            expr: |
+              sum(increase(rating_photo_webhook_total{job="spring",outcome=~"error|denied|invalid"}[5m])) >= 3
+              or (sum(increase(rating_photo_upload_completion_seconds_count{job="spring"}[15m])) >= 3
+                and (sum(increase(rating_photo_webhook_total{job="spring",outcome=~"ready|ignored"}[15m])) or vector(0)) == 0)
+            for: 1m
+            labels: {severity: warning}
+            annotations: {summary: "Storage callbacks are failing or uploads are completing without callbacks"}
+          {{- end }}
           - alert: WorkstationApiReplicasMissing
             expr: (count(up{job="spring"} == 1) or vector(0)) < {{ int .Values.production.apiReplicas }}
             for: 3m

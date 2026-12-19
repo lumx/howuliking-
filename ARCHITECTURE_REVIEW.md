@@ -2,9 +2,25 @@
 
 The Linux workstation hosts disposable development services and the persistent invited site. They have separate data and credentials. [Client setup](README.md#run-locally) · [Operator guide](docs/runbooks/README.md) · [Diagram sources](docs/diagrams/README.md) · [Earlier reviews](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/archive/architecture-reviews.md)
 
+## Mobile data ownership
+
+[Friends](apps/mobile/src/features/friends/screen.tsx), [friend links](apps/mobile/app/friend/[token].tsx), the [group editor](apps/mobile/src/features/groups/group-editor.tsx) and [notification settings](apps/mobile/app/notifications.tsx) call generated clients with the current session. [Transport](apps/mobile/src/api-transport.ts) enforces origin, credentials and deadlines. A group creation records its retry key before sending. Only a matching receipt can be cleared by a completed request.
+
+[Session state](apps/mobile/src/session-state.tsx) shares one in-flight token exchange per session. A screen visit owns its [feed requests](apps/mobile/src/use-home-feed.ts). The [upload provider](apps/mobile/src/round-upload.tsx) outlives the composer. It checks the original publication key on a queued conflict and persists a receipt before clearing the draft and journal. Cancellation keeps an unpublished draft editable.
+
+[Local writes](apps/mobile/src/serial-queue.ts) run in order within each store. Drafts and ballots order their operations per account so an erasure waits for outstanding writes. Notification settings track each category separately and merge only the category named by the request.
+
+The [root layout](apps/mobile/app/_layout.tsx) keys analytics, uploads, activity and navigation together by account boundary. Local demo screens read the [demo store](apps/mobile/src/demo-runtime.ts) directly. Only round views schedule demo deadlines. Those views check the clock again on foregrounding.
+
 ## Isolated backend rewrite
 
-The [primary V91 backend](docs/runbooks/workstation-postgres.md#template-interaction-reads) runs on the existing PostgreSQL database. The 60 application tables store ordered prompts on each template, one interaction per account and edition, and one revocable set of export link hashes. PostgreSQL owns authorization, leases, delivery intents and replay receipts. Redis wakeups remain optional. The API, moderation, notification and privacy processes retain their existing trust boundaries. [Request and storage diagram](docs/diagrams/README.md#local-rewrite)
+The [primary backend](docs/runbooks/workstation-postgres.md#template-interaction-reads) runs on the existing PostgreSQL database. The 60 application tables store ordered prompts on each template, one interaction per account and edition, and one revocable set of export link hashes. PostgreSQL owns authorization, leases, delivery intents and replay receipts. Redis wakeups remain optional. The API, moderation, notification and privacy processes retain their existing trust boundaries. [Request and storage diagram](docs/diagrams/README.md#local-rewrite)
+
+[V92 scoring](docs/runbooks/workstation-postgres.md#batched-round-summaries-and-read-replicas) gives reads and refreshes one database calculation. Spring still checks access and applies voter visibility thresholds. A zero contributes one answer to the denominator. An unanswered question contributes none. The queue retains its existing transaction and worker locks.
+
+The first members-only friends page returns the owner’s group summary with the roster. Older servers still support the full group read. The privacy worker expands prompts from the template array in stored order. The compatibility view remains available to older workers.
+
+Mobile moderation and export screens use route-local TanStack Query caches. The moderation screen clears its pages on blur or background. Export status checks retain a previous success through transient failures and erase it on access denial. These caches never persist to device storage.
 
 Both Spring profiles register the same 96 OpenAPI operations. Mobile uses V2 for group edits, template visibility and template interactions. Other operations retain their V1 paths. Clients using the [retired operations](docs/runbooks/application-chart.md#v2-api-cutover) require an update. The [isolated profile](docs/runbooks/workstation-benchmarks.md#isolated-rewrite) keeps its own migration history for synthetic tests.
 
@@ -79,6 +95,8 @@ The [infrastructure collector](docs/runbooks/workstation-observability.md#infras
 ### Where the object-storage traffic goes
 
 Keep the signed host, path and headers intact. The invited site accepts staging uploads and [signed Android release downloads](docs/runbooks/android-push-release-check.md#share-the-verified-android-apk) on the API hostname. SeaweedFS validates download signatures and expiry. Photo reads remain private. Workers use a private TLS path to SSD-backed SeaweedFS. The isolated load cluster uses Nginx on 18443 and a separate worker path on 8445 so tests can stall storage independently. A Hetzner move requires separate provider qualification. [Media contract](docs/media.md) · [Storage configuration](backend/src/main/java/app/howuliking/media/MediaStorageConfiguration.java)
+
+With [storage callbacks](docs/runbooks/application-chart.md#internal-upload-webhook) enabled, SeaweedFS sends staging events directly to the API pod on an isolated port. A free worker claims the reservation in PostgreSQL. Busy workers drain due rows after releasing capacity. The durable sweep covers lost notifications. Redis remains outside the upload dispatch path.
 
 ### Database ownership and recovery
 

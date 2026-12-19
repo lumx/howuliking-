@@ -28,6 +28,7 @@ import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.*;
@@ -76,9 +77,10 @@ class PrePublishChecksTest {
     }
 
     private void run() {
-        var checks = new PrePublishChecks(images, visual, rules, telemetry, true);
-        var job = new MediaUploadJob(uploads, storage, null, null, null, null, null, null,
-                Clock.systemUTC(), telemetry, checks, scanner, 1, false);
+        var mode = ModerationMode.PRE_PUBLISH;
+        var checks = new PrePublishChecks(images, visual, rules, telemetry, mode);
+        var job = new MediaUploadJob(uploads, storage, null,
+                Clock.systemUTC(), telemetry, checks, scanner, mock(org.springframework.scheduling.TaskScheduler.class), 1, mode);
         try {
             job.drain(claim);
         } finally {
@@ -92,12 +94,63 @@ class PrePublishChecksTest {
         verify(uploads, never()).publish(any(), any(), any());
     }
 
+    @Test void aMissingMainFileWaitsWithoutStartingProcessingOrScanning() {
+        doThrow(S3Exception.builder().statusCode(404).build()).when(storage)
+                .readStaging(eq(claim.id()), eq(false), anyInt(), any());
+        run();
+        verify(uploads).waitForTransfer(claim);
+        verify(telemetry).count("rating.photo.jobs", "waiting_for_transfer");
+        verify(uploads, never()).processing(any());
+        verifyNoInteractions(scanner);
+        unpublished();
+    }
+
+    @Test void aWrongDigestNeverReachesTheScannerOrProviders() {
+        input.getDetail().setSha256(Base64.getEncoder().encodeToString(new byte[32]));
+        run();
+        verify(uploads).terminal(eq(claim), eq(StatusEnum.FAILED), anyString());
+        verifyNoInteractions(scanner);
+        verify(images, never()).observeBytes(any());
+        unpublished();
+    }
+
+    @Test void aStorageOutageRetriesInsteadOfReportingAMissingUpload() {
+        doThrow(S3Exception.builder().statusCode(503).build()).when(storage)
+                .readStaging(eq(claim.id()), eq(false), anyInt(), any());
+        run();
+        verify(telemetry).markCurrentError();
+        verify(uploads).retry(claim, 2, null);
+        verify(uploads, never()).processing(any());
+        verifyNoInteractions(scanner);
+        unpublished();
+    }
+
+    @Test void anAbsentLegacyThumbnailDefersTheMainDownload() {
+        input.thumbnailCrop(null).thumbnail(input.getDetail());
+        when(storage.staged(claim.id(), true)).thenReturn(false);
+        run();
+        verify(storage, never()).readStaging(any(), anyBoolean(), anyInt(), any());
+        verify(uploads).waitForTransfer(claim);
+        verify(telemetry).count("rating.photo.jobs", "waiting_for_transfer");
+        unpublished();
+    }
+
+    @Test void aLostLeaseAfterDownloadStopsBeforeScanningOrPublishing() {
+        when(uploads.processing(claim)).thenReturn(false);
+        run();
+        verify(storage).readStaging(eq(claim.id()), eq(false), anyInt(), any());
+        verifyNoInteractions(scanner);
+        unpublished();
+    }
+
     @Test void allSixVariantChecksOverlapBeforePublication() {
         var together = new CyclicBarrier(6);
         when(images.observeBytes(any())).thenAnswer(call -> { together.await(3, TimeUnit.SECONDS); return allowed; });
         when(visual.checkSingGuard(anyString(), any())).thenAnswer(call -> { together.await(3, TimeUnit.SECONDS); return clear; });
         when(visual.checkOcr(anyString(), any(), any())).thenAnswer(call -> { together.await(3, TimeUnit.SECONDS); return "read"; });
         run();
+        verify(telemetry).measure(eq("photo.pre_publish"), any());
+        verify(storage, never()).staged(any(), anyBoolean());
         verify(rules, atLeastOnce()).photoPolicy(true);
         verify(images, times(2)).observeBytes(any());
         verify(uploads).publish(eq(claim), any(), argThat(evidence -> evidence.getVersion() == 2 && "pre_publish".equals(evidence.getMode())
@@ -141,7 +194,7 @@ class PrePublishChecksTest {
         when(scanner.scan(any())).thenReturn(PhotoMalwareScanner.Verdict.UNAVAILABLE, PhotoMalwareScanner.Verdict.CLEAN);
         when(uploads.reserveApprovedObject(claim, false)).thenReturn(true);
         run();
-        verify(uploads).retry(eq(claim), anyInt());
+        verify(uploads).retry(eq(claim), anyInt(), isNull());
         verify(images, never()).observeBytes(any());
         unpublished();
         run();
@@ -178,7 +231,7 @@ class PrePublishChecksTest {
         run();
         unpublished();
         var saved = ArgumentCaptor.forClass(PrePublishChecks.Progress.class);
-        verify(uploads).retryChecks(eq(claim), anyInt(), saved.capture());
+        verify(uploads).retry(eq(claim), anyInt(), saved.capture());
         var json = new ObjectMapper();
         var payload = new MediaUploads.Payload(input, Set.of(), saved.getValue());
         when(uploads.payload(claim)).thenReturn(json.readValue(json.writeValueAsBytes(payload), MediaUploads.Payload.class));
@@ -195,7 +248,7 @@ class PrePublishChecksTest {
         run();
         unpublished();
         var saved = ArgumentCaptor.forClass(PrePublishChecks.Progress.class);
-        verify(uploads).retryChecks(eq(claim), anyInt(), saved.capture());
+        verify(uploads).retry(eq(claim), anyInt(), saved.capture());
         when(uploads.payload(claim)).thenReturn(new MediaUploads.Payload(input, Set.of(), saved.getValue()));
         when(rules.photoPolicy(anyBoolean())).thenReturn(new ModerationTextRules.PhotoPolicy(2, BetaModerationSettings.DEFAULTS, text -> false));
         when(uploads.reserveApprovedObject(claim, true)).thenReturn(false);
@@ -214,7 +267,7 @@ class PrePublishChecksTest {
         when(visual.checkOcr(eq("thumbnail"), any(), any())).thenReturn("ocr_timeout", "read");
         run();
         var saved = ArgumentCaptor.forClass(PrePublishChecks.Progress.class);
-        verify(uploads).retryChecks(eq(claim), anyInt(), saved.capture());
+        verify(uploads).retry(eq(claim), anyInt(), saved.capture());
         when(uploads.payload(claim)).thenReturn(new MediaUploads.Payload(input, Set.of(), saved.getValue()));
         var stricter = new BetaModerationSettings(true, BetaModerationSettings.InsultScope.DISCOVER, Map.of("suggestive", 75));
         when(rules.photoPolicy(true)).thenReturn(new ModerationTextRules.PhotoPolicy(2, stricter, text -> false));

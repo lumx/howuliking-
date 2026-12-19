@@ -32,6 +32,18 @@ The invited Grafana home page opens **Operations → Service overview** by defau
 
 The invited profile provisions nine monitoring deployments and six retained HDD claims. Loki stores logs, Prometheus stores metrics, Tempo stores traces, Grafana stores its database, Alertmanager stores silences and notification state, and Alloy stores collection positions. Grafana queries Prometheus, Loki and Tempo. Alertmanager receives firing alerts privately. The invited beta uses a receiver with zero notification integrations. On an upgrade, the file provider retires obsolete dashboards it owned. Grafana may retain an empty legacy folder named **Workstation services**. The fresh installation creates the three folders above.
 
+### Photo upload timing
+
+On **Requests and dependencies**, compare **Reservation to successful upload** with **Upload dispatch delay**. Completion covers the client transfer, scheduled backoff and processing through the final database update. Only committed successes contribute. Dispatch covers the interval after a worker attempt becomes due. A high completion time with short dispatch delays can reflect a slow transfer or a retry. Check the backlog and rejection counts before drawing conclusions from successful uploads alone.
+
+With the [internal upload webhook](application-chart.md#internal-upload-webhook) enabled, **Storage callbacks in 15 minutes** shows `rating_photo_webhook_total` by outcome. A `ready` event claimed or queued work. An `ignored` event found no eligible reservation. Compare `denied` with credential rotation, `invalid` with the bucket and filters, and `error` with database availability. The dispatch timer measures the claim round trip for immediate callbacks. It excludes network delivery and moderation.
+
+`StorageWebhookDeliveryFailed` fires after one minute with at least three failures in five minutes, or at least three successful uploads in fifteen minutes without accepted callbacks. For a silent receiver, verify storage DNS, port 8082 policy, service endpoints and the notification mount. Inspect aggregate signals only. Verify a fresh scrape and successful synthetic upload after recovery.
+
+Use `sum by (outcome) (rate(rating_photo_jobs_total{outcome=~"waiting_for_transfer|retry"}[5m]))` to distinguish missing staging objects from processing retries. These are attempts per second. One slow transfer can cause several checks. Compare with staging GETs before changing the recovery interval, which does not control the short transfer checks.
+
+In the store beta, **Pre-publication content checks** measures both variants together. Check **Pre-publication checks in 15 minutes** for incomplete attempts and **Malware scans in 15 minutes** for unavailable scans. A completed timer can still represent an incomplete check. `BetaPhotoChecksIncomplete` warns when at least three incomplete attempts or unavailable scans occur across replicas in five minutes and the condition lasts a minute. It does not count flagged content. An idle interval can have no p95 value.
+
 ### OpenBao and credential health
 
 Start on **Operations → Service overview**. The client probe follows the same Kubernetes Service as External Secrets Operator (ESO). When a sealed pod leaves the ready endpoints the client probe can fail without receiving an HTTP status. The chart also probes `openbao-internal`, the headless Service that publishes unready members. Both checks use HTTPS, the site CA and the certificate name `openbao.<namespace>.svc`. Neither requires a token, follows redirects or exposes a public endpoint.

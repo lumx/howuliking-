@@ -3,13 +3,13 @@ import { isReviewAddress, validReviewPassword } from '@/store-review';
 import { clearPhoneTemplates } from './features/templates/phone-templates';
 import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
-import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
+import { AccountsApi, DataExportsApi, ResponseError, type DataExportStatus } from '@howuliking/api-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { encryptedStorage } from '@/secure-local-storage';
 import * as SecureStore from 'expo-secure-store';
 import { randomUUID } from 'expo-crypto';
 
-import { api, type Person, setApiAuthAdapter, termsVersion } from '@/api';
+import { createApiConfiguration, type Person, setApiAuthAdapter, termsVersion } from '@/api';
 import {
   authBaseUrl,
   AuthError,
@@ -33,6 +33,7 @@ import { pendingGroupAttempts } from '@/group-attempt';
 import { reportStoragePrefix } from '@/report-submission';
 import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft, roundReceiptStorageKey } from '@/features/rounds/round-draft';
 import { clearPendingSignOuts, finishSignOut, hasTransientSignOut, lastSessionMarker, markSignOut, pendingSignOuts, rememberSession } from './pending-sign-out';
+import { onRetryDue } from '@/client-policy';
 import { createSessionStorage } from '@/session-storage';
 
 import { clearCrashCorrelation } from '@/crash-correlation';
@@ -63,68 +64,40 @@ const changeAuthSession = sessionStorage.change;
 
 export type AuthMode = 'sign-in' | 'sign-up';
 
-type SessionContextValue = {
-  user: Person | null;
-  accountBoundary: number;
-  sessionId?: string;
-  providerSessionId?: string;
-  sessionAccountId?: string;
-  email?: string;
-  loading: boolean;
-  sessionError?: string;
-  signOutUnconfirmed: boolean;
-  signOutRetryInMemory: boolean;
-  dismissSignOutWarning: () => void;
-  demoMode: boolean;
-  codeRequestCoolingDown: boolean;
-  requestCode: (email: string, mode?: AuthMode) => Promise<void>;
-  cancelCode: () => void;
-  verifyCode: (email: string, code: string, mode?: AuthMode) => Promise<void>;
-  completeProfile: (displayName: string, username: string, avatarId?: string | null) => Promise<void>;
-  acceptTerms: () => Promise<void>;
-  needsEmailVerification: boolean;
-  resendEmailVerification: (address: string) => Promise<void>;
-  requestEmailChange: (email: string) => Promise<void>;
-  verifyEmailChange: (email: string, code: string, phase: 'current' | 'verification') => Promise<'invalid' | 'verified' | 'request-new-code'>;
-  requestDeletionCode: () => Promise<void>;
-  verifyAndDelete: (code: string) => Promise<void>;
-  requestExportCode: () => Promise<void>;
-  verifyAndRequestExport: (code: string) => Promise<DataExportStatus>;
-  reloadProfile: () => Promise<void>;
-  signOut: () => Promise<void>;
+const SessionContext = createContext<ReturnType<typeof useSessionState> | null>(null);
+
+// A credential refresh keeps the scope. A different provider session invalidates all in-flight work.
+type SessionScope = {
+  id: string;
+  credentials: KratosSession;
+  accounts: AccountsApi;
+  flows: { email?: EmailChangeFlow; verification?: EmailVerificationFlow; delete?: PrivacyFlow; export?: PrivacyFlow };
+  refresh?: Promise<string | undefined>;
+  recovering?: boolean;
 };
-const SessionContext = createContext<SessionContextValue | null>(null);
-
-async function profileForSession(sessionId: string, accountId: string): Promise<Person> {
-  try {
-    return await api.me(sessionId);
-  } catch (cause) {
-    if (cause instanceof ResponseError && cause.response.status === 404) {
-      return { id: accountId, username: '', displayName: '' };
-    }
-    throw cause;
-  }
-}
-
-type SessionScope = { id: string; accountId: string; providerId: string };
+type SessionInfo = Pick<KratosSession, 'accountId' | 'providerId' | 'email' | 'needsEmailVerification'> & { id: string };
 type FlowRef = { id: string; email: string; mode?: AuthMode; verifiedToken?: string };
 type EmailChangeFlow = FlowRef & { nextEmail: string; settingsAttempted?: boolean };
 type EmailVerificationFlow = FlowRef & { checkBeforeRetry?: boolean; codeAccepted?: boolean };
-type DeletionFlow = FlowRef & { freshSession?: KratosSession };
+type PrivacyFlow = FlowRef & { freshSession?: KratosSession };
 
-async function verifyRefreshCode(flow: FlowRef, code: string, opaqueToken: string) {
+async function verifyFlow(flow: FlowRef, code: string, opaqueToken?: string, isCurrent?: () => boolean) {
   if (flow.verifiedToken) return flow.verifiedToken;
   const review = isReviewAddress(flow.email);
   const payload = review ? { method: 'password', identifier: flow.email, password: code }
+    : flow.mode === 'sign-up' ? { method: 'code', traits: { email: flow.email }, code }
     : { method: 'code', identifier: flow.email, code };
-  const { response, body } = await postFlow(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, payload, opaqueToken);
+  const path = flow.mode === 'sign-up' ? 'registration' : 'login';
+  const { response, body } = await postFlow(`/self-service/${path}?flow=${encodeURIComponent(flow.id)}`, payload, opaqueToken);
   if (!response.ok || typeof body.session_token !== 'string') {
     if ([400, 404, 410, 422].includes(response.status)) {
-      if (review) throw new CodeVerificationError('Check your reviewer password or restart verification.', false, true);
+      if (review) throw new CodeVerificationError(isCurrent ? 'Check the reviewer email and password or restart sign-in.'
+        : 'Check your reviewer password or restart verification.', false, true);
       throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.', false, true);
     }
     throw providerError(response, body);
   }
+  if (isCurrent && !isCurrent()) throw new CodeVerificationError('Your sign-in request changed. Try again.');
   flow.verifiedToken = body.session_token;
   return flow.verifiedToken;
 }
@@ -140,34 +113,48 @@ async function submitCodeChallenge(path: string, payload: AuthJson, sessionToken
   throw providerError(response, body);
 }
 
-export function SessionProvider({ children }: PropsWithChildren) {
+function useSessionState() {
   const [user, setUser] = useState<Person | null>(null);
-  const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
-  const [email, setEmail] = useState<string>();
   const [loading, setLoading] = useState(Boolean(demoMode || authBaseUrl));
   const [sessionError, setSessionError] = useState<string>();
   const [signOutUnconfirmed, setSignOutUnconfirmed] = useState(false);
-  const [session, setSession] = useState<SessionScope | 'demo:me'>();
-  const sessionId = typeof session === 'string' ? session : session?.id;
-  const providerSessionId = typeof session === 'object' ? session.providerId : undefined;
-  const sessionAccountId = typeof session === 'object' ? session.accountId : undefined;
+  const [session, setSession] = useState<SessionInfo>();
+  const sessionId = demoMode && user ? 'demo:me' : session?.id;
+  const { providerId: providerSessionId, accountId: sessionAccountId, email, needsEmailVerification = false } = session ?? {};
   const [accountBoundary, setAccountBoundary] = useState(0);
   const [codeRequestRetryAt, setCodeRequestRetryAt] = useState<number>();
   const scope = useRef<SessionScope>(null);
   const signingOut = useRef(false);
-  const latestSession = useRef<KratosSession>(undefined);
   const restoreSession = useRef<() => Promise<void>>(undefined);
   const applySessionRef = useRef<((session: KratosSession, isCurrent?: () => boolean) => Promise<SessionScope | null>) | undefined>(undefined);
   const clearLocalSession = useRef<((expected: SessionScope | null) => Promise<void>) | undefined>(undefined);
   const authFlow = useRef<FlowRef>(undefined);
   const authAttempt = useRef(0);
-  const deletionFlow = useRef<DeletionFlow>(undefined);
-  const exportFlow = useRef<DeletionFlow>(undefined);
-  const emailCurrentFlow = useRef<EmailChangeFlow>(undefined);
-  const emailVerificationFlow = useRef<EmailVerificationFlow>(undefined);
   const cancelCode = useCallback(() => {
     authAttempt.current += 1;
     authFlow.current = undefined;
+  }, []);
+
+  const publishCredentials = useCallback((current: SessionScope, credentials: KratosSession) => {
+    current.credentials = credentials;
+    const { accountId, providerId, email, needsEmailVerification } = credentials;
+    setSession({ id: current.id, accountId, providerId, email, needsEmailVerification });
+  }, []);
+
+  const loadProfile = useCallback(async (current: SessionScope, active: () => boolean = () => true) => {
+    const valid = () => active() && scope.current === current;
+    if (!valid()) return;
+    try {
+      const profile = await current.accounts.getMe();
+      if (valid()) setUser(profile);
+    } catch (cause) {
+      if (!valid()) return;
+      if (cause instanceof ResponseError && cause.response.status === 404) {
+        setUser({ id: current.credentials.accountId, username: '', displayName: '' });
+      } else setSessionError('Could not load your profile.');
+    } finally {
+      if (valid()) setLoading(false);
+    }
   }, []);
 
   const restoreDemo = useCallback((active: () => boolean = () => true) =>
@@ -179,7 +166,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
       if (active()) {
         setUser(profile);
-        setSession(profile ? 'demo:me' : undefined);
       }
     }).catch(() => {
       if (active()) setSessionError('Couldn’t open your saved demo data. Try again.');
@@ -187,21 +173,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (active()) setLoading(false);
     }), []);
 
-  useEffect(() => {
-    if (codeRequestRetryAt === undefined) return;
-    const deadline = codeRequestRetryAt;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function releaseWhenDue() {
-      const remaining = deadline - Date.now();
-      if (remaining > 0) {
-        timer = setTimeout(releaseWhenDue, Math.min(remaining, 2_147_483_647));
-      } else {
-        setCodeRequestRetryAt((current) => current === deadline ? undefined : current);
-      }
-    }
-    releaseWhenDue();
-    return () => clearTimeout(timer);
-  }, [codeRequestRetryAt]);
+  useEffect(() => onRetryDue(codeRequestRetryAt, () => {
+    setCodeRequestRetryAt(current => current === codeRequestRetryAt ? undefined : current);
+  }), [codeRequestRetryAt]);
 
   useEffect(() => {
     clearAuthenticatedImageCache();
@@ -213,73 +187,51 @@ export function SessionProvider({ children }: PropsWithChildren) {
     }
     if (!authBaseUrl) return;
 
-    let refresh: { id: string; task: Promise<string | undefined> } | undefined;
+    const isCurrent = (id: string) => active && !signingOut.current && scope.current?.id === id;
 
-    function renew(id: string, rejectedToken?: string) {
-      if (refresh?.id === id) return refresh.task;
-      const task = (async () => {
-        const previous = scope.current;
-        const current = latestSession.current;
-        if (!active || signingOut.current || previous?.id !== id || !current) return undefined;
-        if (rejectedToken && current.accessToken !== rejectedToken) return current.accessToken;
-        try {
-          const updated = await exchangeSessionToken(current.opaqueToken);
-          if (!active || signingOut.current || scope.current !== previous || updated.accountId !== current.accountId
-              || updated.providerId !== current.providerId) {
-            return undefined;
-          }
-          if (latestSession.current !== current) return latestSession.current?.accessToken;
-          latestSession.current = updated;
-          setEmail(updated.email);
-          setNeedsEmailVerification(updated.needsEmailVerification);
-          return updated.accessToken;
-        } catch (cause) {
-          if (cause instanceof AuthError && cause.status === 401) {
-            await changeAuthSession(async () => {
-              if (active && !signingOut.current && scope.current === previous && latestSession.current === current) {
-                await clearSession(previous, true);
-              }
-            }).catch(() => {
-              setSessionError('Could not clear your saved session. Try again.');
-            });
-          }
-          return undefined;
+    async function renew(current: SessionScope) {
+      const credentials = current.credentials;
+      try {
+        const updated = await exchangeSessionToken(credentials.opaqueToken);
+        if (!isCurrent(current.id) || updated.accountId !== credentials.accountId
+            || updated.providerId !== credentials.providerId) return;
+        if (current.credentials === credentials) publishCredentials(current, updated);
+        return current.credentials.accessToken;
+      } catch (cause) {
+        if (cause instanceof AuthError && cause.status === 401) {
+          await changeAuthSession(async () => {
+            if (isCurrent(current.id) && current.credentials === credentials) await clearSession(current, true);
+          }).catch(() => setSessionError('Could not clear your saved session. Try again.'));
         }
-      })();
-      refresh = { id, task };
-      void task.finally(() => {
-        if (refresh?.task === task) refresh = undefined;
-      });
-      return task;
+      } finally {
+        current.refresh = undefined;
+      }
     }
 
-    const releaseApiAuth = setApiAuthAdapter({
-      isCurrent: (id) => active && !signingOut.current && scope.current?.id === id,
-      async getAccessToken(id) {
-        if (!active || signingOut.current || scope.current?.id !== id) return undefined;
-        const current = latestSession.current;
-        if (!current) return undefined;
-        if (current.expiresAt > Math.floor(Date.now() / 1000) + 30) return current.accessToken;
-        return renew(id, current.accessToken);
-      },
-      refreshAccessToken(id) {
-        return renew(id, latestSession.current?.accessToken);
-      },
-    });
+    async function getAccessToken(id: string, rejectedToken?: string) {
+      const current = scope.current;
+      if (!current || !isCurrent(id)) return;
+      const { expiresAt, accessToken } = current.credentials;
+      // A late 401 for a replaced token can use the current one.
+      if (accessToken !== rejectedToken && expiresAt > Date.now() / 1000 + 30) return accessToken;
+      current.refresh ??= renew(current);
+      return current.refresh;
+    }
 
-    const recovering = new Set<string>();
+    const releaseApiAuth = setApiAuthAdapter({ isCurrent, getAccessToken });
+
     async function finishPreviousSignOuts(current: SessionScope) {
-      if (recovering.has(current.id)) return;
-      recovering.add(current.id);
+      if (current.recovering) return;
+      current.recovering = true;
       let failed = false;
       try {
         const pending = await pendingSignOuts();
         failed = pending.unreadable;
         for (const marker of pending.entries) {
-          if (!active || scope.current !== current || signingOut.current) return;
-          if (marker.accountId !== current.accountId || marker.providerId === current.providerId) continue;
+          if (!isCurrent(current.id)) return;
+          if (marker.accountId !== current.credentials.accountId || marker.providerId === current.credentials.providerId) continue;
           try {
-            await api.revokePreviousSession(current.id, marker.providerId);
+            await current.accounts.revokePreviousSession({ previousSession: { sessionId: marker.providerId } });
             await finishSignOut(marker);
           } catch {
             failed = true;
@@ -288,14 +240,25 @@ export function SessionProvider({ children }: PropsWithChildren) {
       } catch {
         failed = true;
       } finally {
-        recovering.delete(current.id);
-        if (active && scope.current === current && !signingOut.current) setSignOutUnconfirmed(failed);
+        current.recovering = false;
+        if (isCurrent(current.id)) setSignOutUnconfirmed(failed);
       }
+    }
+
+    function resetPrivateState(accountChanged: boolean) {
+      clearAuthenticatedImageCache();
+      stopDiagnosticSharing();
+      clearCrashCorrelation();
+      setSessionError(undefined);
+      setSignOutUnconfirmed(false);
+      if (!accountChanged) return;
+      setUser(null);
+      setAccountBoundary(value => value + 1);
     }
 
     async function applySession(next: KratosSession, isCurrent = () => true) {
       if (!active || signingOut.current || !isCurrent()) return null;
-      const previousSession = latestSession.current;
+      const previousSession = scope.current?.credentials;
       try {
         // Never associate a replacement credential with the prior session's marker.
         if (previousSession?.opaqueToken !== next.opaqueToken) await rememberSession();
@@ -312,45 +275,21 @@ export function SessionProvider({ children }: PropsWithChildren) {
         return null;
       }
       const previous = scope.current;
-      const previousToken = latestSession.current?.accessToken;
-      if (previousToken && previous && (previous.accountId !== next.accountId || previous.providerId !== next.providerId)) {
-        void unregisterPushDevice(previous.accountId, previous.providerId, previousToken).catch(() => {});
+      const prior = previous?.credentials;
+      if (previous && prior?.accountId === next.accountId && prior.providerId === next.providerId) {
+        publishCredentials(previous, next);
+        return previous;
       }
-      latestSession.current = next;
-      const scopeChanged = previous?.accountId !== next.accountId || previous.providerId !== next.providerId;
-      if (scopeChanged) {
-        clearAuthenticatedImageCache();
-        stopDiagnosticSharing();
-        clearCrashCorrelation();
-        scope.current = { id: randomUUID(), accountId: next.accountId, providerId: next.providerId };
-        setSession(scope.current);
-      }
-      setEmail(next.email);
-      setNeedsEmailVerification(next.needsEmailVerification);
-      if (previous && previous.accountId !== next.accountId) {
-        emailCurrentFlow.current = undefined;
-        emailVerificationFlow.current = undefined;
-        deletionFlow.current = undefined;
-        exportFlow.current = undefined;
-        setUser(null);
-        setAccountBoundary((value) => value + 1);
-      }
-      const current = scope.current;
-      if (!current || (!scopeChanged && previous)) return current;
-      if (!previous || previous.accountId !== next.accountId) setLoading(true);
-      setSessionError(undefined);
-      setSignOutUnconfirmed(false);
+      if (prior) void unregisterPushDevice(prior.accountId, prior.providerId, prior.accessToken).catch(() => {});
+      const flows = previous?.credentials.accountId === next.accountId ? previous.flows : {};
+      const id = randomUUID();
+      const current = { id, credentials: next, flows, accounts: new AccountsApi(createApiConfiguration({ sessionId: id })) };
+      scope.current = current;
+      publishCredentials(current, next);
+      resetPrivateState(Boolean(prior && prior.accountId !== next.accountId));
+      if (prior?.accountId !== next.accountId) setLoading(true);
       void finishPreviousSignOuts(current);
-      setTimeout(() => {
-        if (!active || scope.current !== current) return;
-        void profileForSession(current.id, next.accountId).then((profile) => {
-          if (active && scope.current === current) setUser(profile);
-        }).catch(() => {
-          if (active && scope.current === current) setSessionError('Could not load your profile.');
-        }).finally(() => {
-          if (active && scope.current === current) setLoading(false);
-        });
-      }, 0);
+      setTimeout(() => void loadProfile(current, () => active), 0);
       return current;
     }
     applySessionRef.current = applySession;
@@ -365,25 +304,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
         storageError = cause;
       }
       if (!active || scope.current !== expected) return;
-      stopDiagnosticSharing();
-      clearCrashCorrelation();
       scope.current = null;
-      latestSession.current = undefined;
       setSession(undefined);
-      setEmail(undefined);
-      setNeedsEmailVerification(false);
-      setUser(null);
-      setSessionError(undefined);
-      setSignOutUnconfirmed(false);
+      resetPrivateState(true);
       setLoading(false);
-      setAccountBoundary((value) => value + 1);
-      clearAuthenticatedImageCache();
-      authAttempt.current += 1;
-      authFlow.current = undefined;
-      deletionFlow.current = undefined;
-      exportFlow.current = undefined;
-      emailCurrentFlow.current = undefined;
-      emailVerificationFlow.current = undefined;
+      cancelCode();
       if (storageError) throw storageError;
     }
     clearLocalSession.current = clearSession;
@@ -449,10 +374,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
       clearLocalSession.current = undefined;
       releaseApiAuth();
     };
-  }, [restoreDemo]);
+  }, [cancelCode, loadProfile, publishCredentials, restoreDemo]);
 
-  const value = useMemo<SessionContextValue>(() => {
-    function requireCurrent(expected: SessionScope | null) {
+  return useMemo(() => {
+    function requireCurrent(expected: SessionScope | null = scope.current?.id === sessionId ? scope.current : null) {
       if (!expected || scope.current !== expected || signingOut.current) {
         throw new Error('Your session changed. Try again.');
       }
@@ -468,24 +393,23 @@ export function SessionProvider({ children }: PropsWithChildren) {
         return;
       }
       if (!authBaseUrl || signingOut.current || scope.current !== expected || (!expected && !sessionError)) return;
-      const previous = expected;
-      const session = latestSession.current;
+      const session = expected?.credentials;
       let opaqueToken = session?.opaqueToken;
       let marker = deleted ? undefined : session?.marker;
       signingOut.current = true;
       authAttempt.current += 1;
       try {
         await changeAuthSession(async () => {
-          if (!previous) opaqueToken = await sessionStorage.read().catch(() => undefined) ?? undefined;
-          if (!previous && opaqueToken && !deleted) marker = await lastSessionMarker().catch(() => undefined);
+          if (!expected) opaqueToken = await sessionStorage.read().catch(() => undefined) ?? undefined;
+          if (!expected && opaqueToken && !deleted) marker = await lastSessionMarker().catch(() => undefined);
           if (marker) await markSignOut(marker);
           try {
-            await clearLocalSession.current?.(previous);
+            await clearLocalSession.current?.(expected);
           } catch (error) {
             if (marker) await finishSignOut(marker).catch(() => {});
             throw error;
           }
-          if (deleted && previous) await clearPendingSignOuts(previous.accountId).catch(() => {});
+          if (deleted && expected) await clearPendingSignOuts(expected.credentials.accountId).catch(() => {});
         });
       } catch {
         setSessionError('Could not clear your saved session. Try signing out again.');
@@ -502,25 +426,29 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
     }
 
-    async function requestPrivacyCode(target: typeof deletionFlow, purpose?: 'gdpr-data-download') {
-      if (demoMode) return;
-      const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
-      const current = latestSession.current;
-      if (!current || !email) throw new Error('Your session expired. Sign in again.');
-      const path = '/self-service/login/api?refresh=true';
-      const flow = await getFlow(purpose ? `${path}&purpose=${purpose}` : path, current.opaqueToken);
-      requireCurrent(expected);
-      if (isReviewAddress(email)) {
-        if (purpose) throw new Error('Review accounts have no delivery inbox.');
-        if (flow.refresh !== true) throw new Error('Your session expired. Sign in again.');
-        target.current = { id: flow.id, email };
-        return;
+    async function requestCode(action: 'delete' | 'export' | 'email', nextEmail = '') {
+      if (action === 'email' && (isReviewAddress(email) || isReviewAddress(nextEmail))) {
+        throw new Error('Review addresses cannot be changed.');
       }
-      if (purpose && flow.refresh !== true) throw new Error('Your session expired. Sign in again.');
-      await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`,
-        { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
+      if (demoMode && action !== 'email') return;
+      const expected = requireCurrent();
+      const { flows } = expected;
+      const { opaqueToken } = expected.credentials;
+      if (!email) throw new Error('Your session expired. Sign in again.');
+      const purpose = action === 'export' ? '&purpose=gdpr-data-download' : '';
+      const flow = await getFlow('/self-service/login/api?refresh=true' + purpose, opaqueToken);
       requireCurrent(expected);
-      target.current = { id: flow.id, email: email.toLowerCase() };
+      const review = isReviewAddress(email);
+      if (review && purpose) throw new Error('Review accounts have no delivery inbox.');
+      if ((review || purpose) && flow.refresh !== true) throw new Error('Your session expired. Sign in again.');
+      const challenge = { id: flow.id, email: review ? email : email.toLowerCase() };
+      if (!review) {
+        await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`,
+          { method: 'code', identifier: challenge.email }, opaqueToken);
+        requireCurrent(expected);
+      }
+      if (action === 'email') flows.email = { ...challenge, nextEmail: nextEmail.trim().toLowerCase() };
+      else flows[action] = challenge;
     }
 
     return {
@@ -538,7 +466,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       dismissSignOutWarning: () => setSignOutUnconfirmed(false),
       demoMode,
       codeRequestCoolingDown: codeRequestRetryAt !== undefined,
-      async requestCode(nextEmail, mode: AuthMode = 'sign-in') {
+      async requestCode(nextEmail: string, mode: AuthMode = 'sign-in') {
         if (demoMode) return;
         if (codeRequestRetryAt !== undefined && codeRequestRetryAt > Date.now()) {
           throw new AuthError(429, 'Please wait before trying again.', codeRequestRetryAt);
@@ -565,12 +493,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
       },
       cancelCode,
-      async verifyCode(address, code, mode = 'sign-in') {
+      async verifyCode(address: string, code: string, mode: AuthMode = 'sign-in') {
         if (demoMode) {
           const profile = (await demoStore.load()).profile ?? { id: 'me', username: '', displayName: '' };
           await AsyncStorage.setItem(demoSessionKey, JSON.stringify(profile));
           setUser(profile);
-          setSession('demo:me');
           return;
         }
         const review = isReviewAddress(address);
@@ -584,24 +511,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
           throw new CodeVerificationError(review ? 'Restart reviewer sign-in.' : 'Request a new code.');
         }
         const isCurrent = () => attempt === authAttempt.current && scope.current === expected && !signingOut.current;
-        if (!flow.verifiedToken) {
-          const payload = review ? { method: 'password', identifier: normalized, password: code }
-            : mode === 'sign-up'
-            ? { method: 'code', traits: { email: normalized }, code }
-            : { method: 'code', identifier: normalized, code };
-          const { response, body } = await postFlow(`/self-service/${mode === 'sign-up' ? 'registration' : 'login'}?flow=${encodeURIComponent(flow.id)}`, payload);
-          if (!response.ok || typeof body.session_token !== 'string') {
-            if ([400, 404, 410, 422].includes(response.status)) {
-              if (review) throw new CodeVerificationError('Check the reviewer email and password or restart sign-in.', false, true);
-              throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.', false, true);
-            }
-            throw providerError(response, body);
-          }
-          if (!isCurrent()) throw new CodeVerificationError('Your sign-in request changed. Try again.');
-          flow.verifiedToken = body.session_token;
-        }
+        const token = await verifyFlow(flow, code, undefined, isCurrent);
         try {
-          const next = await exchangeSessionToken(flow.verifiedToken);
+          const next = await exchangeSessionToken(token);
           if (review && next.email !== normalized) throw new AuthError(403);
           await changeAuthSession(async () => {
             if (!await applySessionRef.current?.(next, isCurrent)) throw new Error('Sign-in changed.');
@@ -618,15 +530,14 @@ export function SessionProvider({ children }: PropsWithChildren) {
       },
       async acceptTerms() {
         if (demoMode) return;
-        const current = scope.current;
-        if (!sessionId || current?.id !== sessionId) throw new Error('Your session expired. Sign in again.');
-        await api.acceptTerms(sessionId);
+        const current = requireCurrent();
+        await current.accounts.acceptTerms({ termsAcceptance: { version: termsVersion } });
         requireCurrent(current);
-        setUser((profile) => profile?.id === current.accountId
+        setUser((profile) => profile?.id === current.credentials.accountId
           ? { ...profile, acceptedTermsVersion: termsVersion }
           : profile);
       },
-      async completeProfile(displayName, username, avatarId) {
+      async completeProfile(displayName: string, username: string, avatarId?: string | null) {
         const profile = {
           id: user?.id ?? 'me',
           username: username.replace(/^@/, '').toLowerCase(),
@@ -643,53 +554,44 @@ export function SessionProvider({ children }: PropsWithChildren) {
           }
           return;
         }
-        const current = scope.current;
-        if (!sessionId || current?.id !== sessionId) throw new Error('Your session expired. Sign in again.');
-        const saved = await api.updateMe(profile, sessionId);
+        const current = requireCurrent();
+        const saved = await current.accounts.saveProfile({ profileInput: { displayName, username: profile.username, avatarId } });
         requireCurrent(current);
         setUser(saved);
       },
-      async requestEmailChange(nextEmail) {
-        if (isReviewAddress(email) || isReviewAddress(nextEmail)) throw new Error('Review addresses cannot be changed.');
-        const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
-        const current = latestSession.current;
-        if (!current || !email) throw new Error('Your session expired. Sign in again.');
-        const address = nextEmail.trim().toLowerCase();
-        const flow = await getFlow('/self-service/login/api?refresh=true', current.opaqueToken);
-        await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
-        requireCurrent(expected);
-        emailCurrentFlow.current = { id: flow.id, email: email.toLowerCase(), nextEmail: address };
-      },
-      async resendEmailVerification(address) {
-        const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
-        const current = latestSession.current;
+      requestEmailChange: (address: string) => requestCode('email', address),
+      async resendEmailVerification(address: string) {
+        const expected = requireCurrent();
+        const { flows } = expected;
+        const current = expected.credentials;
         const normalized = address.trim().toLowerCase();
-        if (!current || (emailVerificationFlow.current?.email !== normalized &&
-            !(current.needsEmailVerification && current.email === normalized))) {
+        if (flows.verification?.email !== normalized &&
+            !(current.needsEmailVerification && current.email === normalized)) {
           throw new Error('Reopen Settings to check your current email address.');
         }
         const flow = await getFlow('/self-service/verification/api', current.opaqueToken);
+        requireCurrent(expected);
         await submitCodeChallenge(`/self-service/verification?flow=${encodeURIComponent(flow.id)}`,
           { method: 'code', email: normalized }, current.opaqueToken);
         requireCurrent(expected);
-        emailVerificationFlow.current = { id: flow.id, email: normalized };
+        flows.verification = { id: flow.id, email: normalized };
       },
-      async verifyEmailChange(address, code, phase) {
+      async verifyEmailChange(address: string, code: string, phase: 'current' | 'verification'): Promise<'invalid' | 'verified' | 'request-new-code'> {
         if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
-        const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
+        const expected = requireCurrent();
+        const { flows } = expected;
         const normalized = address.trim().toLowerCase();
-        const current = latestSession.current;
-        if (!current) throw new Error('Your session expired. Sign in again.');
+        const current = expected.credentials;
         if (phase === 'current') {
-          const change = emailCurrentFlow.current;
+          const change = flows.email;
           if (change?.email !== normalized) throw new CodeVerificationError('Request a new code for your current email.');
-          const token = await verifyRefreshCode(change, code, current.opaqueToken);
+          const token = await verifyFlow(change, code, current.opaqueToken);
           try {
             requireCurrent(expected);
-            if (emailCurrentFlow.current !== change) throw new CodeVerificationError('Your email change request changed. Request a new code.');
+            if (flows.email !== change) throw new CodeVerificationError('Your email change request changed. Request a new code.');
             const refreshed = await exchangeSessionToken(token);
             if (refreshed.accountId !== current.accountId) {
-              emailCurrentFlow.current = undefined;
+              flows.email = undefined;
               throw new CodeVerificationError('Use the code for the account you are signed in to.', false, true);
             }
             const activeScope = await changeAuthSession(async () => {
@@ -698,7 +600,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             });
             requireCurrent(activeScope);
             if (change.settingsAttempted && refreshed.email === change.nextEmail) {
-              emailCurrentFlow.current = undefined;
+              flows.email = undefined;
               return 'request-new-code';
             }
             const settings = await getFlow('/self-service/settings/api', refreshed.opaqueToken);
@@ -708,27 +610,24 @@ export function SessionProvider({ children }: PropsWithChildren) {
               method: 'profile', traits: { email: change.nextEmail },
             }, refreshed.opaqueToken);
             if (!result.response.ok) throw providerError(result.response, result.body);
-            requireCurrent(activeScope);
-            latestSession.current = { ...refreshed, email: change.nextEmail, needsEmailVerification: true };
-            setEmail(change.nextEmail);
-            setNeedsEmailVerification(true);
-            emailCurrentFlow.current = undefined;
+            publishCredentials(requireCurrent(activeScope), { ...refreshed, email: change.nextEmail, needsEmailVerification: true });
+            flows.email = undefined;
             const verification = result.body.continue_with?.find((item: AuthJson) =>
               item.action === 'show_verification_ui' && item.flow?.verifiable_address === change.nextEmail)?.flow;
-            emailVerificationFlow.current = typeof verification?.id === 'string'
+            flows.verification = typeof verification?.id === 'string'
               ? { id: verification.id, email: change.nextEmail } : undefined;
-            return emailVerificationFlow.current ? 'verified' : 'request-new-code';
+            return flows.verification ? 'verified' : 'request-new-code';
           } catch (cause) {
             if (cause instanceof CodeVerificationError) throw cause;
             if (cause instanceof AuthError && [401, 403].includes(cause.status)) {
-              if (emailCurrentFlow.current === change) emailCurrentFlow.current = undefined;
+              if (flows.email === change) flows.email = undefined;
               throw new CodeVerificationError('This verification session expired. Request a new code.');
             }
-            if (emailCurrentFlow.current !== change) throw new Error('Your account changed. Reopen Settings and try again.');
+            if (flows.email !== change) throw new Error('Your account changed. Reopen Settings and try again.');
             throw new CodeVerificationError('Your code was accepted. Continue when your connection is ready.', true);
           }
         }
-        const flow = emailVerificationFlow.current;
+        const flow = flows.verification;
         if (!flow || flow.email !== normalized) return 'request-new-code';
         const resumeVerification = () => new CodeVerificationError('Your code was accepted. Continue when your connection is ready.', true);
         let updated: KratosSession | undefined;
@@ -767,91 +666,96 @@ export function SessionProvider({ children }: PropsWithChildren) {
         try {
           await changeAuthSession(async () => {
             requireCurrent(expected);
-            if (emailVerificationFlow.current !== flow) throw new Error('Verification changed.');
+            if (flows.verification !== flow) throw new Error('Verification changed.');
             requireCurrent(await applySessionRef.current?.(updated) ?? null);
-            emailVerificationFlow.current = undefined;
+            flows.verification = undefined;
           });
         } catch {
           throw resumeVerification();
         }
         return 'verified';
       },
-      requestDeletionCode: () => requestPrivacyCode(deletionFlow),
-      requestExportCode: () => requestPrivacyCode(exportFlow, 'gdpr-data-download'),
-      async verifyAndRequestExport(code) {
-        const currentScope = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
-        const current = latestSession.current;
-        const flow = exportFlow.current;
-        if (!current || !email || !flow || flow.email !== email.toLowerCase()) {
+      requestDeletionCode: () => requestCode('delete'),
+      requestExportCode: () => requestCode('export'),
+      async verifyAndRequestExport(code: string): Promise<DataExportStatus> {
+        const currentScope = requireCurrent();
+        const { flows } = currentScope;
+        const current = currentScope.credentials;
+        const flow = flows.export;
+        if (!email || !flow || flow.email !== email.toLowerCase()) {
           throw new CodeVerificationError('Request a new email code.');
         }
         if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
-        const token = await verifyRefreshCode(flow, code, current.opaqueToken);
+        const token = await verifyFlow(flow, code, current.opaqueToken);
         try {
           const fresh = flow.freshSession ?? await exchangeSessionToken(token);
           requireCurrent(currentScope);
-          if (exportFlow.current !== flow || fresh.accountId !== currentScope.accountId) {
+          if (flows.export !== flow || fresh.accountId !== currentScope.credentials.accountId) {
             throw new CodeVerificationError('Use the code for the account requesting the download.', false, true);
           }
           flow.freshSession = fresh;
-          const result = await api.requestDataExport(currentScope.id, fresh.accessToken);
+          const config = createApiConfiguration({ sessionId: currentScope.id, freshToken: fresh.accessToken });
+          const result = await new DataExportsApi(config).requestDataExport();
           requireCurrent(currentScope);
-          if (exportFlow.current === flow) exportFlow.current = undefined;
+          if (flows.export === flow) flows.export = undefined;
           return result;
         } catch (cause) {
           if (cause instanceof CodeVerificationError) throw cause;
           const status = cause instanceof AuthError ? cause.status : cause instanceof ResponseError ? cause.response.status : 0;
           if (cause instanceof ResponseError && status === 429) {
-            exportFlow.current = undefined;
+            if (flows.export === flow) flows.export = undefined;
             throw cause;
           }
           if (status === 401 || status === 403) {
-            exportFlow.current = undefined;
+            if (flows.export === flow) flows.export = undefined;
             throw new CodeVerificationError('This verification session expired. Request a new code.');
           }
           throw new CodeVerificationError('Couldn’t confirm the request. Try again when you’re connected.', true);
         }
       },
-      async verifyAndDelete(code) {
+      async verifyAndDelete(code: string) {
         if (!user) throw new Error('Your session expired. Sign in again.');
         let deletedScope = scope.current;
         if (!demoMode) {
-          const currentSession = latestSession.current;
-          const currentScope = scope.current;
-          const flow = deletionFlow.current;
-          if (!email || !sessionId || !currentSession || !currentScope || currentScope.id !== sessionId) {
-            throw new Error('Your session expired. Sign in again.');
-          }
+          const currentScope = requireCurrent();
+          const { flows } = currentScope;
+          const flow = flows.delete;
+          if (!email) throw new Error('Your session expired. Sign in again.');
           if (!flow || flow.email !== email.toLowerCase()) throw new CodeVerificationError(isReviewAddress(email) ? 'Restart verification.' : 'Request a new deletion code.');
           if (isReviewAddress(email)) {
             if (!validReviewPassword(code)) throw new Error('Enter the reviewer password.');
           } else if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
-          const token = await verifyRefreshCode(flow, code, currentSession.opaqueToken);
-          try {
+          const checkDeletion = () => {
             requireCurrent(currentScope);
-            if (deletionFlow.current !== flow) throw new CodeVerificationError('Your deletion request changed. Request a new code.');
+            if (flows.delete !== flow) throw new CodeVerificationError('Your deletion request changed. Request a new code.');
+          };
+          const token = await verifyFlow(flow, code, currentScope.credentials.opaqueToken);
+          try {
+            checkDeletion();
             const fresh = flow.freshSession && flow.freshSession.expiresAt > Date.now() / 1000
               ? flow.freshSession : await exchangeSessionToken(token);
-            if (fresh.accountId !== user.id || currentScope.accountId !== user.id) {
-              deletionFlow.current = undefined;
+            checkDeletion();
+            if (fresh.accountId !== user.id || currentScope.credentials.accountId !== user.id) {
+              flows.delete = undefined;
               throw new CodeVerificationError('Use the code for the account you want to delete.', false, true);
             }
             flow.freshSession = fresh;
-            await clearPendingBallots(currentScope.accountId);
-            requireCurrent(currentScope);
-            await api.deleteAccount(currentScope.id, fresh.accessToken);
+            await clearPendingBallots(currentScope.credentials.accountId);
+            checkDeletion();
+            const config = createApiConfiguration({ sessionId: currentScope.id, freshToken: fresh.accessToken });
+            await new AccountsApi(config).deleteAccount();
           } catch (cause) {
             if (cause instanceof CodeVerificationError) throw cause;
-            if (deletionFlow.current !== flow) throw new Error('Your account changed. Reopen Settings and try again.');
+            if (flows.delete !== flow) throw new Error('Your account changed. Reopen Settings and try again.');
             if ((cause instanceof AuthError || cause instanceof ResponseError) &&
                 [401, 403].includes(cause instanceof AuthError ? cause.status : cause.response.status)) {
-              deletionFlow.current = undefined;
+              flows.delete = undefined;
               throw new CodeVerificationError(isReviewAddress(email) ? 'Restart verification.' : 'This verification session expired. Request a new code.');
             }
             throw new CodeVerificationError('Couldn’t confirm account deletion. Try again when you’re connected.', true);
           }
           deletedScope = currentScope;
-          deletionFlow.current = undefined;
+          flows.delete = undefined;
         }
         try {
           await Promise.all([
@@ -889,21 +793,16 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
         setLoading(true);
         setSessionError(undefined);
-        try {
-          const profile = await profileForSession(current.id, current.accountId);
-          if (scope.current === current) setUser(profile);
-        } catch {
-          if (scope.current === current) setSessionError('Could not load your profile.');
-        } finally {
-          if (scope.current === current) setLoading(false);
-        }
+        await loadProfile(current);
       },
       signOut: () => signOut(scope.current?.id === sessionId ? scope.current : null),
     };
   }, [accountBoundary, cancelCode, codeRequestRetryAt, email, needsEmailVerification, loading, providerSessionId,
-    restoreDemo, sessionAccountId, sessionError, sessionId, signOutUnconfirmed, user]);
+    loadProfile, publishCredentials, restoreDemo, sessionAccountId, sessionError, sessionId, signOutUnconfirmed, user]);
+}
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+export function SessionProvider({ children }: PropsWithChildren) {
+  return <SessionContext.Provider value={useSessionState()}>{children}</SessionContext.Provider>;
 }
 
 export function useSession() {

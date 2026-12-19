@@ -3,7 +3,8 @@ import Constants from 'expo-constants';
 import { fetch as expoFetch } from 'expo/fetch';
 import { isReviewAddress } from '@/store-review';
 import { requestDeadlines } from '@/client-policy';
-import { api } from '@/api';
+import { AccountsApi } from '@howuliking/api-client';
+import { signOutConfiguration } from '@/api';
 import { unregisterPushDevice } from '@/push';
 import { beginDiagnostic } from '@/diagnostic-events';
 import { signOutMarker } from './pending-sign-out';
@@ -181,7 +182,7 @@ export async function revokeSignedOutSession(opaqueToken: string | undefined, se
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), requestDeadlines.signOutStepMs);
       try {
-        await api.revokeSession(accessToken, controller.signal);
+        await new AccountsApi(signOutConfiguration(accessToken)).revokeCurrentSession({ signal: controller.signal });
         apiRevoked = true;
       } finally {
         clearTimeout(timer);

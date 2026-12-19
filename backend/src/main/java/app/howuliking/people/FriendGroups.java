@@ -29,11 +29,13 @@ class FriendGroups {
         this.replay = replay;
     }
 
-    private static final String GROUP_VIEW = """
-            select g.id, g.name, array(
-                select m.user_id from friend_group_members m
-                join accounts a on a.id=m.user_id and a.deleted_at is null and a.suspended_at is null
-                where m.group_id = g.id and a.store_review_group is not distinct from viewer.store_review_group
+    static final String VISIBLE_MEMBERS = """
+            from friend_group_members m
+            join accounts a on a.id=m.user_id and a.deleted_at is null and a.suspended_at is null
+            where m.group_id=g.id and a.store_review_group is not distinct from viewer.store_review_group
+            """;
+
+    private static final String GROUP_VIEW = "select g.id, g.name, array(select m.user_id " + VISIBLE_MEMBERS + """
                 order by m.created_at, m.user_id
             ) as members
             from friend_groups g join accounts viewer on viewer.id=g.owner_id

@@ -32,6 +32,11 @@ jest.doMock("@howuliking/api-client", () => {
       if (fixture.roundError) throw fixture.roundError;
       return fixture.round;
     }
+    async sendRoundInvites(input) {
+      fixture.invites.push(input);
+      if (fixture.invites.length === 1) throw new Error('Response lost');
+      return { addedCount: 1 };
+    }
     async sendRoundReminder() {
       fixture.reminderCalls++;
       if (fixture.reminderError) throw fixture.reminderError;
@@ -48,21 +53,26 @@ jest.doMock("@howuliking/api-client", () => {
         return { scores: input.ballotInput.scores, submittedAt: new Date('2026-12-03T19:00:00Z'),
           summary: { invitedCount: 2, votedCount: 1, average: null, questions: [] } };
       }
-      getRoundResultsRaw(_input, { signal }) {
+      getRoundResultsRaw(input, { signal }) {
         fixture.resultsSignal = signal;
         fixture.resultReads++;
+        if (fixture.results) return fixture.results(input);
         if (fixture.resultError) return Promise.reject(fixture.resultError);
         return new Promise(() => {});
       }
     }
   return { ResponseError, RoundsApi, VotingApi };
 });
-jest.doMock("@/api", () => ({ api: {}, createApiConfiguration: () => ({}), isApiSessionCurrent: () => true, newIdempotencyKey: () => "key" }));
+jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}), isApiSessionCurrent: () => true, newIdempotencyKey: () => "key" }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: error => error.response?.status, describeApiError: (error, message) => error.problem ?? ({ message }) }));
 jest.doMock("@/auth-return", () => ({ roundNotificationParams: () => ({}), roundReturnPath: id => `/r/${id}` }));
 jest.doMock("@/features/rounds/detail/round-photo", () => ({ RoundPhoto: props => { fixture.photo = props; return null; } }));
 jest.doMock("@/demo-photos", () => ({ demoRoundPhoto: () => 1 }));
-jest.doMock("@/features/rounds/pending-invites", () => ({ pendingInvites: () => ({ discard: async () => {} }) }));
+jest.doMock("@/features/rounds/pending-invites", () => ({ invitations: {
+  discard: async () => {}, read: async () => undefined,
+  begin: async (_, __, create) => { fixture.attempts++; return create(); },
+  finish: async (_, __, key) => { fixture.finished = key; },
+} }));
 jest.doMock("@/features/voting/pending-ballot", () => ({ readPendingBallot: async () => {
       if (fixture.storageFailed) throw new Error('Storage unavailable');
       return fixture.pending;
@@ -78,15 +88,16 @@ jest.doMock("@/state", () => {
   const { useSyncExternalStore } = require("react");
   const { submitDemoBallot } = require("../src/demo-data.ts");
   const empty = () => undefined, unsubscribe = () => () => {};
-  function useData() {
+  function useDemoRounds() {
       const store = fixture.demoStore;
       const saved = useSyncExternalStore(store?.subscribe ?? unsubscribe, store?.getSnapshot ?? empty);
-      return { demoRounds: saved?.rounds ?? fixture.demoRounds, voteInDemoRound: (id, scores) =>
-        store.update(data => ({ ...data, rounds: data.rounds.map(entry =>
-          entry.round.id === id ? submitDemoBallot(entry, scores) : entry) })) };
+      return saved?.rounds ?? fixture.demoRounds;
     }
+  const voteInDemoRound = (id, scores) =>
+        fixture.demoStore.update(data => ({ ...data, rounds: data.rounds.map(entry =>
+          entry.round.id === id ? submitDemoBallot(entry, scores) : entry) }));
   return { useSession: () => ({ user: { id: 'voter', username: 'test' }, sessionId: 'session',
-      demoMode: fixture.demoMode, signOut: fixture.signOut }), useData };
+      demoMode: fixture.demoMode, signOut: fixture.signOut }), useDemoRounds, voteInDemoRound };
 });
 jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), radius: {}, spacing: {}, typography: {}, useColors: () => ({}) }));
 jest.doMock("@/media", () => ({ AuthenticatedImage: () => null }));
@@ -97,14 +108,23 @@ jest.doMock("@/features/voting/round-ratings", () => ({ RatingScoreboard: () => 
 jest.doMock("@/features/voting/all-votes-sticker", () => ({ AllVotesSticker: () => null }));
 jest.doMock("@/features/rounds/round-unavailable", () => ({ RoundUnavailable: () => { fixture.unavailable = true; return null; } }));
 jest.doMock("@/features/moderation/safety-report-dialog", () => ({ SafetyReportDialog: props => { fixture.report = props; return null; } }));
-jest.doMock("@/features/rounds/recipient-picker", () => ({ AudienceCount: () => null, RecipientPicker: () => null, useAudience: () => ({}) }));
+jest.doMock("@/features/rounds/recipient-picker", () => ({
+  AudienceCount: props => { fixture.toggle = props.onToggle; return null; },
+  RecipientPicker: props => { fixture.picker = props; return null; },
+  useAudience: ({ friendIds }) => {
+    fixture.previews++;
+    return { state: 'verified', audience: friendIds.map(id => ({ id })) };
+  }, }));
 jest.doMock("@/design-system/ui", () => {
   const container = ({children}) => children;
   const empty = () => null;
   return {
     GalleryIcon: () => null,
     maxScore: 5,
-    Dialog: ({children}) => children,
+    Dialog: ({children, title, onClose}) => {
+      if (title === 'Invite more friends') fixture.cancelInvite = onClose;
+      return children;
+    },
     useFooterLayout: () => ({ scrollFooter: false }), LoadingState: () => null, Screen: container, ScrollScreen: container, KeyboardLayout: container, ActionFooter: container, Divider: empty, IconButton: empty, FieldError: empty, Header: empty, ScreenHeader: empty, ScreenToolbar: ({actions}) => actions, OptionsButton: props => { fixture.buttons.set(props.label, props); return null; }, ErrorState: props => { fixture.errorState = props; return null; }, Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice: ({message, action}) => { if (message) fixture.notices.set(message, action); return null; } };
 });
 
@@ -119,8 +139,9 @@ function prepareRemoteBallot(overrides = {}) {
       closesAt: new Date('2030-01-01'), host: { displayName: 'Host' }, questions: [{ id: 'question', label: 'How is it?' }],
     },
     dimensions: undefined, photo: undefined, demoMode: false, demoStore: undefined, storageFailed: false, pending: undefined, reads: 0, writes: 0, submissions: [], announcements: [],
-    resultReads: 0, resultError: new Error('Temporary outage'), submitError: undefined, roundError: undefined,
+    resultReads: 0, results: undefined, resultError: new Error('Temporary outage'), submitError: undefined, roundError: undefined,
     navigation: [], signOut: async () => {},
+    invites: [], previews: 0, attempts: 0, finished: undefined,
     reminderCalls: 0, reminderError: undefined, reminderResult: undefined,
     summary: undefined, unavailable: false, buttons: new Map(), notices: new Map(),
     analytics: { begin: () => () => {}, record: () => {}, currentGrant: () => undefined },
@@ -548,4 +569,65 @@ test('a lost reminder response is confirmed only when the latest host round has 
       assert.equal(fixture.notices.has('2 friends were reminded.'), latestCount === 2);
     } finally { await app.close(); }
   }
+});
+
+
+test('a 304 renews access to the saved zero and a subsequent denial stops polling', async () => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] });
+  const { ResponseError } = require('@howuliking/api-client');
+  const results = jest.fn()
+    .mockResolvedValueOnce({
+      raw: { headers: new Headers({ ETag: 'revision-one' }) },
+      value: async () => ({ role: 'VOTER', status: 'OPEN', ownBallotDetails: {
+        scores: [{ questionId: 'question', score: 0 }], submittedAt: new Date(),
+      } }),
+    })
+    .mockRejectedValueOnce(Object.assign(new ResponseError(), { response: { status: 304 } }))
+    .mockRejectedValueOnce(Object.assign(new ResponseError(), { response: { status: 403 } }));
+  prepareRemoteBallot({ results });
+  fixture.round.voted = true;
+  const screen = await mountProvider(RoundScreen, () => undefined);
+  try {
+    assert.equal(fixture.summary.ownBallot.scores[0].score, 0);
+    await act(async () => jest.advanceTimersByTime(15_000));
+    assert.equal(results.mock.calls[1][0].ifNoneMatch, 'revision-one');
+    assert.equal(fixture.unavailable, false);
+    await act(async () => jest.advanceTimersByTime(15_000));
+    assert.equal(results.mock.calls[2][0].ifNoneMatch, 'revision-one');
+    assert.equal(fixture.unavailable, true);
+    assert.equal(fixture.resultsSignal.aborted, true);
+    await act(async () => jest.advanceTimersByTime(60_000));
+    assert.equal(fixture.resultReads, 3);
+    assert.equal(fixture.reads, 1);
+  } finally { await screen.close(); jest.useRealTimers(); }
+});
+
+test('host previews only while inviting, keeps selection on cancel and retries the original delivery', async () => {
+  prepareRemoteBallot();
+  fixture.round.role = 'HOST';
+  const app = await mountProvider(RoundScreen, () => undefined);
+  const press = label => act(async () => fixture.buttons.get(label).onPress());
+  try {
+    assert.equal(fixture.previews, 0);
+    await press('Round options');
+    await press('Invite more friends');
+    await act(async () => fixture.picker.setFriendIds(['friend']));
+    await act(async () => fixture.cancelInvite());
+    const previews = fixture.previews;
+    await press('Round options');
+    assert.equal(fixture.previews, previews);
+    await press('Invite more friends');
+    assert.deepEqual(fixture.picker.friendIds, ['friend']);
+    await act(async () => fixture.toggle());
+    await press('Send invites');
+    assert.equal(fixture.finished, undefined);
+    await press('Check delivery');
+    assert.equal(fixture.attempts, 1);
+    assert.equal(fixture.invites.length, 2);
+    assert.deepEqual(fixture.invites[0], {
+      id: fixture.round.id, idempotencyKey: 'key', recipientSelection: { friendIds: ['friend'], groupIds: [] },
+    });
+    assert.deepEqual(fixture.invites[1], fixture.invites[0]);
+    assert.equal(fixture.finished, 'key');
+  } finally { await app.close(); }
 });

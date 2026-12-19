@@ -1,6 +1,7 @@
 package app.howuliking.templates;
 
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -75,6 +76,27 @@ class TemplateStorageRewriteTest {
         var copy = tx.execute(status -> service.copy(viewer,token,null));
         assertThat(copy.questions()).isEqualTo(edited.questions());
         assertThatThrownBy(() -> patch(viewer,token,false,true,false,null)).isInstanceOf(ApiFailure.class);
+    }
+
+    @Test void editingTagsPreservesOrderAndOnlyAllowsRetiredTagsAlreadyOnTheTemplate() {
+        var owner = account();
+        String retired = UUID.randomUUID().toString();
+        db.update("insert into template_tags(id,label,group_name) values (?, 'Retired', 'Fixture')", retired);
+        var draft = service.create(owner, tagged("games", retired, "gym"), null);
+        assertThat(draft.tagIds()).containsExactly("games", retired, "gym");
+        db.update("update template_tags set active=false where id=?", retired);
+        var edited = service.update(owner, draft.id(), tagged(retired, "friends"), draft.editRevision());
+        assertThat(edited.tagIds()).containsExactly(retired, "friends");
+        var cleared = service.update(owner, draft.id(), tagged(), edited.editRevision());
+        assertThat(cleared.tagIds()).isEmpty();
+        assertThatThrownBy(() -> service.update(owner, draft.id(), tagged("games", retired), cleared.editRevision()))
+                .isInstanceOfSatisfying(ApiFailure.class, error -> assertThat(error.code()).isEqualTo("INVALID_TAG"));
+        assertThat(service.get(owner, draft.id()).tagIds()).isEmpty();
+    }
+
+    private TemplateRequest tagged(String... tags) {
+        return new TemplateRequest("Show", "Test description", List.of("First"),
+                new LinkedHashSet<>(List.of(tags)), null, null);
     }
 
     @Test void independentActionsAndConcurrentWritesKeepReceiptsAndCountersConsistent() throws Exception {

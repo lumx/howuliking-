@@ -10,12 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-class DataExportsController implements DataExportsApi {
-    private final DataExports exports;
-
-    DataExportsController(DataExports exports) {
-        this.exports = exports;
-    }
+record DataExportsController(DataExports exports) implements DataExportsApi {
 
     @Override
     public ResponseEntity<DataExportStatus> getDataExport() {

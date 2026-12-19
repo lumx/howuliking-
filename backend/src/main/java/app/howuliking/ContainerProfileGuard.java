@@ -1,5 +1,6 @@
 package app.howuliking;
 
+import app.howuliking.media.ModerationMode;
 import java.util.Properties;
 import org.postgresql.Driver;
 import org.springframework.boot.EnvironmentPostProcessor;
@@ -16,18 +17,7 @@ public class ContainerProfileGuard implements EnvironmentPostProcessor {
                 !environment.matchesProfiles("(dev & !prod & !local) | (prod & !dev & !local)")) {
             throw new IllegalStateException("Set SPRING_PROFILES_ACTIVE to dev or prod for the backend container.");
         }
-        if (environment.getProperty("rating.moderation.pre-publish", Boolean.class, false)
-                && (environment.getProperty("rating.moderation.async", Boolean.class, false)
-                || environment.getProperty("rating.moderation.observe-only", Boolean.class, false)
-                || environment.getProperty("rating.moderation-enforcement.enabled", Boolean.class, false)
-                || environment.getProperty("rating.moderation-shadow.enabled", Boolean.class, false))) {
-            throw new IllegalStateException("Pre-publication checks require exclusive ownership of upload moderation.");
-        }
-        if (environment.getProperty("rating.moderation.observe-only", Boolean.class, false)
-                && (environment.getProperty("rating.moderation.auto-remove", Boolean.class, false)
-                || environment.getProperty("rating.moderation.hold-exhausted", Boolean.class, false))) {
-            throw new IllegalStateException("Observation-only moderation cannot remove flagged items or hold incomplete checks.");
-        }
+        ModerationMode.from(environment);
         if (environment.matchesProfiles("prod | (deployed & !workstation-synthetic)")) {
             requireVerifiedDatabase(environment.getProperty("spring.datasource.url"));
             String override = environment.getProperty("spring.datasource.hikari.jdbc-url");

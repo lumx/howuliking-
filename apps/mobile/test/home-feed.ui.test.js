@@ -31,7 +31,7 @@ jest.doMock("@howuliking/api-client", () => {
 });
 jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.response?.status === 403 ? 403 : undefined, describeApiError: (...args) => fixture.describe(...args) }));
-jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session", demoMode: Boolean(fixture.demoRounds) }), useData: () => ({ demoRounds: fixture.demoRounds, hideDemoRound: fixture.hideDemoRound }) }));
+jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session", demoMode: Boolean(fixture.demoRounds) }), useDemoRounds: () => fixture.demoRounds, hideDemoRound: (...args) => fixture.hideDemoRound(...args) }));
 jest.doMock("@/round-upload", () => ({ useRoundUpload: () => ({}) }));
 const { useHomeFeed } = require('../src/use-home-feed.ts');
 const { ResponseError } = require('@howuliking/api-client');

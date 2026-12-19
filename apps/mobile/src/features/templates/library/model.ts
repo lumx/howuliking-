@@ -1,6 +1,5 @@
-import { TemplatesApi } from '@howuliking/api-client';
 import { type QuestionDraft } from '@/features/rounds/question-draft';
-import { apiBaseUrl, createApiConfiguration, type Template } from '@/api';
+import { apiBaseUrl, type Template } from '@/api';
 
 export class TemplateBackupError extends Error {}
 export const retryAfterBackup = 'Your template hasn’t been saved. Try saving again.';
@@ -51,10 +50,6 @@ export function deletionMessage(items: TemplateRow[]) {
       : 'Only the phone copy of each synced template will be removed. Private online copies will stay in My templates.'),
     'Existing rounds keep their questions.',
   ].filter(Boolean).join('\n\n');
-}
-
-export function templateClient(sessionId?: string) {
-  return new TemplatesApi(createApiConfiguration({ sessionId }));
 }
 
 export function shareUrl(shareId: string) {

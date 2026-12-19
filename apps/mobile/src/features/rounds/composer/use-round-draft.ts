@@ -16,6 +16,8 @@ export function useRoundDraft(accountId: string) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
+  // Photo selection and publishing can both start before the next render.
+  const operationRef = useRef<'photo' | 'publishing' | 'sent'>(undefined);
   const currentDraft = useRef<RoundDraft>(undefined);
 
   const getCurrentDraft = useCallback(() => currentDraft.current, []);
@@ -63,7 +65,7 @@ export function useRoundDraft(accountId: string) {
   }
 
   return {
-    draft, getCurrentDraft, loadFailed, retryLoad, saveFailed, setSaveFailed, retrySave,
+    draft, operationRef, getCurrentDraft, loadFailed, retryLoad, saveFailed, setSaveFailed, retrySave,
     saveEdits, commitDraft,
   };
 }

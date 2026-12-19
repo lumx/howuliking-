@@ -1,6 +1,6 @@
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { PosterHalftone, Sticker, type StickerKind } from '@/design-system/art';
-import { GalleryIcon, TopicIcon } from '@/design-system/ui';
+import { TopicIcon } from '@/design-system/ui';
 import { radius, spacing, templateColors, typography, useColors } from '@/design-system/tokens';
 
 const topicArt = new Map<string, StickerKind>([
@@ -38,8 +38,8 @@ export function TemplateThumbnail({ template, size = 32, backingColor }: {
   </View>;
 }
 
-export function TemplateCover({ template, title, count, onPreview }: {
-  template: TemplateIdentity; title: string; count: number; onPreview?: () => void;
+export function TemplateCover({ template, title, count }: {
+  template: TemplateIdentity; title: string; count: number;
 }) {
   const colors = useColors();
   const { width, fontScale } = useWindowDimensions();
@@ -51,26 +51,20 @@ export function TemplateCover({ template, title, count, onPreview }: {
     : kind === 'pizza' || kind === 'brunch-sticker' ? '#FFC582'
     : kind === 'outdoors-sticker' ? colors.mint : kind === 'dice' ? '#C9C8FF' : colors.lavender;
   const detail = `${count} ${count === 1 ? 'question' : 'questions'}`;
-  const content = <>
+  return <View style={[styles.cover, { backgroundColor }]}>
     <PosterHalftone />
     <View style={[styles.coverContent, compact && styles.compactCover]}>
       <View style={[styles.coverCopy, !compact && styles.wideCopy]}>
         <Text style={styles.coverTitle}>{title}</Text>
         <View style={styles.coverMeta}>
-          <Text style={styles.coverDetail}>{detail}{onPreview ? ' · Preview' : ''}</Text>
-          {onPreview && <GalleryIcon name="chevron-forward" size={14} color={posterInk} />}
+          <Text style={styles.coverDetail}>{detail}</Text>
         </View>
       </View>
       <View style={compact && styles.compactArt}>
         <TemplateThumbnail template={template} size={size} />
       </View>
     </View>
-  </>;
-  const coverStyle = [styles.cover, { backgroundColor }];
-  return onPreview
-    ? <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${detail}, Preview`} onPress={onPreview}
-        style={({ pressed }) => [...coverStyle, pressed && styles.pressed]}>{content}</Pressable>
-    : <View style={coverStyle}>{content}</View>;
+  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -88,5 +82,4 @@ const styles = StyleSheet.create({
   coverTitle: { ...typography.heading, color: posterInk, fontWeight: '800' },
   coverDetail: { ...typography.caption, color: posterInk, flexShrink: 1 },
   coverMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  pressed: { opacity: 0.75 },
 });

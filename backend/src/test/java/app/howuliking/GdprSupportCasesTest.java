@@ -33,6 +33,23 @@ class GdprSupportCasesTest extends JdbcServiceFixture {
     }
 
     @Test
+    void deadlineCursorKeepsCasesWithTheSameDueDateInOrder() {
+        var received = cases.today().minusMonths(2);
+        for (int i = 26; i > 0; i--) {
+            cases.create(new UUID(0, i), ACCESS, FULL, EMAIL, "PAGE-" + i, received, null, null, operator);
+        }
+        var overdue = GdprSupportCases.Bucket.OVERDUE;
+        var first = cases.list(null, null, false, null, overdue, null);
+        assertThat(first.items()).hasSize(25);
+        var cursor = PageAnchor.parse(first.nextCursor());
+        assertThat(cursor.time().toLocalDate()).isEqualTo(received.plusMonths(1));
+        assertThat(cursor.id()).isEqualTo(new UUID(0, 25));
+        var last = cases.list(null, null, false, cursor, overdue, null);
+        assertThat(last.items()).extracting(GdprSupportCases.CaseItem::id).containsExactly(new UUID(0, 26));
+        assertThat(last.nextCursor()).isNull();
+    }
+
+    @Test
     void manualIntakeKeepsOriginalDeadlineAndAuditsTheResponse() {
         var id = UUID.randomUUID();
         var today = cases.today();
@@ -62,8 +79,8 @@ class GdprSupportCasesTest extends JdbcServiceFixture {
         assertThat(result.resolution().disposition()).isEqualTo(FULFILLED);
         assertThat(result.resolution().recorded().operator()).isEqualTo(operator);
         assertThat(result.overdue(today)).isTrue();
-        assertThat(cases.list(id, null, false, null).items()).isEmpty();
-        assertThat(cases.list(id, null, true, null).items()).extracting(GdprSupportCases.CaseItem::id).containsExactly(id);
+        assertThat(cases.list(id, null, false, null, GdprSupportCases.Bucket.OPEN, null).items()).isEmpty();
+        assertThat(cases.list(id, null, true, null, GdprSupportCases.Bucket.OPEN, null).items()).extracting(GdprSupportCases.CaseItem::id).containsExactly(id);
     }
 
     @Test
@@ -103,7 +120,7 @@ class GdprSupportCasesTest extends JdbcServiceFixture {
         jdbc.sql("delete from data_export_objects where id=:object").param("object", object).update();
         jdbc.sql("delete from data_exports where id=:export").param("export", export).update();
         cases.close(id, SECURITY_RESOLVED, today, operator);
-        assertThat(cases.list(export, null, true, null).items()).extracting(GdprSupportCases.CaseItem::id).containsExactly(id);
+        assertThat(cases.list(export, null, true, null, GdprSupportCases.Bucket.OPEN, null).items()).extracting(GdprSupportCases.CaseItem::id).containsExactly(id);
     }
 
     @Test
@@ -154,7 +171,7 @@ class GdprSupportCasesTest extends JdbcServiceFixture {
         jdbc.sql("insert into account_deletions (account_id, completed_at) values (:account, :completedAt)")
                 .param("account", owner).param("completedAt", OffsetDateTime.now()).update();
         cases.close(id, FULFILLED, today, operator);
-        assertThat(cases.list(null, owner, true, null).items()).extracting(GdprSupportCases.CaseItem::id).containsExactly(id);
+        assertThat(cases.list(null, owner, true, null, GdprSupportCases.Bucket.OPEN, null).items()).extracting(GdprSupportCases.CaseItem::id).containsExactly(id);
     }
 
     private UUID account() {

@@ -101,9 +101,9 @@ class DataExportArchive {
                 select created_at from blocks where blocker_id=:owner order by created_at, blocked_id
                 """));
         sections.put("Your templates", rows(owner, """
-                select t.id, t.name, t.description, t.visibility, t.created_at, q.position, q.prompt
-                from templates t left join template_questions q on q.template_id=t.id
-                where t.owner_id=:owner order by t.created_at, t.id, q.position
+                select t.id, t.name, t.description, t.visibility, t.created_at, (q.ordinality-1)::integer as position, q.prompt
+                from templates t left join lateral unnest(t.prompts) with ordinality q(prompt,ordinality) on true
+                where t.owner_id=:owner order by t.created_at, t.id, q.ordinality
                 """));
         sections.put("Template interactions", rows(owner, """
                 select template_id, saved, stars, favourite from template_interactions

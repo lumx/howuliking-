@@ -1,11 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Text, View } from 'react-native';
 import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/design-system/ui';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { GalleryBack, IdentityPoster } from '@/design-system/art';
 import { exitScreen } from '@/features/navigation/done-button';
-import { api, isApiSessionCurrent, type Person } from '@/api';
+import { PeopleApi } from '@howuliking/api-client';
+import { createApiConfiguration, isApiSessionCurrent, type Person } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { themedStyles, spacing, typography, useColors } from '@/design-system/tokens';
 import { demoPeople } from '@/demo-data';
@@ -48,6 +49,7 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
+  const client = useMemo(() => new PeopleApi(createApiConfiguration({ sessionId })), [sessionId]);
   const [invitation, setInvitation] = useState<{ sender: Person; accepted: boolean }>();
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
@@ -79,7 +81,7 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
         await pendingAcceptance?.catch(() => undefined);
         if (!current()) return;
         try {
-          const next = await api.getFriendLink(token, sessionId, controller.signal);
+          const next = await client.getFriendLink({ token }, { signal: controller.signal });
           if (current()) setInvitation({ sender: next, accepted: next.accepted ?? acceptedHere.current });
         } catch (cause) {
           const failure = await describeApiError(cause, '');
@@ -102,7 +104,7 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
       listener.remove();
       setInvitation(undefined);
     };
-  }, [token, sessionId, demoMode, router]));
+  }, [client, token, sessionId, demoMode, router]));
 
   const sender = invitation?.sender;
 
@@ -119,7 +121,7 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
     setWorking(true);
     setError(undefined);
     try {
-      acceptance.current = api.acceptFriendLink(token, sessionId);
+      acceptance.current = client.acceptFriendLink({ token });
       const creator = await acceptance.current;
       if (isApiSessionCurrent(sessionId)) acceptedHere.current = true;
       if (current()) setInvitation({ sender: creator, accepted: true });

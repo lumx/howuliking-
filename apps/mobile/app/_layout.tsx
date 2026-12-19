@@ -17,7 +17,7 @@ import { foregroundPush } from '@/foreground-notifications';
 import { playHaptic } from '@/haptics';
 import { celebrateRound, localRoundCelebrations } from '@/local-round-celebrations';
 import { confirmRoundCompletion } from '@/features/voting/round-celebration';
-import { DataProvider, SessionProvider, useSession } from '@/state';
+import { SessionProvider, useSession } from '@/state';
 import { restoreCrashReporting } from '@/crash-reporting';
 import { cleanInterruptedDataExports } from '@/data-export-cache';
 import { ProductAnalyticsProvider } from '@/product-analytics';
@@ -177,17 +177,15 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
     <>
       <PushNavigation onTap={onTap} />
       <ForegroundPush />
-      <DataProvider key={accountBoundary}>
-        <ProductAnalyticsProvider tap={taps[0]} consumed={consumed}>
-          <RoundUploadProvider>
-            <ActivityReadProvider>
-              <StatusBar style={dark ? 'light' : 'dark'} />
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
-              {showTerms ? <TermsConsent global onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
-            </ActivityReadProvider>
-          </RoundUploadProvider>
-        </ProductAnalyticsProvider>
-      </DataProvider>
+      <ProductAnalyticsProvider key={accountBoundary} tap={taps[0]} consumed={consumed}>
+        <RoundUploadProvider>
+          <ActivityReadProvider>
+            <StatusBar style={dark ? 'light' : 'dark'} />
+            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
+            {showTerms ? <TermsConsent global onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+          </ActivityReadProvider>
+        </RoundUploadProvider>
+      </ProductAnalyticsProvider>
       {signOutUnconfirmed && <AppDialog title={sessionId ? "Previous sign-out incomplete" : "Signed out on this device"}
         message={signOutRetryInMemory
           ? "Your previous session may still be active. This device couldn’t save the retry. Sign in again with the same account before closing the app, or contact support."

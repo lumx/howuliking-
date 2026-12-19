@@ -63,6 +63,9 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
         UUID group = jdbc.sql("insert into friend_groups(owner_id,name) values (:owner,'Work') returning id")
                 .param("owner", owner).query(UUID.class).single();
+        http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString()).param("membersOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.group.name").value("Work"))
+                .andExpect(jsonPath("$.group.memberCount").value(0)).andExpect(jsonPath("$.items").isEmpty());
         jdbc.sql("insert into friend_group_members(group_id,user_id) values(:group,:member)")
                 .param("group", group).param("member", member).update();
         UUID addition = friends.stream().filter(id -> !id.equals(member)).findFirst().orElseThrow();
@@ -73,12 +76,16 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
         http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString()).param("q", "fixture10000"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].groupMember").value(true));
         var roster = get("/v1/friends/page").param("groupId", group.toString()).param("membersOnly", "true");
-        http.perform(roster.with(as(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
+        http.perform(roster.with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.group.id").value(group.toString()))
+                .andExpect(jsonPath("$.group.memberCount").value(2))
+                .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[1].id").value(member.toString())).andExpect(jsonPath("$.nextCursor").doesNotExist());
         jdbc.sql("insert into friendships(user_id,friend_id) values (:owner,:member)")
                 .param("owner", other).param("member", member).update();
         http.perform(get("/v1/friends/page").with(as(other)).param("groupId", group.toString()).param("membersOnly", "true"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.group").doesNotExist());
         var moreMembers = friends.stream().filter(id -> !id.equals(member) && !id.equals(addition)).limit(20).toList();
         performJson(patch("/v2/groups/{id}", group).with(as(owner)), Map.of("delta", Map.of("name", "Work", "add", moreMembers, "remove", List.of())))
                 .andExpect(status().isNoContent());
@@ -86,7 +93,7 @@ class PeopleAndGroupsApiTest extends AppFlowFixture {
                 .param("membersOnly", "true")).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
         http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString())
                 .param("membersOnly", "true").param("cursor", field(firstMembers, "nextCursor")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.group").doesNotExist()).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[1].id").value(member.toString())).andExpect(jsonPath("$.nextCursor").doesNotExist());
         for (String path : List.of("/v1/blocks/page", "/v1/friend-requests/page"))
             http.perform(get(path).with(as(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());

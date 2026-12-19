@@ -1,6 +1,7 @@
 package app.howuliking.media;
 
 import java.util.UUID;
+import app.howuliking.AfterCommit;
 import app.howuliking.BetaTelemetry;
 import app.howuliking.activity.ActivityWriter;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -11,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -143,24 +143,12 @@ class ReviewWorker {
         if (state.equals("REMOVED")) {
             activity.add(owner.get().owner(), "MODERATION_DECISION", job.id());
         }
-        afterCommit(() -> {
+        AfterCommit.register(() -> {
             if (state.equals("REMOVED")) {
                 meters.timer("rating.moderation.publication.to.takedown")
                         .record(java.time.Duration.ofMillis((long) (owner.get().seconds() * 1000)));
             }
             meters.counter("rating.moderation.reviews", "outcome", state).increment();
-        });
-    }
-
-    private static void afterCommit(Runnable record) {
-        // An exception in evaluation retries outside the completion transaction.
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            record.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() { record.run(); }
         });
     }
 
@@ -173,8 +161,11 @@ class ReviewWorker {
                     due_at=clock_timestamp()+least(300, power(2,least(attempts,8)) * (1 + random() * 0.25)) * interval '1 second'
                 where id=:id and lease=:lease and due_at>clock_timestamp()
                 """).param("hold",holdExhausted).param("id",job.id()).param("lease",job.lease()).param("e",evidence).update();
-        if (changed > 0) afterCommit(() ->
-                meters.counter("rating.moderation.incomplete", "surface", job.surface()).increment());
+        if (changed == 0) return;
+        // Evaluation failures can retry in autocommit. A retry inside finish must wait for commit.
+        AfterCommit record = () -> meters.counter("rating.moderation.incomplete", "surface", job.surface()).increment();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) AfterCommit.register(record);
+        else record.afterCommit();
     }
 
     @Scheduled(fixedDelay=60000)

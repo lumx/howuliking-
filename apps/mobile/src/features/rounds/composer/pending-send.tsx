@@ -4,23 +4,24 @@ import { exitScreen } from '@/features/navigation/done-button';
 import { apiBaseUrl } from '@/api';
 import { requiresAudienceReview } from '@/features/rounds/round-delivery';
 import { testIds } from '@/test-ids';
-import { roundPhotoProgress } from '@/round-upload';
+import { useRouter } from 'expo-router';
+import { type useRoundUpload, roundPhotoProgress } from '@/round-upload';
 import { useStyles } from './styles';
 import { MomentPreview } from './moment';
-import { type ComposerState } from './use-round-composer';
-import { type DraftReview } from './draft-review';
 import type { RoundDraft } from '@/features/rounds/round-draft';
+import type { ComponentProps } from 'react';
 
-export function PendingSend({ draft, state, review, finishBackgroundDraft }: {
+export function PendingSend({ draft, image, background, error, onError, finishBackgroundDraft }: {
   draft: RoundDraft;
-  state: ComposerState;
-  review: DraftReview;
+  background: ReturnType<typeof useRoundUpload>;
+  image: ComponentProps<typeof MomentPreview>['image'];
+  error?: string;
+  onError: (message: string) => void;
   finishBackgroundDraft: () => Promise<void>;
 }) {
   const styles = useStyles();
-  const { router, background, sendError, setSendError } = state;
-  const { title, questions, image } = review;
-
+  const router = useRouter();
+  const { title, questions } = draft;
   const progress = background.progress;
   const reviewRequired = requiresAudienceReview(progress?.code);
   const replayRequired = progress?.code === 'IDEMPOTENCY_MISMATCH';
@@ -35,11 +36,11 @@ export function PendingSend({ draft, state, review, finishBackgroundDraft }: {
           {progress?.error ? <Notice persistent tone={progress.outcome === 'unknown' ? 'info' : 'error'} message={progress.error}
             action={progress.code === 'PHOTO_FLAGGED' || progress.code === 'TEXT_FLAGGED' ? {
               label: 'Contact support', onPress: () => { void Linking.openURL(apiBaseUrl + '/support').catch(() => {
-                setSendError({ message: 'Couldn’t open support. Visit ' + apiBaseUrl + '/support.', next: 'send' });
+                onError('Couldn’t open support. Visit ' + apiBaseUrl + '/support.');
               }); },
             } : undefined} /> : null}
           {!photoProgress && progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
-          {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
+          {error ? <Notice tone="error" message={error} /> : null}
           {progress?.error && !progress.terminal && !progress.retryScheduled
             ? <Button label={progress.cancelling ? 'Check cancellation' : progress.recovery === 'resume-upload' ? 'Resume upload'
                 : progress.recovery === 'prepare' ? 'Try again' : 'Check delivery'}

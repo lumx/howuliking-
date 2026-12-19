@@ -1,15 +1,9 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { type RefObject, useCallback, useLayoutEffect, useRef } from 'react';
 import type { FlatList, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 
-export function createListPosition() {
-  let saved: { key?: string; offset: number } = { offset: 0 };
-  return {
-    read: () => saved,
-    write: (key: string | undefined, offset: number) => { saved = { key, offset }; },
-  };
-}
+export type ListPosition = { key?: string; offset: number };
 
-export function useTemplateListScroll<T>(position: ReturnType<typeof createListPosition>, key: string | undefined, ready: boolean) {
+export function useTemplateListScroll<T>(positionRef: RefObject<ListPosition>, key: string | undefined, ready: boolean) {
   const ref = useRef<FlatList<T>>(null);
   const layout = useRef({ viewport: 0, content: 0 });
   const pending = useRef(true);
@@ -22,23 +16,24 @@ export function useTemplateListScroll<T>(position: ReturnType<typeof createListP
       frame.current = undefined;
       const { viewport, content } = layout.current;
       if (!ref.current || !pending.current) return;
-      const desired = position.read().offset;
+      const desired = positionRef.current.offset;
       const offset = Math.min(desired, Math.max(0, content - viewport));
       ref.current.scrollToOffset({ offset, animated: false });
       // Virtualized content can grow as rows are measured. Keep the target until it is reachable.
       pending.current = offset < desired;
     });
-  }, [ready, position]);
+  }, [ready, positionRef]);
 
   useLayoutEffect(() => {
-    if (key !== undefined && position.read().key !== key) {
-      if (position.read().key !== undefined) {
+    if (key !== undefined && positionRef.current.key !== key) {
+      if (positionRef.current.key !== undefined) {
         ref.current?.scrollToOffset({ offset: 0, animated: false });
       }
-      position.write(key, 0);
+      positionRef.current.key = key;
+      positionRef.current.offset = 0;
     }
     pending.current = true;
-  }, [position, key]);
+  }, [positionRef, key]);
 
   useLayoutEffect(() => {
     if (!ready) {
@@ -51,7 +46,7 @@ export function useTemplateListScroll<T>(position: ReturnType<typeof createListP
         frame.current = undefined;
       }
     };
-  }, [position, key, ready, restore]);
+  }, [positionRef, key, ready, restore]);
 
   return {
     ref,
@@ -65,7 +60,7 @@ export function useTemplateListScroll<T>(position: ReturnType<typeof createListP
       restore();
     },
     onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (ready && !pending.current) position.write(key, Math.max(0, nativeEvent.contentOffset.y));
+      if (ready && !pending.current) positionRef.current.offset = Math.max(0, nativeEvent.contentOffset.y);
     },
     onScrollBeginDrag: () => { if (ready) pending.current = false; },
   };

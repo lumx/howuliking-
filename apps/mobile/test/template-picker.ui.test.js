@@ -34,11 +34,11 @@ jest.doMock("react-native", () => {
 });
 jest.doMock("expo-crypto", () => ({ randomUUID: () => `template-${++fixture.nextId}` }));
 jest.doMock("@howuliking/api-client", () => {
-  class ResponseError extends Error {}
-  class TemplatesApi {
+  const client = jest.requireActual("@howuliking/api-client");
+  class TemplatesApi extends client.TemplatesApi {
     async getPublicTemplate({ shareId }) { return fixture.getPublicTemplate(shareId); }
     }
-  return { ResponseError, TemplatesApi };
+  return { ...client, TemplatesApi };
 });
 jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({ children }) => children }));
 jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null, IdentityPoster: () => null }));
@@ -47,7 +47,10 @@ jest.doMock("@/features/templates/template-art", () => {
   return { TemplateCover, TemplateThumbnail };
 });
 jest.doMock("@/features/templates/listing-podium", () => ({ TemplateHighlight: props => { fixture.highlight = props; return null; } }));
-jest.doMock("@/features/templates/template-discovery", () => ({ DirectoryBrowser: ({ header }) => { fixture.directoryHeader = header; return null; }, publicTemplateUnavailable: () => false, ListingCard: props => { fixture.listing = props; return null; } }));
+jest.doMock("@/features/templates/discovery/directory-browser", () => ({
+  useDirectoryView: () => ({}), DirectoryBrowser: ({ header }) => { fixture.directoryHeader = header; return null; },
+}));
+jest.doMock("@/features/templates/discovery/listing-card", () => ({ ListingCard: props => { fixture.listing = props; return null; } }));
 jest.doMock("@/features/templates/template-favourite", () => ({ OwnedTemplateFavourite: () => null }));
 jest.doMock("@/features/templates/template-tags", () => {
   const TagPicker = () => null, TemplateTags = TagPicker, templateTagLabel = id => id;
@@ -70,7 +73,7 @@ jest.doMock("@/features/rounds/question-editor", () => {
   return { QuestionEditor: ({ header, afterQuestions, footer }) => createElement(Fragment, null, header, afterQuestions, footer) };
 });
 jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: fixture.online ?? [], termsRequired: fixture.termsRequired, error: fixture.termsRequired ? 'Terms required' : undefined, refresh() {}, remove() {} }), PageControls: () => null, templateRow: value => value }));
+jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: fixture.online ?? [], termsRequired: fixture.termsRequired, error: fixture.termsRequired ? 'Terms required' : undefined, refresh: fixture.refresh ?? (() => {}), replace: fixture.replace, remove() {} }), PageControls: () => null, templateRow: value => value }));
 jest.doMock("@/features/templates/phone-templates", () => ({ loadPhoneLibrary: async (_owner, signal) => {
   fixture.phoneReads?.push(signal);
   return fixture.readPhone ? fixture.readPhone() : { items: [...fixture.library.values()], unreadable: [] };
@@ -80,9 +83,9 @@ jest.doMock("@/features/templates/save-template", () => {
   class TemplateEditConflict extends Error {}
   return { copyOrRetryTemplate: () => {}, createOrRetryTemplate: (client, input, attempt, checkpoint) => fixture.create?.(input, checkpoint), TemplateEditConflict };
 });
-jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
-jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => ({ message: error.message, code: error.code }) }));
-jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => ({ templates: [] }) }));
+jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => fixture.configuration ?? {}, isApiSessionCurrent: () => true }));
+jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => error.response ? error.response.json() : ({ message: error.message, code: error.code }) }));
+jest.doMock("@/state", () => ({ useSession: () => fixture.session, useDemoData: () => ({ templates: [] }) }));
 jest.doMock("@/use-focused-action-scope", () => ({ useFocusedActionScope: () => ({ capture: () => () => true }) }));
 jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"),
   ...jest.requireActual("@/design-system/tokens/spacing"), themedStyles: factory => () => factory({}), useColors: () => ({}), typography: {}, radius: {} }));
@@ -544,5 +547,38 @@ test('retrying a failed local backup keeps edits private until the user explicit
     assert.equal(submitted.length, 0);
     await act(async () => fixture.buttons.get('Save template').onPress());
     assert.deepEqual(submitted.map(input => input.name), ['Party edits']);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});
+
+test('stale withdrawal reloads the template and waits for an explicit retry at the new revision', async () => {
+  const { scriptedApi } = require('./scripted-fetch');
+  const id = '20000000-0000-4000-8000-000000000001';
+  const path = `/v2/templates/${id}/visibility`;
+  const latest = { id, editRevision: 5, name: 'Updated', questions: ['Music'], builtIn: false, shareId: id };
+  const api = scriptedApi({
+    method: 'PUT', path, requestBody: { visibility: 'PRIVATE', expectedRevision: 3 },
+    response: { status: 409, body: { code: 'TEMPLATE_CHANGED' } },
+  }, {
+    method: 'GET', path: `/v1/templates/${id}`, response: { status: 200, body: latest },
+  }, {
+    method: 'PUT', path, requestBody: { visibility: 'PRIVATE', expectedRevision: 5 },
+    response: { status: 200, body: { ...latest, shareId: null, editRevision: 6 } },
+  });
+  const fixture = globalThis.fixture = {
+    configuration: api.configuration, params: {}, buttons: new Map(), library: new Map(), renderFirst: true,
+    session: { user: { id: 'owner' }, sessionId: 'session' }, refresh: jest.fn(),
+    online: [{ ...latest, title: 'Old', isPublic: true, editRevision: 3 }],
+    replace: jest.fn(row => { fixture.online = [{ ...row, title: row.name, isPublic: true }]; }),
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    await act(async () => fixture.highlight.preview.options.onPress());
+    await act(async () => fixture.buttons.get('Unpublish template').onPress());
+    expect(fixture.replace).toHaveBeenCalledWith(expect.objectContaining(latest));
+    expect(fixture.notice).toContain('Unpublish again');
+    expect(fixture.refresh).not.toHaveBeenCalled();
+    await act(async () => fixture.buttons.get('Unpublish template').onPress());
+    expect(fixture.refresh).toHaveBeenCalledTimes(1);
+    api.verify();
   } finally { await screen.close(); delete globalThis.fixture; }
 });

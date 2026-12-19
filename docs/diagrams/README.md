@@ -15,8 +15,17 @@ In the Helm deployment view, the Secret synchronization step can stage the Redis
 
 ```mermaid
 flowchart LR
-    Mobile[Current mobile] -->|V2 edits and retained V1 operations| Primary[Spring API]
-    Primary -->|Shared services| DB[(Primary PostgreSQL · V91)]
+    Mobile[Signed-in mobile screens] -->|Generated clients| Transport[Session-bound transport]
+    Mobile -->|Moderation and export reads| Query[Route-local TanStack Query cache]
+    Query -->|Generated clients| Transport
+    Session[Mobile session] -->|Shared token refresh| Transport
+    Mobile -->|Freeze recipients and publication key| Upload[Upload provider]
+    Upload -->|Reserve or check delivery| Transport
+    Upload -->|Save receipt before cleanup| Storage[(Encrypted device storage)]
+    Transport -->|V2 edits and retained V1 operations| Primary[Spring API]
+    Demo[Local offline demo screens] -->|Read and write| Store[(Device demo store)]
+    Primary -->|Shared services| DB[(Primary PostgreSQL · V92)]
+    DB -->|Individual reads and batch refreshes| Scoring[One round summary calculation]
     DB --> Workers[Privacy, notification and moderation workers]
     Client[Local test client] -->|App authentication| API[Local Spring API]
     API -->|Primary authorization and domain writes| PG[(Separate PostgreSQL database · howuliking_v2)]
@@ -43,6 +52,7 @@ flowchart LR
     Replica -->|Verified HTTPS| Kubernetes
     Kubernetes -->|App API and sign-in| AppRoutes[Spring and Kratos]
     Kubernetes -->|Signed Android downloads and staging uploads| Storage[Private SeaweedFS]
+    Storage -.->|Optional internal callback on 8082| AppRoutes
     AppRoutes -->|Authorized photo reads| Storage
     Kubernetes -->|Reviewer host only| Admin[Spring assertion and reviewer checks]
     Primary -->|Verified HTTPS| Umami[Umami dashboard proxy]
@@ -105,6 +115,9 @@ flowchart LR
 ```mermaid
 flowchart TD
     Phone -->|Signed PUT| Staging[Private storage]
+    Staging -.->|Optional authenticated webhook| Listener[Private API port 8082]
+    Listener -->|Claim or mark due| Queue[(PostgreSQL uploads)]
+    Queue -->|Lease and recovery sweep| Upload
     Staging --> Upload[API upload worker]
     Upload -->|Each verified upload| Scan[ClamAV]
     FreshClam -->|Write definitions| DB[(Signatures)]

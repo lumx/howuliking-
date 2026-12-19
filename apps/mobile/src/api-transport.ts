@@ -2,8 +2,7 @@ import { requestDeadlines } from './client-policy.ts';
 
 export type ApiAuth = {
   isCurrent: (sessionId: string) => boolean;
-  getAccessToken: (sessionId: string) => Promise<string | undefined>;
-  refreshAccessToken: (sessionId: string) => Promise<string | undefined>;
+  getAccessToken: (sessionId: string, rejectedToken?: string) => Promise<string | undefined>;
 };
 
 type Credentials = { sessionId: string | undefined; freshToken?: string } | { anonymous: true } | { logoutToken: string };
@@ -65,24 +64,6 @@ export function createApiTransport(
   observe?: (path: string) => RequestDiagnostic | undefined,
 ) {
   const origin = new URL(baseUrl).origin;
-  const refreshes = new Map<string, Promise<string | undefined>>();
-
-  async function recover(auth: ApiAuth, sessionId: string, rejectedToken: string) {
-    const running = refreshes.get(sessionId);
-    if (running) return running;
-    const task = (async () => {
-      const latest = await auth.getAccessToken(sessionId);
-      if (!auth.isCurrent(sessionId)) return undefined;
-      if (latest && latest !== rejectedToken) return latest;
-      return auth.refreshAccessToken(sessionId);
-    })();
-    refreshes.set(sessionId, task);
-    try {
-      return await task;
-    } finally {
-      if (refreshes.get(sessionId) === task) refreshes.delete(sessionId);
-    }
-  }
 
   return async (url: string, init: RequestInit, credentials: Credentials, deadlineMs = timeoutMs): Promise<Response> => {
     const target = new URL(url, baseUrl);
@@ -162,7 +143,7 @@ export function createApiTransport(
     let response = await send(token);
     checkCurrent();
     if (response.status === 401 && !freshToken) {
-      const updatedToken = await recover(auth, sessionId, token);
+      const updatedToken = await auth.getAccessToken(sessionId, token);
       checkCurrent();
       const method = (request.method ?? 'GET').toUpperCase();
       if (updatedToken && (method === 'GET' || method === 'HEAD')) {

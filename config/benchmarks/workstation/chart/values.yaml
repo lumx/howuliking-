@@ -129,6 +129,7 @@ production:
   rehearsalSigningSha256: "8C:05:7F:61:9C:7F:8B:61:F2:3A:1F:2A:63:86:7A:63:F7:30:E0:C3:26:24:EE:9A:2B:08:F6:70:1C:F9:46:56"
   playSigningSha256: ""
   workstationMedia: false
+  uploadWebhook: false  # Stage app-storage/upload-webhook-token before enabling.
   observability: false
   alertmanagerRoute: dashboard  # dashboard-only by default; staffed requires alertmanager-staffed.yaml in OpenBao.
   umamiHealthURL: ""

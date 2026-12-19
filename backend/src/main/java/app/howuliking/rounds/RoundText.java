@@ -1,6 +1,7 @@
 package app.howuliking.rounds;
 
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import app.howuliking.ApiFailure;
@@ -21,6 +22,10 @@ public record RoundText(String title, List<String> questions) {
         if (questions.stream().anyMatch(prompt -> isBlank(prompt) || prompt.length() > 120)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Use 1 to 120 characters per question.");
         }
+    }
+
+    public Map<String, ?> moderationFields() {
+        return Map.of("title", title, "questions", questions);
     }
 
     public static boolean isBlank(String value) {

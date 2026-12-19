@@ -21,11 +21,14 @@ jest.doMock("react-native", () => {
   return { View: ({children}) => children, Text: () => null, ActivityIndicator: () => null, FlatList };
 });
 jest.doMock("@howuliking/api-client", () => {
-  class PeopleApi { unblockPerson() { return fixture.unblock(); } }
+  class PeopleApi {
+    pageBlocks() { return fixture.read(); }
+    unblockPerson() { return fixture.unblock(); }
+  }
   class ResponseError extends Error {}
   return { PeopleApi, ResponseError, FetchError: class FetchError extends Error {} };
 });
-jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}), api: { clients: () => ({ people: { pageBlocks: () => fixture.read() } }) } }));
+jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async (_, message) => ({ message }), writeOutcomeUncertain: status => !status }));
 jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({children}) => children }));
 jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
@@ -48,7 +51,7 @@ jest.doMock("@/design-system/ui", () => {
     Button, Card, Screen, KeyboardLayout, ScreenHeader, SearchEmpty, SearchField, Notice, ErrorState, Divider };
 });
 jest.doMock("@/settings-action", () => ({ useSettingsStyles: () => ({}) }));
-jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session" }) }));
+jest.doMock("@/state", () => ({ useDemoData: () => ({}), useSession: () => ({ sessionId: "session" }) }));
 jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), spacing: {}, typography: {}, listRowInsets: {}, useColors: () => ({}) }));
 jest.doMock("@/use-focused-action-scope", () => ({ useFocusedActionScope: () => ({capture: () => () => true}) }));
 

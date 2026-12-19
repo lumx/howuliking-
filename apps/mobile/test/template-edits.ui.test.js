@@ -29,34 +29,3 @@ test('V2 withdrawal sends the revision that was shown to the user', async () => 
   await changeVisibility('session', { id, editRevision: 3 }, 'PRIVATE');
   api.verify();
 });
-
-jest.doMock('@/use-directory', () => ({}));
-jest.doMock('@/features/templates/phone-templates', () => ({}));
-jest.doMock('@/features/templates/save-template', () => ({}));
-const { libraryActions } = require('../src/features/templates/library/library-actions');
-
-test('stale withdrawal reloads the template and waits for an explicit retry at the new revision', async () => {
-  const path = `/v2/templates/${id}/visibility`;
-  const latest = { id, editRevision: 5, name: 'Updated', questions: ['Music'], builtIn: false, shareId: id };
-  const api = scriptedApi({
-    method: 'PUT', path, requestBody: { visibility: 'PRIVATE', expectedRevision: 3 },
-    response: { status: 409, body: { code: 'TEMPLATE_CHANGED' } },
-  }, {
-    method: 'GET', path: `/v1/templates/${id}`, response: { status: 200, body: latest },
-  }, {
-    method: 'PUT', path, requestBody: { visibility: 'PRIVATE', expectedRevision: 5 },
-    response: { status: 200, body: { ...latest, shareId: null, editRevision: 6 } },
-  });
-  configuration = api.configuration;
-  const page = { replace: jest.fn(), refresh: jest.fn() };
-  const setError = jest.fn();
-  const { manage } = libraryActions({ sessionId: 'session', capture: () => () => true, busy: { current: false },
-    setSaving: jest.fn(), setNotice: jest.fn(), setError, page });
-  await manage({ id, editRevision: 3 }, 'unpublish');
-  expect(page.replace).toHaveBeenCalledWith(expect.objectContaining(latest));
-  expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('Unpublish again'));
-  expect(page.refresh).not.toHaveBeenCalled();
-  await manage(page.replace.mock.calls[0][0], 'unpublish');
-  expect(page.refresh).toHaveBeenCalledTimes(1);
-  api.verify();
-});

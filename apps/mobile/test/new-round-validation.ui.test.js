@@ -54,14 +54,18 @@ jest.doMock("react-native-reorderable-list", () => {
 jest.doMock("@howuliking/api-client", () => {
   class VotingApi { async getRoundResults() { return { role: "HOST", summary: { invitedCount: 1 } }; } }
   class ResponseError extends Error {}
-  return { VotingApi, ResponseError };
+  class RoundsApi {
+    getPublishedRound({ idempotencyKey }) { return fixture.checkDelivery(idempotencyKey); }
+    publishRound(request) { return fixture.publish(request); }
+  }
+  return { VotingApi, ResponseError, RoundsApi };
 });
-jest.doMock("@/api", () => ({ api: {}, createApiConfiguration: () => ({}), isApiSessionCurrent: id => id === "session", newIdempotencyKey: () => "draft" }));
+jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}), isApiSessionCurrent: id => id === "session", newIdempotencyKey: () => "draft" }));
 jest.doMock("@/api-errors", () => ({ describeApiError: (cause, fallback) => ({message: cause.message || fallback}) }));
 jest.doMock("@/picker-recovery", () => ({ clearPicker: null, recoveredPhoto: null, pickForEditor: (_id, _intent, pick) => pick() }));
 jest.doMock("@/features/templates/phone-templates", () => ({ phoneTemplate: null }));
 jest.doMock("@/use-directory", () => ({ templateRow: null }));
-jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => fixture.data }));
+jest.doMock("@/state", () => ({ useSession: () => fixture.session, useDemoData: () => fixture.data, publishDemoRound: (...args) => fixture.data.publishDemoRound(...args) }));
 jest.doMock("@/product-analytics", () => ({ useProductAnalytics: () => fixture.analytics }));
 jest.doMock("@/round-upload", () => {
   const { useState } = require("react");
@@ -82,7 +86,7 @@ jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () =
 
 jest.doMock("@/design-system/icons/gallery-art", () => ({ Bulletin: () => null, GalleryBack: props => { fixture.back = props; return null; }, Sticker: () => null }));
 jest.doMock("@/features/account/account-loading-screen", () => ({ AccountLoadingScreen: () => null }));
-jest.doMock("@/features/navigation/done-button", () => ({ DoneButton: () => null, exitScreen: null }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: null }));
 jest.doMock("@/features/photos/crop-preview", () => ({ CropPreview: () => null, usePhotoSize: () => ({}) }));
 jest.doMock("@/features/rounds/round-photo-editor", () => ({ RoundPhotoEditor: props => { fixture.framing = props; props.ref.current = { collapse() { fixture.photoCollapses++; } }; return null; } }));
 jest.doMock("@/features/photos/photo-progress-bar", () => ({ PhotoProgressBar: () => null, RoundProgressRing: () => null, PhotoProgressSummary: jest.requireActual("../src/features/photos/photo-progress-bar.tsx").PhotoProgressSummary }));
@@ -582,6 +586,19 @@ test('choosing a demo starter applies its questions without a live API session',
   assert.deepEqual(fixture.saved.questions, questions);
 });
 
+test('editing listed questions drops exact usage attribution but keeps the original template', async () => {
+  const template = { id: 'listed', listed: true, title: 'Pizza', questions: [{ id: 'q', prompt: 'Taste', position: 0 }] };
+  await openDraft({}, {}, {
+    params: { templateId: template.id },
+    session: { user: { id: 'account', username: 'test' }, sessionId: 'demo:me', demoMode: true },
+    data: { templates: [template] },
+  });
+  assert.equal(fixture.saved.sourceEditionId, template.id);
+  await act(async () => fixture.questionInputs.get('Question 1')('Texture'));
+  assert.equal(fixture.saved.sourceEditionId, undefined);
+  assert.equal(fixture.saved.templateOriginId, template.id);
+});
+
 test('a starter only replaces draft questions and an unfinished prompt after confirmation', async () => {
   const questions = [{ id: 'song', prompt: 'Song choice', position: 0 }];
   await openDraft({
@@ -790,4 +807,68 @@ test('an upload confirmed while the composer is open returns to My rounds once',
   await act(async () => fixture.setUploadProgress(undefined));
   assert.deepEqual(fixture.destination, { pathname: '/(tabs)', params: { view: 'rounds' } });
   await app.close();
+});
+
+const uploaded = {
+  title: 'Pizza', assetId: 'asset', step: 'send', friendIds: ['friend'],
+  questions: [{ id: 'one', prompt: 'How does it look?', position: 0 }],
+};
+
+test('a lost publish response checks the original key and never sends the round twice', async () => {
+  const calls = [];
+  const publish = jest.fn(async () => {
+    calls.push('sending');
+    throw new Error('Response lost');
+  });
+  await openDraft(uploaded, {}, {
+    save: async draft => { if (draft.publishPending) calls.push('saving'); },
+    publish,
+    checkDelivery: async key => {
+      calls.push('checking');
+      assert.equal(key, 'draft');
+      return { id: 'existing', title: 'Pizza' };
+    },
+  });
+  await act(async () => fixture.footer.action.onPress());
+  const send = fixture.buttons.get('Send to 1 friend').onPress;
+  await act(async () => { send(); send(); });
+  assert.equal(fixture.saved.assetId, 'asset');
+  assert.equal(fixture.saved.publishPending, true);
+  assert.deepEqual(fixture.saved.publishRecipientIds, ['friend']);
+  assert.equal(fixture.footer.action.label, 'Check delivery');
+  await act(async () => fixture.footer.action.onPress());
+  assert.deepEqual(fixture.receipt, { id: 'existing', title: 'Pizza' });
+  assert.deepEqual(calls, ['saving', 'sending', 'checking']);
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledWith(expect.objectContaining({
+    idempotencyKey: 'draft',
+    publishRoundRequest: expect.objectContaining({ assetId: 'asset', questions: ['How does it look?'],
+      recipients: { friendIds: ['friend'], groupIds: [] }, audienceConfirmed: true }),
+  }));
+});
+
+test('legacy publication stops before sending when the retry key cannot be saved', async () => {
+  const publish = jest.fn();
+  const checkDelivery = jest.fn();
+  await openDraft(uploaded, {}, { publish, checkDelivery, save: async () => { throw new Error('Storage unavailable'); } });
+  await act(async () => fixture.footer.action.onPress());
+  await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
+  expect(publish).not.toHaveBeenCalled();
+  expect(checkDelivery).not.toHaveBeenCalled();
+  expect(fixture.footer.error).toContain('Couldn’t save the draft');
+});
+
+test('legacy recovery after a missing publication replays the frozen audience and key', async () => {
+  const { ResponseError } = require('@howuliking/api-client');
+  const missing = Object.assign(new ResponseError(), { response: { status: 404 } });
+  const publish = jest.fn().mockResolvedValue({ id: 'existing', title: uploaded.title });
+  const checkDelivery = jest.fn().mockRejectedValue(missing);
+  await openDraft({ ...uploaded, publishPending: true, publishRecipientIds: ['original'] }, {}, { publish, checkDelivery });
+  await act(async () => fixture.footer.action.onPress());
+  expect(checkDelivery).toHaveBeenCalledWith('draft');
+  expect(publish).toHaveBeenCalledWith(expect.objectContaining({
+    idempotencyKey: 'draft',
+    publishRoundRequest: expect.objectContaining({ recipients: { friendIds: ['original'], groupIds: [] } }),
+  }));
+  assert.equal(fixture.receipt.id, 'existing');
 });

@@ -41,7 +41,8 @@ class ApiDiagnosticsTest extends AppFlowFixture {
         var scrape = uploadHttp.send(request.setHeader("Authorization", "Bearer metrics-fixture-only").build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(scrape.statusCode()).isEqualTo(200);
-        assertThat(scrape.body()).contains("jvm_memory_used_bytes", "http_server_requests_seconds_bucket");
+        assertThat(scrape.body()).contains("jvm_memory_used_bytes", "http_server_requests_seconds_bucket",
+                "rating_photo_upload_dispatch_delay_seconds_bucket", "rating_photo_upload_completion_seconds_bucket");
     }
 
     @Test

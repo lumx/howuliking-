@@ -188,6 +188,15 @@ def main():
     assert "push_provider_wait" not in queries(invited["push-delivery"])
     assert 'up{job="notifications"}' in queries(invited["push-delivery"])
 
+    for metric in ("rating_photo_upload_dispatch_delay_seconds_bucket", "rating_photo_upload_completion_seconds_bucket"):
+        assert metric in queries(invited["site-api"])
+    store = render("--set", "privateBetaModeration.prePublish=true,privateBetaModeration.observeOnly=false,"
+                   "ppocr.enabled=true,ppocr.observeOnly=true,visualShadow.privateIP=10.42.0.4",
+                   "--set-string", f"images.ppocr=registry.example.test/ocr@sha256:{'2' * 64}")
+    for metric in ("rating_photo_prepublish_checks_total", "rating_photo_malware_total", 'operation="photo.pre_publish"'):
+        assert metric in queries(store["site-api"])
+        assert metric not in queries(invited["site-api"])
+
     enabled = render(
         "--set-string", "production.observabilityAccess.grafanaHost=grafana.edge.test,"
                         "production.observabilityAccess.team=test-team,production.observabilityAccess.audience=" + "a" * 64,

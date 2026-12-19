@@ -42,9 +42,6 @@ class GdprErasureWebController {
 
     @ExceptionHandler(ApiFailure.class)
     ModelAndView unavailable(ApiFailure failure) {
-        var model = new ModelAndView("moderation");
-        model.setStatus(failure.status());
-        model.addObject("error", failure.status().is5xxServerError() ? "Try again in a moment." : failure.getMessage());
-        return model;
+        return ModerationWebController.unavailable(failure);
     }
 }

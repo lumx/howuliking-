@@ -1,3 +1,4 @@
+import { SerialQueue } from './serial-queue.ts';
 import * as ImagePicker from 'expo-image-picker';
 import * as SecureStore from 'expo-secure-store';
 import { unwrapDevLaunchURL } from 'expo-linking';
@@ -25,7 +26,7 @@ type Intent = {
 const key = 'hul-android-picker';
 const profileKey = 'hul-android-picker-profile';
 let active = false;
-let writes = Promise.resolve();
+const queue = new SerialQueue();
 
 export function hasExplicitLaunchPath(url: string | null | undefined) {
   if (!url) return false;
@@ -41,12 +42,6 @@ export function hasExplicitLaunchPath(url: string | null | undefined) {
   } catch {
     return true;
   }
-}
-
-function exclusive<T>(work: () => Promise<T>) {
-  const result = writes.then(work);
-  writes = result.then(() => {}, () => {});
-  return result;
 }
 
 function parse(value: string | null) {
@@ -85,7 +80,7 @@ export async function pickForEditor(owner: string, target: PickerTarget, pick: (
   try {
     // Drain an abandoned native result before recording a different editor or account.
     await restoring;
-    await exclusive(async () => {
+    await queue.run(async () => {
       await ImagePicker.getPendingResultAsync();
       const { screen } = target;
       const previous = await read();
@@ -117,7 +112,7 @@ let restoring: Promise<Intent | undefined> | undefined;
 export function interruptedPicker() {
   if (Platform.OS !== 'android' || active) return Promise.resolve(undefined);
   // StrictMode or a second navigation effect must not consume Expo's one-shot result twice.
-  restoring ??= exclusive(async () => {
+  restoring ??= queue.run(async () => {
     const intent = await read();
     if (!intent || active) return;
     if (intent.recovered) return intent;
@@ -132,7 +127,7 @@ export function interruptedPicker() {
 }
 
 export async function clearPicker(id: string) {
-  await exclusive(async () => {
+  await queue.run(async () => {
     const intent = await read();
     if (intent?.id !== id) return;
     await encryptedStorage.removeItem(key);

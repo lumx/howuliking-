@@ -1,5 +1,5 @@
 import { averageFormat } from '@/score-format';
-import type { Listing, TemplateSort } from '@howuliking/api-client';
+import type { TemplateSort } from '@howuliking/api-client';
 
 export type CardProps = {
   sessionId: string;
@@ -42,5 +42,3 @@ export function ratingSummary(subject: 'Template' | 'Portfolio', sum: number, co
 export function publicTemplateUnavailable(status?: number) {
   return status === 400 || status === 403 || status === 404 || status === 410;
 }
-
-export type ListingChange = (row: Listing) => void;

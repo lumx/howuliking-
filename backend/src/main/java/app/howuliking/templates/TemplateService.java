@@ -115,12 +115,10 @@ public class TemplateService {
                     select ?,tag_id,slot from template_tag_memberships where template_id=?
                     """, id, request.sourceId());
         } else {
-            replaceTags(id, request.tagIds());
+            replaceTags(id, request.tagIds(), Set.of());
         }
-        if (shared(request.visibility())) {
-            return setVisibility(owner, id, request.visibility());
-        }
-        return get(owner, id);
+        var created = get(owner, id);
+        return shared(request.visibility()) ? setVisibility(owner, created, request.visibility()) : created;
     }
 
     public TemplateView update(UUID owner, UUID id, TemplateRequest request, Long expectedRevision) {
@@ -137,8 +135,7 @@ public class TemplateService {
     }
 
     private TemplateView updateLocked(UUID owner, UUID id, TemplateRequest request, Long expectedRevision) {
-        own(owner, id);
-        var previous = get(owner,id);
+        var previous = lockedTemplate(owner, id);
         boolean questionsChanged = !previous.questions().equals(request.questions().stream().map(String::trim).toList());
         boolean tagsChanged = request.tagIds() != null && !request.tagIds().equals(previous.tagIds());
         var visibility = request.visibility() == null ? previous.visibility() : request.visibility();
@@ -146,11 +143,12 @@ public class TemplateService {
         boolean textChanged = questionsChanged || !previous.name().equals(request.name().trim())
                 || (request.description() != null && !request.description().equals(previous.description()));
         boolean contentChanged = textChanged || tagsChanged;
-        if ((contentChanged || visibilityChanged) && expectedRevision != null && expectedRevision != previous.editRevision())
+        boolean changed = contentChanged || visibilityChanged;
+        if (changed && expectedRevision != null && expectedRevision != previous.editRevision())
             throw new ApiFailure(HttpStatus.CONFLICT, "TEMPLATE_CHANGED", "This template changed on another device.");
         if (previous.borrowed() || previous.everListed() && questionsChanged)
             throw new ApiFailure(HttpStatus.CONFLICT,"NEW_EDITION_REQUIRED","Save your changes as a new template.");
-        if (!contentChanged && !visibilityChanged) return previous;
+        if (!changed) return previous;
         if (expectedRevision == null)
             throw new ApiFailure(HttpStatus.PRECONDITION_REQUIRED, "TEMPLATE_REVISION_REQUIRED",
                     "Reopen this template in the updated app before editing it.");
@@ -164,21 +162,20 @@ public class TemplateService {
                 jdbc.update("update templates set name=?,description=coalesce(?,description),updated_at=now() where id=?",
                         request.name().trim(), request.description(), id);
             }
-            if (tagsChanged) replaceTags(id, request.tagIds());
+            if (tagsChanged) replaceTags(id, request.tagIds(), previous.tagIds());
         }
+        if (visibilityChanged && visibility == TemplateVisibility.PRIVATE) return unpublishLocked(owner, id);
+        var edited = contentChanged ? get(owner, id) : previous;
         if (contentChanged && shared(visibility)) {
-            var edited = get(owner, id);
             requirePrepared(edited);
             if (staysListed && !visibilityChanged) {
                 screening.checkDiscover(edited.name(), edited.description(), edited.questions());
             }
-            if (textChanged && previous.shareId() != null && screening.observingText()) {
+            if (textChanged && previous.shareId() != null) {
                 screening.recordText(ModerationRuleSurface.TEMPLATE, id, edited.questions(), edited.name(), edited.description());
             }
-            if (!visibilityChanged) return edited;
         }
-        if (visibilityChanged) return setVisibility(owner, id, visibility);
-        return get(owner, id);
+        return visibilityChanged ? setVisibility(owner, edited, visibility) : edited;
     }
 
     @Transactional
@@ -207,13 +204,13 @@ public class TemplateService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
     }
 
-    private TemplateView publishLocked(UUID owner, UUID id) {
+    private TemplateView publishLocked(UUID owner, TemplateView template) {
+        UUID id = template.id();
         if (Boolean.TRUE.equals(jdbc.queryForObject(
                 "select moderation_removed from templates where id=? and owner_id=?", Boolean.class, id, owner))) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "TEMPLATE_MODERATION_REMOVED",
                     "This template cannot be published after moderation removal.");
         }
-        var template = get(owner, id);
         if (template.borrowed()) throw new ApiFailure(HttpStatus.CONFLICT,"BORROWED_COPY","Customize this copy before sharing it.");
         screening.checkText(ModerationRuleSurface.TEMPLATE, template.questions(), template.name(), template.description());
         requirePrepared(template);
@@ -244,12 +241,11 @@ public class TemplateService {
             }
         }
         return transactions.execute(tx -> {
-            own(owner, id);
-            var current = get(owner, id);
+            var current = lockedTemplate(owner, id);
             if (current.visibility() == visibility) return current;
             if (expectedRevision != current.editRevision())
                 throw new ApiFailure(HttpStatus.CONFLICT, "TEMPLATE_CHANGED", "This template changed on another device.");
-            return enqueueShared(owner, setVisibility(owner, id, visibility));
+            return enqueueShared(owner, setVisibility(owner, current, visibility));
         });
     }
 
@@ -264,9 +260,10 @@ public class TemplateService {
                         new org.springframework.security.access.AccessDeniedException("Template is not owned by this account"));
     }
 
-    private TemplateView setVisibility(UUID owner, UUID id, TemplateVisibility visibility) {
+    private TemplateView setVisibility(UUID owner, TemplateView template, TemplateVisibility visibility) {
+        UUID id = template.id();
         if (visibility == TemplateVisibility.PRIVATE) return unpublishLocked(owner, id);
-        var value = publishLocked(owner, id);
+        var value = publishLocked(owner, template);
         boolean listed = visibility == TemplateVisibility.LISTED;
         if (listed && !Boolean.TRUE.equals(jdbc.queryForObject(
                 "select exists(select 1 from active_profiles where id=?)", Boolean.class, owner))) {
@@ -359,18 +356,23 @@ public class TemplateService {
                 new LinkedHashSet<>(Arrays.asList((String[])rs.getArray("tags").getArray())), rs.getLong("edit_revision"));
     }
 
-    private void replaceTags(UUID id, Set<String> tags) {
-        if (tags==null) return;
-        var prior = jdbc.queryForList("select tag_id from template_tag_memberships where template_id=?",String.class,id);
-        jdbc.update("delete from template_tag_memberships where template_id=?",id);
-        int slot=0;
-        for (String tag:tags) {
-            if (++slot>3 || jdbc.update("""
-                    insert into template_tag_memberships(template_id,tag_id,slot)
-                    select ?,id,? from template_tags where id=? and (active or ?)
-                    """,id,slot,tag,prior.contains(tag))!=1)
-                throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_TAG","Choose up to three available tags.");
-        }
+    private void replaceTags(UUID id, Set<String> tags, Set<String> previous) {
+        if (tags == null) return;
+        if (!previous.isEmpty()) jdbc.update("delete from template_tag_memberships where template_id=?", id);
+        if (tags.isEmpty()) return;
+        // The locked snapshot allows keeping a retired tag, never adding one.
+        int added = jdbc.update("""
+                insert into template_tag_memberships(template_id, tag_id, slot)
+                select ?, t.id, requested.slot
+                from unnest(?::text[]) with ordinality as requested(id, slot)
+                join template_tags t on t.id=requested.id
+                where t.active or t.id=any(?::text[])
+                """, id, new SqlArrayValue("text", tags.toArray()), new SqlArrayValue("text", previous.toArray()));
+        if (added != tags.size()) throw invalidTag();
+    }
+
+    private static ApiFailure invalidTag() {
+        return new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three available tags.");
     }
 
     private static SqlArrayValue prompts(List<String> questions) {
@@ -392,7 +394,7 @@ public class TemplateService {
         }
         if (request.tagIds() != null && (request.tagIds().size() > 3
                 || request.tagIds().stream().anyMatch(tag -> tag == null || tag.isBlank()))) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three available tags.");
+            throw invalidTag();
         }
         screening.checkText(ModerationRuleSurface.TEMPLATE, request.questions(), request.name(), request.description());
     }
@@ -413,13 +415,14 @@ public class TemplateService {
         return visibility != null && visibility != TemplateVisibility.PRIVATE;
     }
 
-    private void own(UUID owner, UUID id) {
+    private TemplateView lockedTemplate(UUID owner, UUID id) {
         access.lockAccount(owner);
         try {
             jdbc.queryForObject("select id from templates where id=? and owner_id=? for update", UUID.class, id, owner);
         } catch (EmptyResultDataAccessException e) {
             throw new org.springframework.security.access.AccessDeniedException("Template is not owned by this account");
         }
+        // Read tags in a fresh statement after any concurrent editor has released the lock.
+        return get(owner, id);
     }
-
 }

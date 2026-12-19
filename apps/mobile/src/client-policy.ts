@@ -28,3 +28,16 @@ export const requestDeadlines = {
 export function writeOutcomeUncertain(status?: number) {
   return !status || status === 408 || status >= 500;
 }
+
+// Retry-After can be longer than the largest signed 32-bit timer delay.
+export function onRetryDue(deadline: number | undefined, retry: () => void) {
+  if (deadline === undefined) return;
+  let timer: ReturnType<typeof setTimeout>;
+  const check = () => {
+    const remaining = deadline - Date.now();
+    if (remaining > 0) timer = setTimeout(check, Math.min(remaining, 2_147_483_647));
+    else retry();
+  };
+  check();
+  return () => clearTimeout(timer);
+}

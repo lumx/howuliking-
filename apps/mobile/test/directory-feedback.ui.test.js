@@ -8,7 +8,16 @@ jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}) })
 jest.doMock("@/client-policy", () => ({ ...jest.requireActual('@/client-policy'), searchDebounceMs: 0, staggeredPollMs: ms => ms }));
 const appStateListeners = [];
 const networkListeners = new Set();
-jest.doMock('@howuliking/api-client', () => ({ FetchError: class FetchError extends Error {} }));
+jest.doMock('@howuliking/api-client', () => ({
+  FetchError: class FetchError extends Error {},
+  PeopleApi: class {
+    pageFriends({ cursor }, { signal }) { return fixture.read(cursor, signal); }
+    pageRequests({ cursor }, { signal }) { return fixture.read(cursor, signal); }
+    searchPeople() { return fixture.read(); }
+  },
+  GroupsApi: class { getGroup({ id }) { return fixture.legacyGroup(id); } pageGroups({ cursor }) { return fixture.read(cursor); } },
+  TemplatesApi: class { pageTemplates({ cursor }) { return fixture.read(cursor); } },
+}));
 jest.doMock('expo-network', () => ({ getNetworkStateAsync: async () => ({ isConnected: fixture.connected }), addNetworkStateListener: listener => {
   networkListeners.add(listener);
   return { remove: () => networkListeners.delete(listener) };
@@ -27,16 +36,8 @@ jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
   return { useFocusEffect: effect => useEffect(effect, [effect]) };
 });
-jest.doMock("@/api", () => ({ api: { clients: () => ({
-  people: {
-    pageFriends: (params, { signal }) => fixture.read(params.cursor, signal),
-    pageRequests: (params, { signal }) => fixture.read(params.cursor, signal),
-    searchPeople: () => fixture.read(),
-  },
-  groups: { pageGroups: params => fixture.read(params.cursor) },
-  templates: { pageTemplates: params => fixture.read(params.cursor) },
-}) } }));
-jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session", user: { acceptedTermsVersion: fixture.terms }, acceptTerms: () => fixture.accept() }) }));
+jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}) }));
+jest.doMock("@/state", () => ({ useDemoData: () => ({}), useSession: () => ({ sessionId: "session", user: { acceptedTermsVersion: fixture.terms }, acceptTerms: () => fixture.accept() }) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.status, describeApiError: async cause => ({ message: cause.message, code: cause.code }) }));
 jest.doMock("@/design-system/ui", () => ({ Button: props => { fixture.actions?.set(props.label, props.onPress); return null; },
   ActionFooter: ({children}) => children, Dialog: ({children, onClose}) => { fixture.cancel = onClose; return children; },
@@ -448,4 +449,30 @@ test('terms denial offers consent instead of retry and reloads only after accept
     assert.deepEqual(fixture.page.items, [{ id: 'friend' }]);
     assert.equal(read.mock.calls.length, 2);
   } finally { await screen.close(); jest.useRealTimers(); }
+});
+
+test('a roster uses the first page summary, supports older servers and clears revoked members', async () => {
+  jest.useFakeTimers();
+  const group = { id: 'group', name: 'Crew', memberCount: 2 };
+  const fixture = globalThis.fixture = {
+    read: async cursor => cursor ? { items: [{ id: 'b' }] } : { group, items: [{ id: 'a' }], nextCursor: 'more' },
+    legacyGroup: () => assert.fail('Unexpected full membership download'),
+  };
+  const view = await renderHook(() => useDirectory('friends', '', true, group.id, { membersOnly: true }));
+  try {
+    await act(async () => { jest.advanceTimersByTime(0); });
+    assert.deepEqual(view.result.current.group, group);
+    await act(async () => view.result.current.more());
+    assert.deepEqual(view.result.current.items.map(row => row.id), ['a', 'b']);
+    assert.deepEqual(view.result.current.group, group);
+    fixture.read = async () => ({ items: [] });
+    fixture.legacyGroup = async id => ({ id, name: 'Empty', memberIds: [] });
+    await act(async () => view.result.current.refresh());
+    assert.deepEqual(view.result.current.group, { id: 'group', name: 'Empty', memberCount: 0 });
+    fixture.legacyGroup = async () => { throw Object.assign(new Error('Revoked'), { status: 403 }); };
+    await act(async () => view.result.current.refresh());
+    assert.equal(view.result.current.group, undefined);
+    assert.equal(view.result.current.unavailable, true);
+    assert.deepEqual(view.result.current.items, []);
+  } finally { await view.unmount(); jest.useRealTimers(); }
 });

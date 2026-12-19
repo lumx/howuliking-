@@ -1,3 +1,4 @@
+import { SerialQueue } from './serial-queue.ts';
 import * as SecureStore from 'expo-secure-store';
 
 const key = 'howuliking.auth.pending-sign-out';
@@ -34,12 +35,7 @@ export async function lastSessionMarker(): Promise<Marker | undefined> {
 }
 
 // A previous logout can finish after a new account starts signing out.
-let pending = Promise.resolve();
-function serialize<T>(change: () => Promise<T>) {
-  const result = pending.then(change);
-  pending = result.then(() => {}, () => {});
-  return result;
-}
+const queue = new SerialQueue();
 
 type Change = (entries: Marker[]) => Marker[];
 async function updateStore(name: string, change: Change) {
@@ -68,11 +64,11 @@ async function persist(marker: Marker) {
 }
 
 export function markSignOut(marker: Marker) {
-  return serialize(() => persist(marker));
+  return queue.run(() => persist(marker));
 }
 
 function update(change: Change) {
-  return serialize(async () => {
+  return queue.run(async () => {
     transient = change(transient.filter(valid));
     const stored = await Promise.allSettled([updateStore(key, change), updateStore(reserveKey, change)]);
     const error = stored.find(result => result.status === 'rejected');
@@ -80,7 +76,7 @@ function update(change: Change) {
   });
 }
 
-export const pendingSignOuts = () => serialize(async () => {
+export const pendingSignOuts = () => queue.run(async () => {
   // Foregrounding the app may have unlocked the keychain or freed space.
   transient = transient.filter(valid);
   for (const marker of transient) await persist(marker);

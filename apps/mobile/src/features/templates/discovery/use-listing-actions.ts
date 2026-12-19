@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Share } from 'react-native';
 import { TemplatesApi, type Listing, type PublicTemplate } from '@howuliking/api-client';
-import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
+import { shareUrl } from '../library/model';
+import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy, savePhoneSnapshot, syncReceipt, type PhoneTemplate } from '@/features/templates/phone-templates';
 import { templateRow } from '@/use-directory';
@@ -33,11 +34,11 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
   const current = () => live.current && !signal.aborted && isApiSessionCurrent(sessionId);
   const row = { ...(detail?.listing ?? summary), ...confirmedInteraction };
   const { shareId } = row;
-  const templates = () => new TemplatesApi(createApiConfiguration({ sessionId }));
+  const templates = useMemo(() => new TemplatesApi(createApiConfiguration({ sessionId })), [sessionId]);
 
   async function read(afterRating = false, opening = false) {
     try {
-      const fresh = await templates().getPublicTemplate({ shareId }, { signal });
+      const fresh = await templates.getPublicTemplate({ shareId }, { signal });
       if (!current()) return;
       if (!fresh.listing) throw new Error('Missing listing');
       setDetail(fresh);
@@ -93,7 +94,7 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
     let id = fresh.listing?.owned ? fresh.listing.id : undefined;
     if (use && fresh.listing?.privateCopyId) {
       try {
-        const copy = await templates().getTemplate({ id: fresh.listing.privateCopyId }, { signal });
+        const copy = await templates.getTemplate({ id: fresh.listing.privateCopyId }, { signal });
         if (matchesPublicSnapshot(templateRow(copy), fresh)) id = copy.id;
       } catch (cause) { if (accessDenialStatus(cause) !== 404) throw cause; }
       if (!current()) return;
@@ -148,7 +149,7 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
 
   function savePrivately() {
     return act(async () => {
-      await copyOrRetryTemplate(templates(), owner, shareId);
+      await copyOrRetryTemplate(templates, owner, shareId);
       if (!current()) return;
       setNotice('Saved privately online in My templates.');
       await read();
@@ -169,7 +170,7 @@ export function useListingActions({ summary, initial, sessionId, owner, signal, 
     toggleFavourite, savePrivately, customize, saveForRating: () => act(saveForRating),
     save: (use: boolean) => act(() => save(use), use),
     refresh: () => act(async () => { await read(); }),
-    share: () => act(async () => { await Share.share({ message: apiBaseUrl.replace(/\/$/, '') + '/t/' + shareId }); }),
+    share: () => act(async () => { await Share.share({ message: shareUrl(shareId) }); }),
     startReport() { setNotice(''); setError(undefined); },
     reportUnavailable() { return act(() => recheckAccess('Couldn’t report this template.')); },
     reportSent() { if (current()) setNotice('Report sent.'); },

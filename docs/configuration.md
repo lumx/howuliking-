@@ -16,7 +16,7 @@ Root [dotenv](../.env.example) is sourced as shell assignments by the local back
 
 ## Isolated rewrite settings
 
-Mobile builds use the V2 group, template visibility and interaction operations. Both profiles use the [same API](runbooks/application-chart.md#v2-api-cutover). The normal server uses the V91 schema. For a synthetic rehearsal, use Spring profiles `local,rewrite` and an explicit `RATING_REWRITE_JDBC_URL` in a fresh disposable project. Supply isolated app credentials through `RATING_DB_USER` and `RATING_DB_PASSWORD`. The pool schema is `howuliking_v2`. Keep the separate workers on the same isolated database and schema. The [rewrite procedure](runbooks/workstation-benchmarks.md#isolated-rewrite) covers the migration runner and grants. Leave the existing release profiles, origins, keys and data alone.
+Mobile builds use the V2 group, template visibility and interaction operations. Both profiles use the [same API](runbooks/application-chart.md#v2-api-cutover). Both profiles use the V91 storage layout with [V92 scoring](runbooks/workstation-postgres.md#batched-round-summaries-and-read-replicas). For a synthetic rehearsal, use Spring profiles `local,rewrite` and an explicit `RATING_REWRITE_JDBC_URL` in a fresh disposable project. Supply isolated app credentials through `RATING_DB_USER` and `RATING_DB_PASSWORD`. The pool schema is `howuliking_v2`. Keep the separate workers on the same isolated database and schema. The [rewrite procedure](runbooks/workstation-benchmarks.md#isolated-rewrite) covers the migration runner and grants. Leave the existing release profiles, origins, keys and data alone.
 
 ## Backend deployment settings
 
@@ -39,9 +39,11 @@ Use a separate private, unversioned `RATING_DATA_EXPORT_BUCKET`. Exclude ZIPs fr
 
 ### Worker concurrency and outbound deadlines
 
-`RATING_PHOTO_WORKERS` is per API instance. Each slot handles up to eight due uploads in succession, claiming one at a time. Tune it against CPU, storage latency, moderation capacity and queue age. For isolated OCR trials the image accepts `OCR_INTRA_OP_THREADS` from 1 to 3, default 2. `RATING_PHOTO_POLL_MS` trades pickup latency for idle queries. Keep provider calls outside transactions. Use expiring primary leases and recheck ownership before publishing or deleting objects. [Photo jobs](../backend/src/main/java/app/howuliking/media/MediaUploadJob.java)
+`RATING_PHOTO_WORKERS` is per API instance. Each slot handles up to eight due uploads in succession, claiming one at a time. Tune it against CPU, storage latency, moderation capacity and queue age. For isolated OCR trials the image accepts `OCR_INTRA_OP_THREADS` from 1 to 3, default 2. `RATING_PHOTO_POLL_MS` controls the recovery sweep (default 5,000 ms). The API schedules a local wake-up 150 ms after reservation and when retries come due, grouping deadlines into 50 ms windows. Other replicas and restarted workers recover missed work from PostgreSQL. While a transfer is missing, workers check again after 350 ms for the first two seconds, then after one second until age ten seconds, five seconds until age one minute and 30 seconds thereafter. Missing objects do not consume provider retries. Keep provider calls outside transactions. Use expiring primary leases and recheck ownership before publishing or deleting objects. [Photo jobs](../backend/src/main/java/app/howuliking/media/MediaUploadJob.java)
 
 [Outbound timeouts](../privacy-jobs/src/main/java/app/howuliking/OutboundTimeouts.java) use positive milliseconds. SDK deadlines, signed URL expiry and database leases are independent. Verify [SDK binding](../backend/src/test/java/app/howuliking/media/MediaStorageConfigurationTest.java) and recovery with a stalled provider.
+
+The [internal webhook](runbooks/application-chart.md#internal-upload-webhook) is opt-in. The API defaults to loopback when enabled manually. Helm sets `RATING_PHOTO_WEBHOOK_ENABLED`, `RATING_PHOTO_WEBHOOK_BIND`, `RATING_PHOTO_WEBHOOK_PORT` and the Secret reference for `RATING_PHOTO_WEBHOOK_TOKEN`. With callbacks enabled the initial 150 ms wake-up is replaced by a five-second reservation grace period and immediate callback claims. Keep the recovery sweep enabled.
 
 ### Workstation Redis
 

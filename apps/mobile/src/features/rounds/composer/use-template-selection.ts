@@ -1,9 +1,10 @@
+import { TemplatesApi } from '@howuliking/api-client';
 import { useCallback, useEffect, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
-import { api, isApiSessionCurrent, type Question, type Template } from '@/api';
+import { createApiConfiguration, isApiSessionCurrent, type Question, type Template } from '@/api';
 import { phoneTemplate } from '@/features/templates/phone-templates';
 import { useProductAnalytics } from '@/product-analytics';
-import { useData, useSession } from '@/state';
+import { useDemoData, useSession } from '@/state';
 import { templateRow } from '@/use-directory';
 import type { RoundDraft } from '@/features/rounds/round-draft';
 
@@ -24,7 +25,7 @@ export function useTemplateSelection({ accountId, enabled, editableDraft, update
 }) {
   const { templateId, selection } = useLocalSearchParams<{ templateId?: string; selection?: string }>();
   const { sessionId, demoMode } = useSession();
-  const { templates: demoTemplates } = useData();
+  const { templates: demoTemplates } = useDemoData();
   const { record } = useProductAnalytics();
   const [result, setResult] = useState<TemplateResult>();
   const active = result && result.id === templateId && result.selection === selection ? result : undefined;
@@ -58,7 +59,7 @@ export function useTemplateSelection({ accountId, enabled, editableDraft, update
       try {
         const template = id.startsWith('phone-') ? phoneTemplate(accountId, id)
           : demoMode ? demoTemplates.find(item => item.id === id)
-          : templateRow(await api.clients(sessionId!).templates.getTemplate({ id }, { signal: request.signal }));
+          : templateRow(await new TemplatesApi(createApiConfiguration({ sessionId })).getTemplate({ id }, { signal: request.signal }));
         if (!current() || !editableDraft()) return;
         if (!template || template.id !== id) throw new Error('Template unavailable');
         chooseTemplate(template);

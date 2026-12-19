@@ -12,7 +12,6 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
 import static app.howuliking.generated.model.ModerationRuleAction.*;
@@ -99,8 +98,7 @@ class StoreBetaTextPolicyTest {
     }
 
     @Test void discoverAddsASeparateRestrictionOnTargetedInsults() {
-        var service = new ContentScreeningService(null, null, null, rules, false, false);
-        ReflectionTestUtils.setField(service, "prePublish", true);
+        var service = new ContentScreeningService(null, null, rules, false, ModerationMode.PRE_PUBLISH);
         String insult = "You’re an idiot!";
         service.checkText(ROUND, List.of(insult), "Friends");
         service.checkText(TEMPLATE, List.of(insult), "Link", null);
@@ -109,8 +107,8 @@ class StoreBetaTextPolicyTest {
             assertThatThrownBy(() -> service.checkDiscover(field.get(0), field.get(1), List.of(field.get(2))))
                     .isInstanceOfSatisfying(ApiFailure.class, failure -> assertThat(failure.code()).isEqualTo("TEXT_FLAGGED"));
         }
-        ReflectionTestUtils.setField(service, "prePublish", false);
-        service.checkDiscover(insult, insult, List.of(insult));
+        var local = new ContentScreeningService(null, null, rules, false, ModerationMode.SYNCHRONOUS);
+        local.checkDiscover(insult, insult, List.of(insult));
     }
 
     @Test void siteOverridesAndMissingEnvironmentKeepTheirDistinctMeaning() {

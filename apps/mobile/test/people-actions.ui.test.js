@@ -32,15 +32,17 @@ jest.doMock("@/use-directory", () => ({ PageControls: () => null, useDirectory: 
       refresh: async () => { ++people.refreshes; if (kind === 'people' && people.afterRefresh) people.matches = people.afterRefresh; },
       remove: () => { people.request = undefined; }
     }) }));
-jest.doMock("@/api", () => ({ api: {
-      createFriendLink: async () => { ++people.creates; if (people.shareFailure) throw people.shareFailure; return people.link; },
-      getFriendLink: async () => { ++people.reads; return people.linkPreview(); },
-      acceptFriendLink: async () => { ++people.acceptances; return people.acceptLink(); },
-      sendFriendRequest: async () => { if (people.relationshipFailure) throw people.relationshipFailure; return people.request; },
-      decideFriendRequest: async (...args) => { people.decisions.push(args); return people.request; }
-    }, isApiSessionCurrent: session => session === people.currentSession }));
+jest.doMock("@howuliking/api-client", () => ({ PeopleApi: class {
+  constructor({ sessionId }) { this.sessionId = sessionId; }
+  async createFriendLink() { ++people.creates; if (people.shareFailure) throw people.shareFailure; return people.link; }
+  async getFriendLink() { ++people.reads; return people.linkPreview(); }
+  async acceptFriendLink() { ++people.acceptances; return people.acceptLink(); }
+  async sendFriendRequest() { if (people.relationshipFailure) throw people.relationshipFailure; return people.request; }
+  async decideFriendRequest(input) { people.decisions.push([input, this.sessionId]); return people.request; }
+} }));
+jest.doMock("@/api", () => ({ createApiConfiguration: options => options, isApiSessionCurrent: session => session === people.currentSession }));
 jest.doMock("@/api-errors", () => ({ describeApiError: async (failure, fallback) => failure?.problem ?? { message: fallback }, writeOutcomeUncertain: status => !status || status === 408 || status >= 500 }));
-jest.doMock("@/state", () => ({ useSession: () => people.session, useData: () => ({people: []}) }));
+jest.doMock("@/state", () => ({ useSession: () => people.session, useDemoData: () => ({people: []}) }));
 jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), useColors: () => ({}), spacing: {}, listRowInsets: {}, typography: {} }));
 jest.doMock("@/design-system/ui", () => {
   const container = ({ children }) => children ?? null;
@@ -207,7 +209,7 @@ test('request decisions use the active recipient and discard a confirmation from
   people.currentSession = 'session';
   people.friends = [sender];
   await act(async () => { people.buttons.get('Accept')(); });
-  assert.deepEqual(people.decisions, [['pending', 'ACCEPT', 'session']]);
+  assert.deepEqual(people.decisions, [[{ id: 'pending', friendDecision: { decision: 'ACCEPT' } }, 'session']]);
   assert.ok(people.text.includes('Added River to your friends.'));
   assert.ok(people.text.includes('River'));
   assert.equal(people.buttons.has('View friend'), false);

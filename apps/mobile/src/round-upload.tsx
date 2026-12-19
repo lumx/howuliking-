@@ -1,9 +1,9 @@
 import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID } from 'expo-crypto';
-import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import type { MediaUploadInput } from '@howuliking/api-client';
-import { api, isApiSessionCurrent } from '@/api';
+import { MediaApi, RoundsApi, type MediaUploadInput } from '@howuliking/api-client';
+import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { beginDiagnostic } from '@/diagnostic-events';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
@@ -21,27 +21,13 @@ type Progress = RoundUploadProgress;
 export type { SendReceipt } from '@/features/rounds/round-upload-journal';
 export { roundPhotoProgress } from '@/features/rounds/round-upload-progress';
 
-type RoundUpload = {
-  loading: boolean;
-  pending: boolean;
-  progress?: Progress;
-  roundId?: string;
-  roundTitle?: string;
-  showReceipt: boolean;
-  dismissReceipt(): void;
-  rememberResult(receipt: SendReceipt): Promise<void>;
-  start(draft: RoundDraft, friendIds: string[]): Promise<void>;
-  cancel(): Promise<void>;
-  retry(): void;
-  clearResult(): void;
-};
-
-const Context = createContext<RoundUpload | undefined>(undefined);
+const Context = createContext<ReturnType<typeof useRoundUploadState> | undefined>(undefined);
 const { preparing, transferring, confirming, processing, cancelling: cancellingSend } = uploadProgress;
 
-export function RoundUploadProvider({ children }: PropsWithChildren) {
+function useRoundUploadState() {
   const { user, sessionId, demoMode } = useSession();
   const accountId = user?.id;
+  const rounds = useMemo(() => new RoundsApi(createApiConfiguration({ sessionId })), [sessionId]);
   const { begin } = useProductAnalytics();
   const failedUpload = useRef<{ key: string; record: ReturnType<typeof begin> }>(undefined);
   const storageKey = accountId && roundUploadStorageKey(accountId);
@@ -49,17 +35,39 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const [readAttempt, setReadAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; attempt: number }>();
   const loading = Boolean(storageKey && (loaded?.key !== storageKey || loaded.attempt !== readAttempt));
-  const [revision, setRevision] = useState(0);
   const [job, setJob] = useState<Pending>();
   const current = useRef<Pending>(undefined);
   const [progress, setProgress] = useState<Progress>();
-  const [receipt, setReceipt] = useState<SendReceipt>();
-  const [showReceipt, setShowReceipt] = useState(false);
-  const dismissReceipt = useCallback(() => setShowReceipt(false), []);
+  const [receipt, setReceipt] = useState<SendReceipt & { visible?: boolean }>();
+  const dismissReceipt = useCallback(() => setReceipt(value => value?.visible ? { ...value, visible: false } : value), []);
   const starting = useRef(false);
   const cancelling = useRef(false);
   const pendingWrite = useRef<Promise<void>>(undefined);
   const retryAfter = useRef(0);
+
+  // Keep the journal replayable until proof of publication is safely stored.
+  const finish = useCallback(async (active: () => boolean, published?: SendReceipt, pending?: Pending) => {
+    if (!accountId || !storageKey || !receiptKey || !active()) return;
+    const sent = published && { id: published.id, title: published.title };
+    if (sent) {
+      await encryptedStorage.setItem(receiptKey, JSON.stringify(sent));
+      if (!active()) return;
+      await clearRoundDraft(accountId);
+      if (!active()) return;
+    }
+    await encryptedStorage.removeItem(storageKey);
+    if (pending) discardUploadFiles(pending.key);
+    if (!active()) return;
+    current.current = undefined;
+    setJob(undefined);
+    setProgress(undefined);
+    if (sent) {
+      setReceipt({ ...sent, visible: true });
+      if (pending && failedUpload.current?.key === pending.key) failedUpload.current.record('RETRY_SUCCEEDED');
+    }
+    failedUpload.current = undefined;
+    return true;
+  }, [accountId, receiptKey, storageKey]);
 
   useEffect(() => {
     if (!accountId || !storageKey || !receiptKey) return;
@@ -71,49 +79,41 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     ]).then(async ([saved, savedReceipt]) => {
       if (!active) return;
       const pending = saved === null ? undefined : readPendingRoundUpload(saved);
-      let recovered = false;
+      setReceipt(savedReceipt);
       if (saved !== null && !pending) {
         // The draft is independent of the upload journal. A lost response may hide a successful send.
         const draft = await readRoundDraft(accountId);
         if (!active || !sessionId || !isApiSessionCurrent(sessionId)) return;
+        const currentSession = () => active && isApiSessionCurrent(sessionId);
+        let sent: SendReceipt | undefined;
         if (draft?.idempotencyKey) {
           checkingDelivery = true;
-          const sent = await api.publishedRound(draft.idempotencyKey, sessionId).catch(cause => {
+          sent = await rounds.getPublishedRound({ idempotencyKey: draft.idempotencyKey }).catch(cause => {
             if (accessDenialStatus(cause) !== 404) throw cause;
+            return undefined;
           });
           checkingDelivery = false;
-          if (!active || !isApiSessionCurrent(sessionId)) return;
-          if (sent) {
-            savedReceipt = { id: sent.id, title: sent.title };
-            await encryptedStorage.setItem(receiptKey, JSON.stringify(savedReceipt));
-            if (!active || !isApiSessionCurrent(sessionId)) return;
-            await clearRoundDraft(accountId);
-            if (!active || !isApiSessionCurrent(sessionId)) return;
-            recovered = true;
-          }
         }
-        await encryptedStorage.removeItem(storageKey);
-        if (!active) return;
+        if (!await finish(currentSession, sent)) return;
+      } else {
+        current.current = pending;
+        setJob(pending);
+        setProgress(undefined);
       }
-      current.current = pending;
-      setJob(pending);
-      setReceipt(savedReceipt);
-      if (recovered) setShowReceipt(true);
-      setProgress(undefined);
       setLoaded({ key: storageKey, attempt: readAttempt });
     }).catch(() => {
       if (active) setProgress({ message: '', error: checkingDelivery
         ? 'Couldn’t check whether your round was sent. Your draft is saved.' : 'Couldn’t open the saved upload.' });
     });
     return () => { active = false; };
-  }, [accountId, demoMode, readAttempt, storageKey, receiptKey, sessionId]);
+  }, [accountId, demoMode, finish, readAttempt, rounds, storageKey, receiptKey, sessionId]);
 
   useEffect(() => {
     if (!accountId || !storageKey || !sessionId || !job) return;
     let stopped = false;
     let running = false;
+    const media = new MediaApi(createApiConfiguration({ sessionId }));
     const transfers = new RoundPhotoTransfers();
-    let transferStarted = false;
     let transferInterrupted = false;
     let byteSample: { id: string; input: MediaUploadInput } | undefined;
     let sampling = false;
@@ -170,7 +170,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     };
 
     async function reconcile() {
-      if (!active() || running || cancelling.current) return;
+      if (!active() || running) return;
       if (Date.now() < retryAfter.current) {
         schedule();
         return;
@@ -178,8 +178,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       running = true;
       const diagnostic = beginDiagnostic('ROUND_RECONCILIATION');
       let reservationTraceId: string | undefined;
-      let reserving = false;
-      let checkingRemote = false;
+      let phase: 'prepare' | 'check' | 'reserve' = 'prepare';
       let pending = current.current!;
       try {
         if (pending.audienceReviewRequired) {
@@ -216,18 +215,18 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         if (!active()) return;
         if (!pending.cancelRequested) setProgress(previous => previous?.photoStage === 'preparing' ? transferring : previous);
         const prepared = pending.prepared!;
-        checkingRemote = true;
-        let status = pending.id ? await api.mediaUpload(pending.id, sessionId!) : undefined;
+        phase = 'check';
+        let status = pending.id ? await media.getMediaUpload({ id: pending.id }) : undefined;
         if (!active()) return;
         reservationTraceId = status?.reservationTraceId;
         const nativeFailures = status && !pending.cancelRequested ? await failedPhotoTransfers(status, !!prepared.thumbnail) : [];
         if (!active()) return;
-        const failedVariants = new Set(transferStarted ? [...transfers.failedVariants, ...nativeFailures] : []);
+        const failedVariants = new Set(transfers.started ? [...transfers.failedVariants, ...nativeFailures] : []);
         if (!status || (!pending.cancelRequested && !transferInterrupted && status.status === 'UPLOADING'
           && (failedVariants.size || transfers.needsReservation(status)))) {
-          reserving = true;
-          status = await api.reserveMediaUpload(pending.key, prepared, sessionId!);
-          reserving = false;
+          phase = 'reserve';
+          status = await media.reserveMediaUpload({ idempotencyKey: pending.key, mediaUploadInput: prepared });
+          phase = 'check';
           if (!active()) return;
           if (!pending.id) {
             pending = { ...pending, id: status.id };
@@ -235,10 +234,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           }
           if (!pending.cancelRequested && status.status === 'UPLOADING' && active()) {
             transferInterrupted = Boolean(status.transfers?.some(({ variant }) => failedVariants.has(variant)));
-            if (!transferInterrupted) {
-              transfers.sendMissing(status, pending.key);
-              transferStarted = true;
-            }
+            if (!transferInterrupted) transfers.sendMissing(status, pending.key);
           }
         }
         if (!active()) return;
@@ -246,28 +242,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         if ((status.status === 'SUCCEEDED' && status.roundId) || pending.cancelRequested) {
           stopMeasuring();
           if (pending.cancelRequested && uploadPending(status)) {
-            await api.cancelMediaUpload(status.id, sessionId!);
+            await media.cancelMediaUpload({ id: status.id });
           }
           if (!active()) return;
           const sent = status.roundId ? { id: status.roundId, title: pending.round.title } : undefined;
-          if (sent) {
-            if (receiptKey) await encryptedStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
-            await clearRoundDraft(accountId!);
-          }
-          await encryptedStorage.removeItem(storageKey!);
-          discardUploadFiles(job!.key);
-          if (active()) {
+          if (await finish(active, sent, pending)) {
             diagnostic?.finish({ outcome: 'SUCCESS', traceId: reservationTraceId });
-            current.current = undefined;
-            setJob(undefined);
-            if (status.roundId && failedUpload.current?.key === pending.key) failedUpload.current.record('RETRY_SUCCEEDED');
-            failedUpload.current = undefined;
-            if (sent) {
-              if (!pending.cancelRequested) signalUploadSuccess(status.id);
-              setReceipt(sent);
-              setShowReceipt(true);
-            }
-            setProgress(undefined);
+            if (sent && !pending.cancelRequested) signalUploadSuccess(status.id);
           }
           return;
         }
@@ -317,14 +298,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         diagnostic?.finish({ outcome: problem.status ? 'HTTP_ERROR' : 'UNEXPECTED',
           status: problem.status, traceId: reservationTraceId });
         const permanent = cause instanceof PhotoPreparationError
-          || (!pending.id && reserving && problem.status !== undefined
+          || (!pending.id && phase === 'reserve' && problem.status !== undefined
             && ([400, 409, 413, 415, 422].includes(problem.status)
               || (problem.status === 403 && problem.code === 'TERMS_REQUIRED')));
         const audienceReviewRequired = permanent && requiresAudienceReview(problem.code);
-        const outcome: RoundDeliveryOutcome = checkingRemote && !pending.cancelRequested
+        const outcome: RoundDeliveryOutcome = phase !== 'prepare' && !pending.cancelRequested
           ? deliveryOutcome(problem.status) : 'rejected';
-        const unknownDelivery = !pending.cancelRequested && checkingRemote && outcome === 'unknown'
-          && !problem.retryAfterSeconds;
+        const unknownDelivery = outcome === 'unknown' && !problem.retryAfterSeconds;
         if (audienceReviewRequired) {
           await save({ ...pending, audienceReviewRequired }).catch(() => {});
           if (!active()) return;
@@ -357,7 +337,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       if (state === 'active') void reconcile();
     });
     return () => { stopped = true; clearTimeout(timer); stopMeasuring(); listener.remove(); };
-  }, [accountId, begin, job, receiptKey, revision, sessionId, storageKey]);
+  }, [accountId, begin, finish, job, sessionId, storageKey]);
 
   async function start(draft: RoundDraft, friendIds: string[]) {
     if (demoMode || !accountId || !storageKey || (!draft.photoName && !(draft.photoDetailName && draft.photoThumbnailName))
@@ -377,10 +357,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           recipients: { friendIds: [...new Set(friendIds)], groupIds: [] },
         },
       };
+      if (!sessionId || !isApiSessionCurrent(sessionId)) return;
       await saveRoundDraft(accountId, draft);
+      if (!isApiSessionCurrent(sessionId)) return;
       await encryptedStorage.setItem(storageKey, JSON.stringify(next));
+      if (!isApiSessionCurrent(sessionId)) return;
       current.current = next;
-      setShowReceipt(false);
+      dismissReceipt();
       setProgress(preparing);
       setJob(next);
     } finally {
@@ -395,23 +378,23 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     const next = { ...pending, cancelRequested: true };
     current.current = next;
     try {
+      const active = () => current.current === next && isApiSessionCurrent(sessionId);
       await pendingWrite.current?.catch(() => {});
+      if (!active()) return;
       if (!progress?.terminal && !pending.audienceReviewRequired && pending.prepared) {
         // A lost reservation or cancellation response must never resume the send on relaunch.
         if (next.id) void stopPhotoTransfer(next.id).catch(() => {});
         setProgress(cancellingSend);
         await encryptedStorage.setItem(storageKey, JSON.stringify(next));
-        setJob(next);
+        if (active()) setJob(next);
         return;
       }
-      await encryptedStorage.removeItem(storageKey);
-      current.current = undefined;
-      discardUploadFiles(pending.key);
-      setJob(undefined);
-      setProgress(undefined);
+      const sent = progress?.code === 'IDEMPOTENCY_MISMATCH'
+        ? await rounds.getPublishedRound({ idempotencyKey: pending.round.publishKey }) : undefined;
+      await finish(active, sent, pending);
     } catch (cause) {
       const problem = await describeApiError(cause, 'Couldn’t cancel. Check the round status and try again.');
-      setProgress({ message: '', error: problem.message, terminal: progress?.terminal, code: progress?.code,
+      if (current.current === next && isApiSessionCurrent(sessionId)) setProgress({ message: '', error: problem.message, terminal: progress?.terminal, code: progress?.code,
         cancelling: !progress?.terminal });
       throw cause;
     } finally {
@@ -419,13 +402,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     }
   }
 
-  return <Context.Provider value={{
-    loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, showReceipt, dismissReceipt, start, cancel,
-    rememberResult: async (sent) => {
+  return {
+    loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, showReceipt: Boolean(receipt?.visible), dismissReceipt, start, cancel,
+    rememberResult: async (sent: SendReceipt) => {
       if (demoMode) { setReceipt(sent); return; }
       if (!receiptKey || !sessionId || !isApiSessionCurrent(sessionId)) return;
-      setReceipt(sent);
-      await encryptedStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
+      await encryptedStorage.setItem(receiptKey, JSON.stringify(sent));
+      if (isApiSessionCurrent(sessionId)) setReceipt(sent);
     },
     retry: () => {
       if (Date.now() < retryAfter.current) return;
@@ -435,14 +418,17 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       }
       if (loading) setReadAttempt((value) => value + 1);
       if (job) setProgress(job.cancelRequested ? cancellingSend : { message: 'Checking delivery…' });
-      setRevision((value) => value + 1);
+      if (current.current) setJob({ ...current.current });
     },
     clearResult: () => {
       setReceipt(undefined);
-      setShowReceipt(false);
       if (receiptKey) void encryptedStorage.removeItem(receiptKey).catch(() => {});
     },
-  }}>{children}</Context.Provider>;
+  };
+}
+
+export function RoundUploadProvider({ children }: PropsWithChildren) {
+  return <Context.Provider value={useRoundUploadState()}>{children}</Context.Provider>;
 }
 
 export function useRoundUpload() {

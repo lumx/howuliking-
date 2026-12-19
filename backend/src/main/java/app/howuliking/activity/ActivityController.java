@@ -19,16 +19,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-class ActivityController implements ActivityApi {
-    private final ActivityFeed feed;
-    private final PushSettings push;
-    private final ConditionalResponse conditional;
-
-    ActivityController(ActivityFeed feed, PushSettings push, ConditionalResponse conditional) {
-        this.feed = feed;
-        this.push = push;
-        this.conditional = conditional;
-    }
+record ActivityController(
+        ActivityFeed feed,
+        PushSettings push,
+        ConditionalResponse conditional) implements ActivityApi {
 
     @Override
     public ResponseEntity<ActivityPage> listActivityFeed(ActivityFeedView view, String cursor, String q, String ifNoneMatch,

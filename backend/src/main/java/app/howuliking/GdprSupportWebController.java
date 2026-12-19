@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.ModelAndView;
-import org.springframework.web.servlet.view.RedirectView;
 
 import static org.springframework.format.annotation.DateTimeFormat.ISO.DATE;
 
@@ -178,11 +177,7 @@ class GdprSupportWebController {
     }
 
     private static ModelAndView afterPost(UUID id) {
-        var redirect = new RedirectView(PATH + "/" + id);
-        redirect.setStatusCode(HttpStatus.SEE_OTHER);
-        redirect.setHttp10Compatible(false);
-        redirect.setExposeModelAttributes(false);
-        return new ModelAndView(redirect);
+        return ModerationWebController.afterPost(PATH + "/" + id);
     }
 
     @ExceptionHandler(ApiFailure.class)
@@ -203,9 +198,7 @@ class GdprSupportWebController {
     }
 
     private ModelAndView recover(ApiFailure failure, String field, HttpServletRequest request) {
-        var view = new ModelAndView(VIEW);
-        view.setStatus(failure.status());
-        view.addObject("error", failure.status().is5xxServerError() ? "Try again in a moment." : failure.getMessage());
+        var view = ModerationWebController.unavailable(failure);
         if (!"POST".equals(request.getMethod())
                 || (failure.status() != HttpStatus.BAD_REQUEST && failure.status() != HttpStatus.CONFLICT)) return view;
 

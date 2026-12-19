@@ -21,6 +21,11 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "Recurring storage or moderation errors"}
+      - alert: BetaPhotoChecksIncomplete
+        expr: sum(increase({job="spring",__name__=~"rating_photo_prepublish_checks_total|rating_photo_malware_total",outcome=~"incomplete|unavailable"}[5m])) >= 3
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Photo checks repeatedly incomplete or scanner unavailable"}
       - alert: BetaPhotoBacklog
         expr: max(rating_beta_kpi{name="photo_processing"}) > 8
         for: 10m

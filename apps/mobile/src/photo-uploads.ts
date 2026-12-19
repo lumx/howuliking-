@@ -2,8 +2,8 @@ import { requireNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
-import type { MediaUploadInput, MediaUploadKind, MediaUploadStatus, MediaUploadTransfer, QueuedRoundInput } from '@howuliking/api-client';
-import { api, isApiSessionCurrent } from '@/api';
+import { MediaApi, type MediaUploadInput, type MediaUploadKind, type MediaUploadStatus, type MediaUploadTransfer, type QueuedRoundInput } from '@howuliking/api-client';
+import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { playHaptic } from '@/haptics';
 import { beginDiagnostic, diagnosticEpoch } from '@/diagnostic-events';
 import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
@@ -143,7 +143,7 @@ type VariantAttempt = { count: number; retryAt?: number; failed?: boolean; compl
 
 // One instance per reconciliation loop. Reopening the app or tapping Retry checks the same reservation.
 export class RoundPhotoTransfers {
-  private started = false;
+  started = false;
   private attempts = new Map<Variant, VariantAttempt>();
   private staged = new Set<Variant>();
 
@@ -259,7 +259,8 @@ export class PhotoProcessingError extends Error {
 }
 
 export async function processAvatar(upload: PreparedUpload, sessionId: string, onChecking?: () => void) {
-  let job = await api.reserveMediaUpload(upload.key, upload.input, sessionId);
+  const client = new MediaApi(createApiConfiguration({ sessionId }));
+  let job = await client.reserveMediaUpload({ idempotencyKey: upload.key, mediaUploadInput: upload.input });
   if (job.status === 'UPLOADING') {
     await Promise.all((job.transfers ?? []).map((target) => transfer(job, upload.key, target, 'AVATAR')));
   }
@@ -267,7 +268,7 @@ export async function processAvatar(upload: PreparedUpload, sessionId: string, o
   while (uploadPending(job) && isApiSessionCurrent(sessionId) && Date.now() < deadline) {
     if (job.status === 'PROCESSING') onChecking?.();
     await new Promise((resolve) => setTimeout(resolve, 1_500));
-    job = await api.mediaUpload(job.id, sessionId);
+    job = await client.getMediaUpload({ id: job.id });
     if ((await failedPhotoTransfers(job, false)).length) break;
   }
   if (job.status === 'SUCCEEDED' && job.assetId) {

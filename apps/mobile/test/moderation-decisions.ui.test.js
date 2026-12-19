@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import { waitFor } from '@testing-library/react-native';
 import { mountProvider } from './mount-provider';
 
 const fixture = {};
@@ -30,7 +31,8 @@ jest.doMock('@/design-system/ui', () => ({
 }));
 jest.doMock('@howuliking/api-client', () => ({
   CreatorModerationApi: class {
-    async listMyModerationDecisionsRaw({ cursor }) {
+    async listMyModerationDecisionsRaw({ cursor }, { signal }) {
+      if (cursor && fixture.more) return fixture.more(signal);
       fixture.cursor = cursor;
       return { raw: { headers: { get: () => cursor ? null : 'next' } },
         value: async () => [{ ...fixture.item, id: cursor || 'first', roundTitle: cursor ? 'Older' : 'Recent' }] };
@@ -51,15 +53,17 @@ test('shows the reason, submits the creator’s explanation and displays the pen
     decidedAt: new Date(), appealUntil: new Date(Date.now() + 86400000) };
   const page = await mountProvider(Screen, () => undefined);
   try {
-    assert.ok(fixture.text.some(line => line.includes(fixture.item.reason)));
+    await waitFor(() => assert.ok(fixture.text.some(line => line.includes(fixture.item.reason))));
     assert.equal(fixture.button.label, 'Request review');
     await act(async () => fixture.field.onChangeText('  Please recheck  '));
     await act(async () => fixture.appState('background'));
+    fixture.field = undefined;
     await act(async () => fixture.appState('active'));
+    await waitFor(() => assert.ok(fixture.field));
     assert.equal(fixture.field.value, '  Please recheck  ');
     await act(async () => fixture.button.onPress());
     assert.deepEqual(fixture.request, { id: 'decision', creatorAppealInput: { explanation: 'Please recheck' } });
-    assert.ok(fixture.text.some(line => line.includes('Appeal awaiting review')));
+    await waitFor(() => assert.ok(fixture.text.some(line => line.includes('Appeal awaiting review'))));
   } finally { await page.close(); }
 });
 
@@ -69,7 +73,7 @@ test('expired decisions show the deadline state and omit the appeal action', asy
   fixture.item = { surface: 'PHOTO', state: 'REMOVED', reason: 'Image policy', decidedAt: new Date(0), appealUntil: new Date(0) };
   const page = await mountProvider(Screen, () => undefined);
   try {
-    assert.ok(fixture.text.includes('The appeal window has ended.'));
+    await waitFor(() => assert.ok(fixture.text.includes('The appeal window has ended.')));
     assert.equal(fixture.button, undefined);
   } finally { await page.close(); }
 });
@@ -100,10 +104,10 @@ test('load older decisions follows the server cursor and shows the right title',
   fixture.item = { surface: 'ROUND', state: 'REMOVED', decidedAt: new Date(), appealUntil: new Date(Date.now() + 86400000) };
   const page = await mountProvider(Screen, () => undefined);
   try {
-    assert.equal(fixture.button.label, 'Load older decisions');
+    await waitFor(() => assert.equal(fixture.button.label, 'Load older decisions'));
     await act(async () => fixture.button.onPress());
     assert.equal(fixture.cursor, 'next');
-    assert.equal(fixture.row.label, 'Older');
+    await waitFor(() => assert.equal(fixture.row.label, 'Older'));
     assert.match(fixture.row.detail, /Round · Removed .*Appeal by/);
   } finally { fixture.params = undefined; await page.close(); }
 });
@@ -114,10 +118,35 @@ test('policy warnings appear on the list and clear when the app leaves the foreg
   fixture.warnings = [{ id: 'notice', issuedAt: new Date(), message: 'Please ask permission first.' }];
   const page = await mountProvider(Screen, () => undefined);
   try {
-    assert.ok(fixture.text.some(line => line.includes('Please ask permission first.')));
+    await waitFor(() => assert.ok(fixture.text.some(line => line.includes('Please ask permission first.'))));
     assert.equal(fixture.notice.persistent, true);
     fixture.text = [];
     await act(async () => fixture.appState('background'));
     assert.equal(fixture.text.length, 0);
   } finally { fixture.params = undefined; fixture.warnings = undefined; await page.close(); }
+});
+
+test('an older page can be retried and a late response cannot restore hidden decisions', async () => {
+  fixture.params = {};
+  fixture.text = [];
+  fixture.button = fixture.row = undefined;
+  fixture.item = { surface: 'ROUND', state: 'REMOVED', decidedAt: new Date(), appealUntil: new Date(0) };
+  fixture.more = async () => { throw new Error('Offline'); };
+  const view = await mountProvider(Screen, () => undefined);
+  try {
+    await waitFor(() => assert.equal(fixture.button.label, 'Load older decisions'));
+    await act(async () => fixture.button.onPress());
+    await waitFor(() => assert.equal(fixture.button.label, 'Retry loading older decisions'));
+    assert.equal(fixture.row.label, 'Recent');
+    const pending = Promise.withResolvers();
+    let request;
+    fixture.more = signal => { request = signal; return pending.promise; };
+    await act(async () => fixture.button.onPress());
+    await act(async () => fixture.appState('background'));
+    assert.equal(request.aborted, true);
+    fixture.row = undefined;
+    await act(async () => pending.resolve({ raw: { headers: { get: () => null } },
+      value: async () => [{ ...fixture.item, id: 'late', roundTitle: 'Private' }] }));
+    assert.equal(fixture.row, undefined);
+  } finally { fixture.params = fixture.more = undefined; await view.close(); }
 });

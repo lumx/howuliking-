@@ -57,8 +57,7 @@ class RoundDirectory {
                     %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
                 where r.owner_id = :owner and r.status <> 'DELETED'
-                    and not exists (select from moderation_holds h where h.surface='ROUND' and h.target_id=r.id)
-                    and not exists (select from moderation_holds h where h.surface='PHOTO' and h.target_id=r.asset_id)
+                    and moderation_round_visible(r.id, r.asset_id)
                     and (:q = '' or strpos(lower(r.title),lower(:q)) > 0)
                     and (:includeHidden or not r.hidden)
                     and (cast(:start as timestamptz) is null or r.created_at >= :start and r.created_at < :end)

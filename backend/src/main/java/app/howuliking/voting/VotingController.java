@@ -13,16 +13,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-class VotingController implements VotingApi {
-    private final BallotService ballots;
-    private final ConditionalResponse conditional;
-    private final AccountService accounts;
-
-    VotingController(BallotService ballots, ConditionalResponse conditional, AccountService accounts) {
-        this.ballots = ballots;
-        this.conditional = conditional;
-        this.accounts = accounts;
-    }
+record VotingController(
+        BallotService ballots,
+        ConditionalResponse conditional,
+        AccountService accounts) implements VotingApi {
 
     @Override
     public ResponseEntity<BallotReceipt> submitBallot(UUID id, BallotInput input) {

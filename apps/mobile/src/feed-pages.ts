@@ -66,11 +66,15 @@ export async function updateFeedPages<T extends { id: string }>(
   return pages;
 }
 
-export function feedItems<T extends { id: string }>(pages: FeedPage<T>[]) {
-  const seen = new Set<string>();
-  return pages.flatMap(({ items }) => items.filter(({ id }) => {
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  }));
+export function feedSnapshot<T extends { id: string }>(pages: FeedPage<T>[]) {
+  const verified = new Map<string, number | undefined>();
+  const items: T[] = [];
+  for (const page of pages) {
+    for (const item of page.items) {
+      if (verified.has(item.id)) continue;
+      verified.set(item.id, page.verifiedAt);
+      items.push(item);
+    }
+  }
+  return { items, verified };
 }

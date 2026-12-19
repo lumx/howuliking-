@@ -21,21 +21,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-class RoundController implements RoundsApi {
-    private final RoundService rounds;
-    private final RoundDirectory directory;
-    private final ConditionalResponse conditional;
-    private final AccountService accounts;
-    private final BallotService ballots;
-
-    RoundController(RoundService rounds, RoundDirectory directory, ConditionalResponse conditional,
-            AccountService accounts, BallotService ballots) {
-        this.directory = directory;
-        this.rounds = rounds;
-        this.conditional = conditional;
-        this.accounts = accounts;
-        this.ballots = ballots;
-    }
+record RoundController(
+        RoundService rounds,
+        RoundDirectory directory,
+        ConditionalResponse conditional,
+        AccountService accounts,
+        BallotService ballots) implements RoundsApi {
 
     @Override
     public ResponseEntity<Round> publishRound(String idempotencyKey, PublishRoundRequest input) {

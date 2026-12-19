@@ -120,7 +120,7 @@ class AppealReviews {
         return updated == 1;
     }
 
-    private void audit(UUID id, UUID reviewer, String surface) {
+    void audit(UUID id, UUID reviewer, String surface) {
         jdbc.sql("insert into moderation_appeal_access(review_id,reviewer_id,surface) values(:id,:reviewer,:surface)")
                 .param("id",id).param("reviewer",reviewer).param("surface",surface).update();
     }

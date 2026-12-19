@@ -21,21 +21,10 @@ fi
 keystore=$(realpath "$keystore")
 password_file=$(realpath "$password_file")
 firebase_config=$(realpath "$firebase_config")
-"$repo/scripts/dev" api:generate client
 default_android_sdk="$HOME/Library/Android/sdk"
 if [[ $OSTYPE == linux* ]]; then default_android_sdk="$HOME/Android/Sdk"; fi
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_android_sdk}}"
-if [[ -n ${MOBILE_ANDROID_JAVA_HOME:-} ]]; then
-    export JAVA_HOME="$MOBILE_ANDROID_JAVA_HOME"
-elif [[ $OSTYPE == darwin* ]]; then
-    export JAVA_HOME="$(/usr/libexec/java_home -F -v 17)"
-fi
-if [[ ! -x "${JAVA_HOME:-}/bin/javac" || -z ${JAVA_HOME:-} ]]; then
-    echo "Set MOBILE_ANDROID_JAVA_HOME or JAVA_HOME to a full Android build JDK." >&2
-    exit 1
-fi
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production MOBILE_PUSH_REQUIRED=true MOBILE_FIREBASE_ANDROID_ENABLED=true
-export MOBILE_SOURCE_SHA256="$(python3 "$repo/scripts/workstation-release-settings.py" hash-mobile "$repo")"
 profile=${1:-usb}
 output_dir="$repo/.dev/mobile"
 stage_root=${TMPDIR:-"$output_dir"}
@@ -84,18 +73,31 @@ rsync -a --exclude=node_modules --exclude=.expo --exclude=.env\* --exclude=googl
   --exclude=/android/ --exclude=/ios/ \
   --exclude=build/ --exclude=.cxx/ "$repo/apps/mobile/" "$stage/apps/mobile/"
 cp "$client_package/package.json" "$stage/packages/api-client/"
-rsync -a "$client_package/generated/" "$stage/packages/api-client/generated/"
-staged_mobile_source_sha256=$(python3 "$repo/scripts/workstation-release-settings.py" hash-mobile "$stage")
-if [[ "$staged_mobile_source_sha256" != "$MOBILE_SOURCE_SHA256" ]]; then
-    echo "The Android staging copy does not match the mobile source hash." >&2
-    exit 1
-fi
 cd "$stage"
 pnpm_install_options=(--frozen-lockfile --prod=false --prefer-offline)
 if [[ -n ${MOBILE_PNPM_STORE_DIR:-} ]]; then
     pnpm_install_options+=(--store-dir "$MOBILE_PNPM_STORE_DIR")
 fi
 pnpm install "${pnpm_install_options[@]}"
+# Resolve the generator's YAML parser from the isolated, frozen install.
+cp "$client_package/mobile-spec.mjs" "$stage/packages/api-client/"
+MOBILE_CLIENT_DIR="$stage/packages/api-client" "$repo/scripts/dev" api:generate client
+export MOBILE_SOURCE_SHA256="$(python3 "$repo/scripts/workstation-release-settings.py" hash-mobile "$repo")"
+rsync -a "$client_package/generated/" "$stage/packages/api-client/generated/"
+staged_mobile_source_sha256=$(python3 "$repo/scripts/workstation-release-settings.py" hash-mobile "$stage")
+if [[ "$staged_mobile_source_sha256" != "$MOBILE_SOURCE_SHA256" ]]; then
+    echo "The Android staging copy does not match the mobile source hash." >&2
+    exit 1
+fi
+if [[ -n ${MOBILE_ANDROID_JAVA_HOME:-} ]]; then
+    export JAVA_HOME="$MOBILE_ANDROID_JAVA_HOME"
+elif [[ $OSTYPE == darwin* ]]; then
+    export JAVA_HOME="$(/usr/libexec/java_home -F -v 17)"
+fi
+if [[ ! -x "${JAVA_HOME:-}/bin/javac" || -z ${JAVA_HOME:-} ]]; then
+    echo "Set MOBILE_ANDROID_JAVA_HOME or JAVA_HOME to a full Android build JDK." >&2
+    exit 1
+fi
 cd apps/mobile
 GOOGLE_SERVICES_ANDROID="$firebase_config" pnpm exec expo prebuild --platform android --no-install
 cd android

@@ -30,10 +30,25 @@ const fixture = {
 
 jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: fixture.storage }));
 jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
-jest.doMock("@/api", () => {
-  const {api, isApiSessionCurrent} = fixture
-  return { api, isApiSessionCurrent };
-});
+jest.doMock("@/api", () => ({
+  createApiConfiguration: config => config, signOutConfiguration: logoutToken => ({ logoutToken }),
+  isApiSessionCurrent: fixture.isApiSessionCurrent,
+}));
+jest.doMock("@howuliking/api-client", () => ({
+  ActivityApi: class {
+    constructor(config) { this.config = config; }
+    getDeviceStatus({ id }) { return fixture.api.deviceStatus(id, this.config.sessionId); }
+    registerDevice({ id, deviceInput }) {
+      assert.equal(deviceInput.supportsModeration, true);
+      assert.equal(deviceInput.supportsRoundDelivery, true);
+      return fixture.api.registerDevice(id, deviceInput.fcmToken, this.config.sessionId);
+    }
+    unregisterDevice({ id }, options) {
+      return this.config.logoutToken ? fixture.api.unregisterDevice(id, this.config.logoutToken, options.signal)
+        : fixture.api.removeDevice(id, this.config.sessionId);
+    }
+  },
+}));
 jest.doMock("@/client-policy", () => ({ requestDeadlines: {signOutStepMs:5000} }));
 jest.doMock("@/push-platform", () => {
   const {pushToken, pushPermission, invalidatePushToken} = fixture

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import app.howuliking.accounts.AccountService;
+import app.howuliking.generated.api.GroupEditsApi;
 import app.howuliking.generated.api.GroupsApi;
 import app.howuliking.generated.api.PeopleApi;
 import app.howuliking.generated.model.FriendDecision;
@@ -12,19 +13,20 @@ import app.howuliking.generated.model.FriendLinkPreview;
 import app.howuliking.generated.model.FriendRequest;
 import app.howuliking.generated.model.FriendRequestInput;
 import app.howuliking.generated.model.Group;
+import app.howuliking.generated.model.GroupEdit;
 import app.howuliking.generated.model.GroupInput;
-import app.howuliking.generated.model.PersonPage;
-import app.howuliking.generated.model.RequestPage;
 import app.howuliking.generated.model.GroupPage;
 import app.howuliking.generated.model.Person;
 import app.howuliking.generated.model.PersonLookup;
+import app.howuliking.generated.model.PersonPage;
+import app.howuliking.generated.model.RequestPage;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 /** HTTP adapter for the generated people and groups contracts. */
 @RestController
-public class PeopleController implements PeopleApi, GroupsApi {
+public class PeopleController implements PeopleApi, GroupsApi, GroupEditsApi {
     private final FriendRequests requests;
     private final Friendships friendships;
     private final FriendGroups groups;
@@ -53,8 +55,12 @@ public class PeopleController implements PeopleApi, GroupsApi {
 
     @Override
     public ResponseEntity<PersonPage> pageFriends(String q, String cursor, UUID groupId, Boolean membersOnly) {
-        var page = profiles.friendsPage(accounts.requireCurrentTerms(), q, cursor, groupId, Boolean.TRUE.equals(membersOnly));
-        return ResponseEntity.ok(new PersonPage(page.items()).nextCursor(page.nextCursor()));
+        UUID owner = accounts.requireCurrentTerms();
+        boolean roster = Boolean.TRUE.equals(membersOnly);
+        var page = profiles.friendsPage(owner, q, cursor, groupId, roster);
+        var result = new PersonPage(page.items()).nextCursor(page.nextCursor());
+        if (roster && groupId != null && cursor == null) result.group(profiles.groupSummary(owner, groupId));
+        return ResponseEntity.ok(result);
     }
 
     @Override
@@ -139,6 +145,17 @@ public class PeopleController implements PeopleApi, GroupsApi {
     @Override
     public ResponseEntity<Group> getGroup(UUID id) {
         return ResponseEntity.ok(mapper.group(groups.getGroup(accounts.ensureCurrentAccount(), id)));
+    }
+
+    @Override
+    public ResponseEntity<Void> editGroup(UUID id, GroupEdit input) {
+        UUID owner = accounts.requireCurrentTerms();
+        if (input.getReplacement() != null) {
+            groups.updateGroup(owner, id, mapper.request(input.getReplacement()));
+        } else {
+            groups.editMembers(owner, id, mapper.changes(input.getDelta()));
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @Override

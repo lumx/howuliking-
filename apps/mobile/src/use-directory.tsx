@@ -1,21 +1,22 @@
+import { GroupsApi, PeopleApi, TemplatesApi } from '@howuliking/api-client';
 import { failedOffline, offlineMessage } from '@/load-feedback';
 import { backgroundRetryAt, searchDebounceMs, staggeredPollMs } from '@/client-policy';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { addNetworkStateListener } from 'expo-network';
 import type { FriendRequest, GroupSummary, Person as ApiPerson, PersonLookup, Template as ApiTemplate } from '@howuliking/api-client';
-import { api, type Template } from '@/api';
-import { useData, useSession } from '@/state';
+import { createApiConfiguration, type Template } from '@/api';
+import { useDemoData, useSession } from '@/state';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { Button, ErrorState, Notice } from '@/design-system/ui';
 import { TermsRecovery } from '@/features/account/terms-consent';
 import { foregroundPush } from '@/foreground-notifications';
 
-type Page<T> = { items: T[]; nextCursor?: string | null };
+type Page<T> = { group?: GroupSummary; items: T[]; nextCursor?: string | null };
 type DirectoryErrorKind = 'initial' | 'refresh' | 'more';
 type LoadedPage<T> = Page<T> & { cursor?: string; stale?: boolean };
-type Window<T> = Page<T> & { key: string; pages?: LoadedPage<T>[]; denied?: boolean; termsRequired?: boolean; loading?: boolean; restoring?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
+type Window<T> = { key: string; pages?: LoadedPage<T>[]; restoreDepth?: number; denied?: boolean; unavailable?: boolean; termsRequired?: boolean; loading?: boolean; restoring?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
 type Rows = { people: PersonLookup; friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
 
 // Relationship state can change on another phone while this directory remains open.
@@ -29,12 +30,12 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     membersOnly?: boolean; requestId?: string; onRefresh?: (committed: Promise<boolean>) => void; restorePageDepth?: boolean;
   } = {}) {
   const { sessionId, demoMode, user } = useSession();
-  const demo = useData();
+  const demo = useDemoData();
   const q = kind === 'templates' || kind === 'groups' ? search.trim() : search.trim().replace(/^@(?=.)/, '');
   const key = JSON.stringify([sessionId, user?.acceptedTermsVersion, kind, q, groupId, membersOnly, requestId, enabled]);
   type Row = Rows[K];
   const [window, setWindow] = useState<Window<Row>>();
-  const active = useRef(false);
+  const active = useRef<string>(undefined);
   const pending = useRef<{ request: AbortController; mode: ReadMode } | undefined>(undefined);
   const latest = useRef<Window<Row> | undefined>(undefined);
   const visible = useRef<Set<string> | undefined>(undefined);
@@ -51,11 +52,11 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   useLayoutEffect(() => { demoRef.current = demo; }, [demo]);
 
   const read = useCallback(async (cursor?: string, mode: ReadMode = 'explicit') => {
-    if (!enabled || !active.current || (!sessionId && !demoMode)) return false;
+    if (!enabled || active.current !== key || (!sessionId && !demoMode)) return false;
     const cached = latest.current?.key === key ? latest.current : undefined;
     if (mode !== 'explicit' && (pending.current || cached?.denied || (cached?.retryAt ?? 0) > Date.now())) {
       if (mode === 'restore' && cached && !pending.current) {
-        setWindow({ ...cached, items: [], loading: false, restoring: false,
+        setWindow({ ...cached, pages: undefined, loading: false, restoring: false,
           errorKind: 'initial', error: cached.error ?? 'Couldn’t load this list. Try again.' });
       }
       return false;
@@ -66,40 +67,54 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     const request = new AbortController();
     pending.current = { request, mode };
     const save = (next: Window<Row>) => { latest.current = next; setWindow(next); };
+    const previous = cached?.pages ?? [];
+    const depth = cached?.restoreDepth ?? previous.length;
     if (mode === 'explicit' || mode === 'restore' || !cached) {
-      save({ ...cached, items: mode === 'restore' ? [] : cached?.items ?? [], key, loading: true, restoring: mode === 'restore', error: undefined });
+      save(mode === 'restore' ? { key, restoreDepth: depth, loading: true, restoring: true }
+        : { ...cached, key, loading: true, error: undefined });
     }
     const loadPage = async (cursor?: string): Promise<Page<Rows[keyof Rows]>> => {
       const params = { q, cursor, groupId, membersOnly, requestId };
       const options = { signal: request.signal };
       if (demoMode) {
-        const { people, groups, templates } = demoRef.current;
-        const memberIds = groups.find(g => g.id === groupId)?.memberIds;
+        const { people, groups } = demoRef.current;
+        const group = groups.find(g => g.id === groupId);
+        const memberIds = group?.memberIds;
         const items = kind === 'people' ? people
           .filter(person => [person.username, person.displayName].some(value => value.toLowerCase().includes(q.toLowerCase())))
           .slice(0, 20).map(person => ({ ...person, relationship: 'FRIENDS' as const }))
           : kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: Boolean(memberIds?.includes(p.id)) }))
           .filter(person => !membersOnly || person.groupMember)
-          : kind === 'groups' ? groups.map(g => ({ ...g, memberCount: g.members.length }))
-          : kind === 'templates' ? templates.map(t => ({ ...t, editRevision: t.editRevision ?? 1, tagIds: new Set(t.tagIds), shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: false }))
+          : kind === 'groups' ? groups.map(group => {
+            const members = people.filter(person => group.memberIds.includes(person.id));
+            return { ...group, members, memberCount: members.length };
+          })
           : [];
+        if (group && membersOnly) return { items, group: { id: group.id, name: group.name, memberCount: items.length } };
         return { items: kind === 'people' ? items : items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
       }
-      const clients = api.clients(sessionId!);
+      const config = createApiConfiguration({ sessionId });
       switch (kind) {
-        case 'people': return { items: await clients.people.searchPeople({ q }, options) };
-        case 'friends': return clients.people.pageFriends(params, options);
-        case 'requests': return clients.people.pageRequests(params, options);
-        case 'groups': return clients.groups.pageGroups(params, options);
-        case 'blocks': return clients.people.pageBlocks(params, options);
-        case 'templates': return clients.templates.pageTemplates(params, options);
+        case 'people': return { items: await new PeopleApi(config).searchPeople({ q }, options) };
+        case 'friends': {
+          const page = await new PeopleApi(config).pageFriends(params, options);
+          // Servers predating roster summaries only return the members.
+          if (membersOnly && groupId && !cursor && !page.group && !options.signal.aborted) {
+            const group = await new GroupsApi(config).getGroup({ id: groupId }, options);
+            return { ...page, group: { id: groupId, name: group.name, memberCount: group.memberIds.length } };
+          }
+          return page;
+        }
+        case 'requests': return new PeopleApi(config).pageRequests(params, options);
+        case 'groups': return new GroupsApi(config).pageGroups(params, options);
+        case 'blocks': return new PeopleApi(config).pageBlocks(params, options);
+        case 'templates': return new TemplatesApi(config).pageTemplates(params, options);
         default: throw new Error('Unknown directory');
       }
     };
     try {
-      const previous = cached?.pages ?? [];
       const pages: LoadedPage<Row>[] = cursor ? [...previous] : [];
-      const pagesToRead = !cursor && (restorePageDepth || mode !== 'explicit') ? Math.max(previous.length, 1) : 1;
+      const pagesToRead = !cursor && (restorePageDepth || mode !== 'explicit') ? Math.max(depth, 1) : 1;
       let nextCursor = cursor;
       for (let index = 0; index < pagesToRead; index++) {
         const old = previous[index];
@@ -113,26 +128,24 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
         } else {
           const page = await loadPage(nextCursor);
           if (request.signal.aborted) return false;
-          pages.push({ items: page.items as Row[], cursor: nextCursor, nextCursor: page.nextCursor });
+          pages.push({ ...page, items: page.items as Row[], cursor: nextCursor });
           nextCursor = page.nextCursor ?? undefined;
         }
         if (!nextCursor) break;
       }
-      const rows = new Map<string, Row>();
-      for (const page of pages) for (const row of page.items) rows.set(row.id, row);
-      save({ key, pages, items: [...rows.values()], nextCursor });
+      save({ key, pages });
       return true;
     } catch (failure) {
       if (request.signal.aborted) return false;
       const denied = accessDenialStatus(failure);
-      if (denied) save({ key, items: [], loading: true, denied: true });
+      if (denied) save({ key, loading: true, denied: true });
       const error = await describeApiError(failure, 'Couldn’t load this list.');
       const offline = !denied && await failedOffline(failure);
       if (request.signal.aborted) return false;
-      const items = denied || mode === 'restore' ? [] : cached?.items ?? [];
-      const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
-      save({ key, items, denied: Boolean(denied), termsRequired: error.code === 'TERMS_REQUIRED', pages: denied ? undefined : cached?.pages,
-        nextCursor: denied ? undefined : cursor ?? cached?.nextCursor, errorKind,
+      const pages = denied || mode === 'restore' ? undefined : cached?.pages;
+      const errorKind = !pages?.some(page => page.items.length) ? 'initial' : cursor ? 'more' : 'refresh';
+      save({ key, pages, restoreDepth: denied || pages ? undefined : depth, errorKind,
+        denied: Boolean(denied), unavailable: denied === 403 || denied === 404, termsRequired: error.code === 'TERMS_REQUIRED',
         error: offline ? offlineMessage('this list') : error.message,
         retryAt: error.retryAfterSeconds ? backgroundRetryAt(error.retryAfterSeconds) : undefined });
       return false;
@@ -153,10 +166,9 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
 
   useFocusEffect(useCallback(() => {
     if (!enabled || (!sessionId && !demoMode)) return;
-    active.current = true;
+    active.current = key;
     const live = !demoMode && liveDirectoryKinds.has(kind);
     const foreground = () => AppState.currentState === null || AppState.currentState === 'active';
-    let initialTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     let disconnected = false;
@@ -181,7 +193,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
         void read(undefined, 'visible');
       }
     };
-    initialTimer = setTimeout(() => {
+    const initialTimer = setTimeout(() => {
       if (!live || foreground()) {
         if (restorePageDepth) void read(undefined, 'restore');
         else void refresh();
@@ -209,12 +221,12 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     return () => {
       stopped = true;
       wakeVisible.current = undefined;
-      if (initialTimer !== undefined) clearTimeout(initialTimer);
+      clearTimeout(initialTimer);
       if (pollTimer !== undefined) clearTimeout(pollTimer);
       appState?.remove();
       network?.remove();
       unsubscribe?.();
-      active.current = false;
+      active.current = undefined;
       pending.current?.request.abort();
       pending.current = undefined;
       if (restorePageDepth) setWindow(undefined);
@@ -222,8 +234,14 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   }, [demoMode, enabled, key, kind, q, read, refresh, sessionId, restorePageDepth]));
 
   const current = window?.key === key && enabled ? window : undefined;
+  const items = useMemo(() => {
+    const rows = new Map<string, Row>();
+    for (const page of current?.pages ?? []) for (const row of page.items) rows.set(row.id, row);
+    return [...rows.values()];
+  }, [current?.pages]);
+  const nextCursor = current?.pages?.at(-1)?.nextCursor;
   const more = () => {
-    if (current?.nextCursor && !current.error && !current.loading) void read(current.nextCursor);
+    if (nextCursor && !current?.error && !current?.loading) void read(nextCursor);
   };
   const updateRow = (id: string, replacement?: Row) => {
     if (latest.current?.key !== key) return;
@@ -232,15 +250,16 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     const update = (items: Row[]) => replacement
       ? items.map(row => row.id === id ? replacement : row)
       : items.filter(row => row.id !== id);
-    const next = { ...latest.current, loading: false, items: update(latest.current.items),
+    const next = { ...latest.current, loading: false,
       pages: latest.current.pages?.map(page => ({ ...page, items: update(page.items) })) };
     latest.current = next;
     setWindow(next);
   };
-  return { setVisible, onViewableItemsChanged, items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
+  return { setVisible, onViewableItemsChanged, items, group: current?.pages?.[0]?.group, unavailable: current?.unavailable,
+    loading: enabled && (!current || Boolean(current.loading)),
     restoring: Boolean(restorePageDepth && enabled && (!current || current.restoring)),
-    termsRequired: current?.termsRequired, error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
-    retry: () => { if (current?.errorKind === 'more' && current.nextCursor) void read(current.nextCursor); else void refresh(); },
+    termsRequired: current?.termsRequired, error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(nextCursor), more,
+    retry: () => { if (current?.errorKind === 'more' && nextCursor) void read(nextCursor); else void refresh(); },
     refresh, remove: (id: string) => updateRow(id), replace: (row: Row) => updateRow(row.id, row) };
 }
 

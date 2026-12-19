@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -54,9 +54,7 @@ public class RoundService {
                 where r.id = :id and r.status <> 'DELETED'
                     and viewer.store_review_group is not distinct from
                         (select store_review_group from accounts where id = r.owner_id)
-                    and not exists (select from moderation_holds h
-                        where (h.surface = 'ROUND' and h.target_id = r.id)
-                           or (h.surface = 'PHOTO' and h.target_id = r.asset_id))
+                    and moderation_round_visible(r.id, r.asset_id)
                     and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
                         and not exists (select 1 from blocks z
                             where (z.blocker_id = r.owner_id and z.blocked_id = :viewer)
@@ -98,10 +96,8 @@ public class RoundService {
     }
 
     public Round publish(UUID owner, String key, PublishRound request) {
-        var text = request.text();
         var confirmed = confirmedAudience(request.recipients(), request.audienceConfirmed());
-        publicationModeration.prepareText(ModerationRuleSurface.ROUND,
-                Map.of("title", text.title(), "questions", text.questions()));
+        publicationModeration.prepareText(ModerationRuleSurface.ROUND, request.text().moderationFields());
         return transactions.execute(tx -> publish(owner, key, request, confirmed, false));
     }
 
@@ -128,16 +124,9 @@ public class RoundService {
         RequestFailures.requireKey(key, "Retry from the send screen.");
         String title = text.title();
         List<String> questions = text.questions();
-        String fingerprint = replay.fingerprint(title, request.assetId(), questions,
-                selection.friendIds(), selection.groupIds());
-        if (request.sourceEditionId()!=null || request.measurementRevision()!=null)
-            fingerprint=replay.fingerprint(fingerprint,request.sourceEditionId(),request.measurementRevision());
+        String fingerprint = request.fingerprint(replay);
         var requestedClose = request.closesAt();
         var votingDurationMinutes = request.votingDurationMinutes();
-        if (requestedClose != null)
-            fingerprint = replay.fingerprint(fingerprint, requestedClose.toInstant().toString());
-        if (votingDurationMinutes != null)
-            fingerprint = replay.fingerprint(fingerprint, "votingDurationMinutes", votingDurationMinutes);
         screening.checkText(ModerationRuleSurface.ROUND, questions, title);
         var existing = published(owner, key);
         if (existing.isPresent()) {
@@ -151,7 +140,7 @@ public class RoundService {
             throw Audience.recipientsRequired();
         }
         media.requireOwnedPhoto(owner, request.assetId());
-        var fields = Map.of("title", title, "questions", questions);
+        var fields = text.moderationFields();
         if (!queued) publicationModeration.requireTextAllowed(ModerationRuleSurface.ROUND, fields);
         publicationModeration.requirePhotoAsset(request.assetId(), queued ? fields : null);
         // Hold every relationship lock before creating the round. A concurrent
@@ -184,7 +173,8 @@ public class RoundService {
             return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
         }
         UUID id = created.get();
-        reviews.enqueue("PHOTO", request.assetId(), 1, owner);
+        // The upload transaction already enqueued the photo for a queued round.
+        if (!queued) reviews.enqueue("PHOTO", request.assetId(), 1, owner);
         reviews.enqueue("ROUND", id, 1, owner);
         screening.recordText(ModerationRuleSurface.ROUND, id, questions, title);
         jdbc.sql("""
@@ -194,7 +184,7 @@ public class RoundService {
         if (sourceAuthor != null) creditTemplate(owner,request,questions);
         invite(owner, id, recipients);
         activity.add(owner, "ROUND_SENT", id);
-        summaries.refresh(id);
+        summaries.refreshAll(id);
         return readRound(owner, id);
     }
 
@@ -242,12 +232,7 @@ public class RoundService {
         if (!view(owner, id).host()) {
             throw missing();
         }
-        var receipt = jdbc.sql("""
-                select added_count, send_fingerprint from round_invite_sends where round_id=:id and send_key=:key
-                """).param("id", id).param("key", key).query((row, n) -> {
-                    WriteReplay.requireMatch(row.getString(2), fingerprint);
-                    return row.getInt(1);
-                }).optional();
+        var receipt = inviteReceipt(id, key, fingerprint);
         if (receipt.isPresent()) return receipt.get();
         var selected = eligible(owner, selection, id, null);
         if (selected.size() > AUDIENCE_LIMIT) checkCapacity(selected.size(), remaining(id));
@@ -261,31 +246,30 @@ public class RoundService {
                 insert into round_invite_sends (round_id, send_key, send_fingerprint)
                 values (:id, :key, :fingerprint) on conflict do nothing
                 """).param("id", id).param("key", key).param("fingerprint", fingerprint).update();
-        if (sending == 0) {
-            return jdbc.sql("""
-                    select coalesce(added_count, 0), send_fingerprint from round_invite_sends
-                    where round_id = :id and send_key = :key
-                    """).param("id", id).param("key", key).query((row, index) -> {
-                        WriteReplay.requireMatch(row.getString(2), fingerprint);
-                        return row.getInt(1);
-                    }).single();
-        }
+        if (sending == 0) return inviteReceipt(id, key, fingerprint).orElseThrow();
         ensureOpen(round.open());
         Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, selection, id, lockedCandidates);
         checkCapacity(recipients.size(), remaining(id));
         int addedCount = invite(owner, id, recipients);
-        if (addedCount > 0) summaries.refresh(id);
+        if (addedCount > 0) summaries.refreshAll(id);
         jdbc.sql("update round_invite_sends set added_count = :count where round_id = :id and send_key = :key")
                 .param("count", addedCount).param("id", id).param("key", key).update();
         return addedCount;
     }
 
+    private Optional<Integer> inviteReceipt(UUID id, String key, String fingerprint) {
+        return jdbc.sql("""
+                select added_count, send_fingerprint from round_invite_sends where round_id=:id and send_key=:key
+                """).param("id", id).param("key", key).query((row, index) -> {
+                    WriteReplay.requireMatch(row.getString(2), fingerprint);
+                    return row.getInt(1);
+                }).optional();
+    }
+
     @Transactional
     public int sendReminder(UUID owner, UUID id) {
-        requireProfile(owner);
-        RoundState round = locked(id, owner);
-        if (!round.host()) throw missing();
+        RoundState round = requireHost(owner, id);
         if (round.remindedCount() != null) return round.remindedCount();
         ensureOpen(round.open());
         List<UUID> waiting = jdbc.sql("""
@@ -333,8 +317,7 @@ public class RoundService {
         return jdbc.sql("select " + RESULT_FLAGS + ROUND_WITH_BALLOT + VISIBLE_ROUND
                 + "and rr.status is distinct from 'DECLINED'\n")
                 .param("viewer", viewer).param("id", id)
-                .query((row, index) -> new RoundResultAccess(
-                        row.getBoolean("host"), row.getBoolean("open"), row.getBoolean("voted")))
+                .query(RoundResultAccess.class)
                 .optional().orElseThrow(RoundService::missing);
     }
 
@@ -474,11 +457,11 @@ public class RoundService {
                 .optional().orElseThrow(RoundService::missing);
     }
 
-    private void requireHost(UUID owner, UUID id) {
+    private RoundState requireHost(UUID owner, UUID id) {
         requireProfile(owner);
-        if (!locked(id, owner).host()) {
-            throw missing();
-        }
+        var round = locked(id, owner);
+        if (!round.host()) throw missing();
+        return round;
     }
 
     @Transactional
@@ -489,10 +472,10 @@ public class RoundService {
         return readRound(owner, published(owner, key).orElseThrow(RoundService::missing).id());
     }
 
-    private java.util.Optional<Published> published(UUID owner, String key) {
-        return jdbc.sql("select id, publish_fingerprint from rounds where owner_id = :owner and publish_key = :key")
+    private Optional<Published> published(UUID owner, String key) {
+        return jdbc.sql("select id, publish_fingerprint as fingerprint from rounds where owner_id = :owner and publish_key = :key")
                 .param("owner", owner).param("key", key)
-                .query((row, index) -> new Published(row.getObject(1, UUID.class), row.getString(2))).optional();
+                .query(Published.class).optional();
     }
 
     private Round replayRound(UUID owner, Published published, String fingerprint) {

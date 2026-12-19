@@ -2,10 +2,10 @@ import { useCallback, useState } from 'react';
 import { useFocusedReload } from '@/use-focused-reload';
 import { Button, Notice } from '@/design-system/ui';
 import { recoverDrafts } from './template-recovery';
-import type { TemplateLibrary } from './use-template-library';
+import type { TemplateRecovery } from './template-recovery';
 
 export function UnfinishedTemplates({ owner, resume }: {
-  owner: string; resume: TemplateLibrary['resume'];
+  owner: string; resume: (entry: TemplateRecovery & { id: string }) => void;
 }) {
   const [entries, setEntries] = useState<Awaited<ReturnType<typeof recoverDrafts>>>();
   const retry = useFocusedReload(useCallback(() => {

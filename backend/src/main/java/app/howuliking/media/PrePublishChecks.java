@@ -14,13 +14,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 
-import app.howuliking.ApiFailure;
 import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
 import io.opentelemetry.context.Context;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /** The upload lease bounds concurrency. Each variant fans out to the three private providers. */
@@ -45,21 +42,17 @@ class PrePublishChecks {
     private final VisualShadow visual;
     private final ModerationTextRules rules;
     private final BetaTelemetry telemetry;
-    private final boolean enabled;
 
     PrePublishChecks(OpenModerateClient images, VisualShadow visual, ModerationTextRules rules,
-                     BetaTelemetry telemetry, @Value("${rating.moderation.pre-publish:false}") boolean enabled) {
+                     BetaTelemetry telemetry, ModerationMode mode) {
         this.images = images;
         this.visual = visual;
         this.rules = rules;
         this.telemetry = telemetry;
-        this.enabled = enabled;
-        if (enabled && (!images.configured() || !visual.configuredForPublication() || !rules.enabled())) {
+        if (mode == ModerationMode.PRE_PUBLISH && (!images.configured() || !visual.configuredForPublication() || !rules.enabled())) {
             throw new IllegalStateException("Pre-publication requires OpenModerate, SingGuard, OCR and owner text rules.");
         }
     }
-
-    boolean enabled() { return enabled; }
 
     Progress check(Path detail, Path thumbnail, Progress previous) {
         var policy = rules.photoPolicy(thumbnail != null);
@@ -104,7 +97,7 @@ class PrePublishChecks {
                 "unavailable", visual, old, () -> visual.checkOcr(variant, bytes, policy.prohibited()));
         if (policy.settings().blocks(result.getOpenModerate()) || "gore".equals(result.getSingGuard())
                 || "sexual_activity".equals(result.getSingGuard()) || "flag".equals(result.getOcr())) {
-            throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
+            throw MediaService.flagged();
         }
         return new Checked(digest, result);
     }

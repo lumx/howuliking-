@@ -39,10 +39,16 @@ jest.doMock("@/design-system/ui", () => {
   return { Button, Divider: () => null, ScreenHeader, ScrollScreen, RowGroup, Notice, FieldError, ToggleRow };
 });
 jest.doMock("@/api-errors", () => ({ describeApiError: async cause => cause, accessDenialStatus: cause => [401, 403, 404].includes(cause?.status) ? cause.status : undefined, writeOutcomeUncertain: status => !status || status === 408 || status >= 500 }));
-jest.doMock("@/api", () => ({ api: {notificationPreferences: () => fixture.read(), updateNotificationPreference: (...args) => fixture.patch(...args)} }));
+jest.doMock("@/api", () => ({ createApiConfiguration: options => options }));
+jest.doMock("@howuliking/api-client", () => ({ ActivityApi: class {
+  getNotificationPreferences({ signal }) { return fixture.read(signal); }
+  updateNotificationPreference({ notificationPreferenceChange: { category, enabled } }) {
+    return fixture.patch(category, enabled);
+  }
+} }));
 jest.doMock("@/push-platform", () => ({ openPushSettings: () => {}, pushEnabled: false }));
 jest.doMock("@/push-settings", () => ({ usePushSettings: () => ({state: fixture.phoneState ?? 'unavailable', sync: fixture.sync}) }));
-jest.doMock("@/state", () => ({ useSession: () => ({sessionId: 'session'}), useData: () => ({}) }));
+jest.doMock("@/state", () => ({ useSession: () => ({sessionId: 'session'}), useDemoData: () => ({}) }));
 jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), spacing: {}, listRowInsets: {}, typography: {} }));
 const { default: Notifications } = require('../app/notifications.tsx');
 const defaults = { friendActivity: true, roundInvites: true, roundUpdates: true };
@@ -255,4 +261,23 @@ test('returning to the app refreshes account-wide choices and waits for a pendin
   assert.equal(reads, 3);
   assert.equal(fixture.toggle.value, false);
   assert.equal(fixture['Round and moderation updates'].value, false);
+});
+
+test('denial invalidates every pending preference reply even after another load', async () => {
+  const slow = Promise.withResolvers();
+  globalThis.fixture = {
+    read: async () => ({ ...defaults }),
+    patch: async key => {
+      if (key === 'friendActivity') return slow.promise;
+      throw { status: 403 };
+    },
+  };
+  await mountProvider(Notifications, () => null);
+  await act(async () => fixture['Friend activity'].onChange(false));
+  await act(async () => fixture.toggle.onChange(false));
+  assert.equal(fixture['Friend activity'], undefined);
+  await act(async () => fixture.banner.action.onPress());
+  assert.equal(fixture['Friend activity'].value, true);
+  await act(async () => slow.resolve({ ...defaults, friendActivity: false }));
+  assert.equal(fixture['Friend activity'].value, true);
 });

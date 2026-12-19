@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'expo-router';
 import { FlatList, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,7 +12,7 @@ import {
 import { searchDebounceMs } from '@/client-policy';
 import { templatePositions } from '@/features/templates/listing-podium';
 import { TagPicker, templateTagLabel } from '@/features/templates/template-tags';
-import { useTemplateListScroll } from '../template-list-scroll';
+import { useTemplateListScroll, type ListPosition } from '../template-list-scroll';
 import { useFocusedReload } from '@/use-focused-reload';
 import { useStyles } from './styles';
 import {
@@ -22,28 +22,34 @@ import {
 import { TermsRecovery } from '@/features/account/terms-consent';
 import { ListingCard } from './listing-card';
 import { DirectorySkeleton } from './directory-skeleton';
-import { createDirectoryView } from './directory-view';
+
+type DirectoryFilters = { q: string; tags: string[]; minRating?: number; browseSort?: DefaultSort; searchSort?: TemplateSort };
+type DirectoryView = ListPosition & { loaded?: { key: string; depth: number } };
+
+export function useDirectoryView(author?: string) {
+  const viewRef = useRef<DirectoryView>({ offset: 0 });
+  const [applied, setApplied] = useState<DirectoryFilters>({ q: author ? '@' + author : '', tags: [] });
+  return { viewRef, applied, setApplied };
+}
+
+function forgetResults(view: DirectoryView) {
+  view.loaded = undefined;
+  view.key = undefined;
+  view.offset = 0;
+}
 
 function appendPage(head: ListingPage, tail: ListingPage): ListingPage {
   const rows = new Map([...head.items, ...tail.items].map(item => [item.id, item]));
   return { ...head, nextCursor: tail.nextCursor, items: [...rows.values()] };
 }
 
-export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, header, initialAuthor, view }: Omit<CardProps, 'onAuthor'> & {
-  favourites: boolean; header: ReactNode; initialAuthor?: string; view?: ReturnType<typeof createDirectoryView>;
+export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, header, view }: Omit<CardProps, 'onAuthor'> & {
+  favourites: boolean; header: ReactNode; view: ReturnType<typeof useDirectoryView>;
 }) {
   const styles = useStyles();
   const router = useRouter();
-  const [localView] = useState(() => view ?? createDirectoryView(favourites ? undefined : initialAuthor));
-  const { position } = localView;
-  const [q, setQ] = useState(() => localView.getFilters().q);
-  const [tags, setTags] = useState(() => localView.getFilters().tags);
-  const [minRating, setMinRating] = useState(() => localView.getFilters().minRating);
-  const [browseSort, setBrowseSort] = useState(() => localView.getFilters().browseSort);
-  const [searchSort, setSearchSort] = useState(() => localView.getFilters().searchSort);
-  useLayoutEffect(() => {
-    localView.saveFilters({ q, tags, minRating, browseSort, searchSort });
-  }, [localView, q, tags, minRating, browseSort, searchSort]);
+  const { viewRef, applied, setApplied } = view;
+  const { q, tags, minRating, browseSort, searchSort } = applied;
   const [defaultSort, setDefaultSort] = useState<{ owner: string; sort: DefaultSort }>();
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultError, setDefaultError] = useState('');
@@ -59,8 +65,8 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const sort = (hasSearch ? searchSort : browseSort) ?? baseSort;
   const changeQuery = (value: string) => {
     const next = value.trim();
-    if (!hasSearch || !next || next.startsWith('@') !== (author !== undefined)) setSearchSort(undefined);
-    setQ(value);
+    const sameKind = hasSearch && next && next.startsWith('@') === (author !== undefined);
+    setApplied({ ...applied, q: value, searchSort: sameKind ? searchSort : undefined });
   };
   useEffect(() => {
     if (favourites) return;
@@ -90,7 +96,6 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
       try {
         await AsyncStorage.setItem(preferenceKey, next);
         setDefaultSort({ owner, sort: next });
-        setBrowseSort(undefined);
       } catch {
         setDefaultError('Couldn’t save your default sort. Try again or uncheck the default option.');
         return;
@@ -98,10 +103,12 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         setSavingDefault(false);
       }
     }
-    if (hasSearch) setSearchSort(next === baseSort ? undefined : next);
-    else if (isDefaultSort(next)) setBrowseSort(filters.makeDefault || next === baseSort ? undefined : next);
-    setTags(filters.tags);
-    setMinRating(filters.minRating);
+    const override = next === baseSort ? undefined : next;
+    const updated = { ...applied, tags: filters.tags, minRating: filters.minRating };
+    if (hasSearch) updated.searchSort = override;
+    if (filters.makeDefault) updated.browseSort = undefined;
+    else if (!hasSearch && isDefaultSort(next)) updated.browseSort = next === baseSort ? undefined : next;
+    setApplied(updated);
     setFilters(undefined);
   }
   const queryKey = JSON.stringify([sessionId, owner, query, tags, sort, favourites, minRating]);
@@ -122,7 +129,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
       const api = new DiscoveryApi(createApiConfiguration({ sessionId }));
       const load = (cursor?: string) => api.searchListings(
         { q: query, tags: tags.join(','), sort, favourites, minRating, cursor }, { signal });
-      const depth = localView.getDepth(queryKey);
+      const depth = viewRef.current.loaded?.key === queryKey ? viewRef.current.loaded.depth : 1;
       let fresh = await load(cursor);
       let loaded = 1;
       // Rebuild the visited window using fresh cursor boundaries after tab switches and route focus.
@@ -131,7 +138,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         loaded++;
       }
       if (!current()) return;
-      localView.saveDepth(queryKey, cursor ? depth + 1 : loaded);
+      viewRef.current.loaded = { key: queryKey, depth: cursor ? depth + 1 : loaded };
       setPage(previous => {
         if (!cursor) return { ...fresh, queryKey, signal };
         if (!previous || previous.queryKey !== queryKey || previous.nextCursor !== cursor) return previous;
@@ -142,7 +149,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
       if (current()) {
         const denied = accessDenialStatus(cause);
         if (denied) {
-          localView.forgetResults();
+          forgetResults(viewRef.current);
           setPage(undefined);
         }
         setError({ key: queryKey, message: failure.message, termsRequired: failure.code === 'TERMS_REQUIRED', cursor: denied ? undefined : cursor });
@@ -150,7 +157,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     } finally {
       if (current()) { loadingPage.current = false; setLoading(false); }
     }
-  }, [sessionId, query, tags, sort, favourites, minRating, queryKey, localView]);
+  }, [sessionId, query, tags, sort, favourites, minRating, queryKey, viewRef]);
   const retry = useFocusedReload(useCallback(() => {
     if (!canLoad) return;
     const request = new AbortController();
@@ -177,7 +184,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
       const failure = await describeApiError(cause, 'Couldn’t refresh author ratings.');
       if (current()) {
         const denied = accessDenialStatus(cause);
-        if (denied) localView.forgetResults();
+        if (denied) forgetResults(viewRef.current);
         setPage(p => denied ? undefined : p && ({
           ...p, authorTemplateCount: undefined, authorRatingCount: undefined, authorStarSum: undefined,
         }));
@@ -187,7 +194,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   }
   const currentPage = canLoad && page?.queryKey === queryKey ? page : undefined;
   const currentError = error?.key === queryKey ? error : undefined;
-  const scroll = useTemplateListScroll<Listing>(position, canLoad ? queryKey : undefined, Boolean(currentPage));
+  const scroll = useTemplateListScroll<Listing>(viewRef, canLoad ? queryKey : undefined, Boolean(currentPage));
   const favouriteLeaders = favourites && sort === 'used' && !hasSearch
     ? currentPage?.items.filter(row => row.useCount > 0).slice(0, templatePositions.length) ?? []
     : [];
@@ -199,13 +206,6 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const filtersApplied = sort !== baseSort || tags.length > 0 || minRating !== undefined;
   const emptyPicker = picker && currentPage && !currentPage.items.length && !currentPage.nextCursor
     && !loading && !currentError && !portfolioError && !hasSearch && !filtersApplied && sort !== 'rated';
-  function resetFilters() {
-    setTags([]);
-    setMinRating(undefined);
-    setBrowseSort(undefined);
-    setSearchSort(undefined);
-    setDefaultError('');
-  }
   if (currentError?.termsRequired) return <KeyboardLayout>{header}<TermsRecovery onAccepted={retry}
     message={favourites ? 'Review the updated terms to see your favourite templates.'
       : 'Review the updated terms to browse templates shared by others.'} /></KeyboardLayout>;
@@ -273,7 +273,8 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           : !currentError && !loading && !portfolioError && currentPage ? <View style={styles.card}>
             <Text style={styles.body}>{emptyMessage}</Text>
             {(filtersApplied || hasSearch) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
-              changeQuery(''); resetFilters();
+              setApplied({ q: '', tags: [] });
+              setDefaultError('');
             }} />}
           </View> : undefined}
         ListFooterComponent={currentError?.cursor ? <Notice message={currentError.message} action={{ label: 'Retry', onPress: () => {

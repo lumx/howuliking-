@@ -24,27 +24,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-class ModerationController implements ModerationApi {
-    private final ReportQueue queue;
-    private final ReportReviews reviews;
-    private final ReportDecisions decisions;
-    private final ModerationRules rules;
-    private final ModerationSupport assistance;
-    private final ReportIntake intake;
-
-    ModerationController(ReportQueue queue,
-            ReportReviews reviews,
-            ReportDecisions decisions,
-            ModerationRules rules,
-            ModerationSupport assistance,
-            ReportIntake intake) {
-        this.queue = queue;
-        this.reviews = reviews;
-        this.decisions = decisions;
-        this.rules = rules;
-        this.assistance = assistance;
-        this.intake = intake;
-    }
+record ModerationController(
+        ReportQueue queue,
+        ReportReviews reviews,
+        ReportDecisions decisions,
+        ModerationRules rules,
+        ModerationSupport assistance,
+        ReportIntake intake) implements ModerationApi {
 
     @Override
     public ResponseEntity<List<DataExportStatus>> listDataExportReferrals() {

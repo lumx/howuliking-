@@ -1,3 +1,4 @@
+import { SerialQueue } from '../../serial-queue.ts';
 import { File, Paths } from 'expo-file-system';
 import type { QuestionDraft } from '@/features/rounds/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
@@ -77,7 +78,7 @@ export type RoundDraft = QuestionDraft & {
   measurementRevision?: string;
 };
 
-const pending = new Map<string, Promise<void>>();
+const queue = new SerialQueue();
 const queuedEdits = new Map<string, { draft: RoundDraft; saved: Promise<void> }>();
 const legacyDefaults = ['Overall', 'Creativity', 'Would try again'];
 
@@ -88,13 +89,7 @@ function draftPhotoPrefix(accountId: string) {
 function withDraft<T>(accountId: string, operation: (key: string) => Promise<T>) {
   // Reads, explicit commits and clears must never be overtaken by a later edit.
   queuedEdits.delete(accountId);
-  const result = (pending.get(accountId) ?? Promise.resolve()).then(() => operation('hul-round-draft-' + accountId));
-  const settled = result.then(() => {}, () => {});
-  pending.set(accountId, settled);
-  void settled.then(() => {
-    if (pending.get(accountId) === settled) pending.delete(accountId);
-  });
-  return result;
+  return queue.run(() => operation('hul-round-draft-' + accountId), accountId);
 }
 
 export function draftPhoto(accountId: string, name?: string) {

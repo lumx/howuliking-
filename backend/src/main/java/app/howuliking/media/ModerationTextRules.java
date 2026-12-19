@@ -48,10 +48,10 @@ public class ModerationTextRules {
             + "rate their appearance,rate their looks,rate their face,rate their body,how attractive,"
             + "rank their looks,prettiest friend,who is hotter";
     private static final UUID IMPORTED = UUID.fromString("00000000-0000-0000-0000-000000000001");
-    private static final int MAX_RULES = 32;
-    private static final int MAX_RULE_NAME_LENGTH = 60;
-    private static final int MAX_PHRASES_PER_RULE = 128;
-    private static final int MAX_PHRASE_LENGTH = 120;
+    public static final int MAX_RULES = 32;
+    public static final int MAX_RULE_NAME_LENGTH = 60;
+    public static final int MAX_PHRASES_PER_RULE = 128;
+    public static final int MAX_PHRASE_LENGTH = 120;
     private static final int MAX_TOTAL_PHRASES = 256;
     private static final Pattern SEPARATORS = Pattern.compile("[^\\p{L}\\p{N}]+");
     private static final List<ModerationRuleSurface> PUBLICATION_SURFACES =
@@ -141,30 +141,34 @@ public class ModerationTextRules {
         return next;
     }
 
+    private Snapshot draft(Snapshot current, long expected, List<ModerationTextRule> rules) {
+        requireRevision(expected, current);
+        return snapshot(current.revision(), validate(rules), current.settings());
+    }
+
+    private ModerationRulesPreview compare(Snapshot current, Snapshot draft, ModerationRuleSurface surface, String text) {
+        var normalized = normalize(text);
+        var fields = List.of(normalized);
+        var wholeFields = List.of(pad(normalized));
+        return new ModerationRulesPreview().revision(current.revision())
+                .active(match(current, surface, wholeFields, fields))
+                .draft(match(draft, surface, wholeFields, fields));
+    }
+
     public ModerationRulesPreview preview(ModerationRulesPreviewInput input) {
         var current = active();
-        requireRevision(input.getExpectedRevision(), current);
-        var draft = snapshot(current.revision(), validate(input.getRules()), current.settings());
-        String text = normalize(input.getText());
-        var fields = List.of(text);
-        var wholeFields = List.of(pad(text));
-        var activeMatch = match(current, input.getSurface(), wholeFields, fields);
-        var draftMatch = match(draft, input.getSurface(), wholeFields, fields);
-        return new ModerationRulesPreview().revision(current.revision()).active(activeMatch).draft(draftMatch);
+        var draft = draft(current, input.getExpectedRevision(), input.getRules());
+        return compare(current, draft, input.getSurface(), input.getText());
     }
 
     public ModerationRulesEvaluation evaluate(ModerationRulesUpdate input) {
         var current = active();
-        requireRevision(input.getExpectedRevision(), current);
-        var draft = snapshot(current.revision(), validate(input.getRules()), current.settings());
+        var draft = draft(current, input.getExpectedRevision(), input.getRules());
         var samples = examples.stream().map(example -> {
-            String text = normalize(example.text());
-            var fields = List.of(text);
-            var wholeFields = List.of(pad(text));
+            var comparison = compare(current, draft, example.surface(), example.text());
             return new ModerationRulesEvaluationSample().surface(example.surface()).text(example.text())
                     .expectedMatch(example.expectedMatch()).expectedReview(example.expectedReview())
-                    .active(match(current, example.surface(), wholeFields, fields).getAction())
-                    .draft(match(draft, example.surface(), wholeFields, fields).getAction());
+                    .active(comparison.getActive().getAction()).draft(comparison.getDraft().getAction());
         }).toList();
         return new ModerationRulesEvaluation().revision(current.revision()).samples(samples)
                 .activeSummary(summarize(samples, ModerationRulesEvaluationSample::getActive))

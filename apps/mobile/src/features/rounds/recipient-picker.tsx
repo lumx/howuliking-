@@ -1,13 +1,14 @@
+import { RoundsApi } from '@howuliking/api-client';
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, SectionList, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Button, ChoiceRow, Divider, SearchEmpty, SearchField, useKeyboardVisible } from '@/design-system/ui';
 import { TermsRecovery } from '@/features/account/terms-consent';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
-import { api } from '@/api';
+import { createApiConfiguration } from '@/api';
 import type { AudiencePreview, GroupSummary, Person } from '@howuliking/api-client';
 import { useDirectory, PageControls } from '@/use-directory';
-import { useData, useSession } from '@/state';
+import { useDemoData, useSession } from '@/state';
 import { spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
 
 type Selection = { friendIds: string[]; groupIds: string[] };
@@ -28,7 +29,7 @@ type Props = Selection & {
 export function useAudience({ friendIds, groupIds }: Selection, roundId?: string, previewEmpty = false) {
   const { sessionId, demoMode, user } = useSession();
   const terms = user?.acceptedTermsVersion;
-  const { people, groups } = useData();
+  const { people, groups } = useDemoData();
   const [result, setResult] = useState<{ key: string; value?: AudiencePreview; error?: string }>();
   const [revision, setRevision] = useState(0);
   const key = useMemo(() => demoMode ? '' : JSON.stringify([sessionId, terms, roundId, friendIds, groupIds, revision]),
@@ -39,7 +40,7 @@ export function useAudience({ friendIds, groupIds }: Selection, roundId?: string
     const request = new AbortController();
     setResult(undefined);
     const timer = setTimeout(() => {
-      void api.clients(sessionId).rounds.previewAudience({ roundId, recipientSelection: selected }, { signal: request.signal })
+      void new RoundsApi(createApiConfiguration({ sessionId })).previewAudience({ roundId, recipientSelection: selected }, { signal: request.signal })
         .then(value => { if (!request.signal.aborted) setResult({ key, value }); })
         .catch(() => { if (!request.signal.aborted) setResult({ key, error: 'Couldn’t confirm the selected friends.' }); });
     }, 120);

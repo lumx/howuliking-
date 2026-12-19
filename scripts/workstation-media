@@ -20,7 +20,8 @@ identities = {"identities": [
     {"name": "media-worker", "credentials": [app], "actions": ["Read:photos", "Write:photos", "List:photos"]},
     {"name": "media-operator", "credentials": [operator], "actions": ["Admin", "Read", "Write", "List", "Tagging"]},
 ]}
-(dest / "app-storage.json").write_text(json.dumps({"identities.json": json.dumps(identities)}) + "\n")
+(dest / "app-storage.json").write_text(json.dumps({
+    "identities.json": json.dumps(identities), "upload-webhook-token": secrets.token_hex(32)}) + "\n")
 (dest / "api-storage-fields.json").write_text(json.dumps(
     {"RATING_STORAGE_ACCESS_KEY": app["accessKey"], "RATING_STORAGE_SECRET_KEY": app["secretKey"]}) + "\n")
 (dest / "operator.credentials").write_text(

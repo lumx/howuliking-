@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import { ResponseError } from '@howuliking/api-client';
 import { createElement } from 'react';
 import { Linking } from 'react-native';
+import { useDataExport } from '../src/use-data-export';
 import DataDownload from '../app/data-download';
 import { profileReturnPath } from '../src/auth-return';
 import { ActivityRow } from '../src/features/feed/cards/activity-row';
@@ -28,13 +29,18 @@ jest.mock('expo-sharing', () => ({
   shareAsync: (...args) => mockShare(...args),
 }));
 jest.mock('@/api', () => ({
-  apiBaseUrl: 'https://example.test',
-  api: {
-    dataExport: (...args) => mockReadStatus(...args),
-    downloadDataExport: (...args) => mockDownload(...args),
-    recordDataExportLinkOpen: async () => {},
+  apiBaseUrl: 'https://example.test', createApiConfiguration: config => config, isApiSessionCurrent: () => true,
+}));
+jest.mock('@howuliking/api-client', () => ({
+  ...jest.requireActual('@howuliking/api-client'),
+  DataExportsApi: class {
+    constructor({ sessionId }) { this.session = sessionId; }
+    getDataExport({ signal }) { return mockReadStatus(this.session, signal); }
+    async downloadDataExportRaw({ id, xDataExportToken }, { signal }) {
+      return { raw: await mockDownload(this.session, id, xDataExportToken, signal) };
+    }
+    async recordDataExportLinkOpen() {}
   },
-  isApiSessionCurrent: () => true,
 }));
 jest.mock('@/state', () => ({
   useSession: () => mockSession,
@@ -248,4 +254,25 @@ test('an expired download keeps the request reference inside support details', a
   expect(screen.getByText(reference)).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: 'Hide support details' }));
   expect(screen.queryByText(reference)).toBeNull();
+});
+
+test('status checks share a read and a newer server receipt wins over its late response', async () => {
+  const pending = Promise.withResolvers();
+  mockReadStatus.mockReturnValueOnce(pending.promise);
+  const view = await renderHook(() => useDataExport('session'));
+  try {
+    const refresh = view.result.current.refresh();
+    expect(mockReadStatus).toHaveBeenCalledTimes(1);
+    const receipt = { id: requestId, state: 'PREPARING' };
+    await act(async () => view.result.current.setStatus(receipt));
+    expect(mockReadStatus.mock.calls[0][1].aborted).toBe(true);
+    await act(async () => { pending.resolve({ state: 'NONE' }); await refresh; });
+    await waitFor(() => expect(view.result.current.status).toEqual(receipt));
+    mockReadStatus.mockRejectedValueOnce(new ResponseError(new Response(null, { status: 403 })));
+    await act(async () => { await view.result.current.refresh(); });
+    await waitFor(() => expect(view.result.current.status).toBeUndefined());
+    mockReadStatus.mockRejectedValueOnce(new Error('Offline'));
+    await act(async () => { await view.result.current.refresh(); });
+    expect(view.result.current.status).toBeUndefined();
+  } finally { await view.unmount(); }
 });

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
 import { act, createElement, useState } from 'react';
+import { renderHook } from '@testing-library/react-native';
 import { mountProvider } from './mount-provider';
 
-jest.doMock("expo-router", () => ({ useFocusEffect: () => {}, useRouter: () => ({}) }));
+jest.doMock("expo-router", () => ({ useFocusEffect: effect => require("react").useEffect(effect, [effect]), useRouter: () => ({}) }));
 jest.doMock("react-native", () => {
   const { createElement, Fragment } = require("react");
   return { View: ({children}) => children, AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: {}, Text: props => {
@@ -20,12 +21,37 @@ jest.doMock("@/design-system/ui", () => ({
     useKeyboardVisible: () => false,
     ChoiceRow: props => { fixture.rows.set(props.label, props); return null; },
     Button: props => { fixture.individual = props; return null; }, Divider: () => null, SearchEmpty: () => null, SearchField: props => { fixture.search = props.onChangeText; return null; } }));
-jest.doMock("@/api", () => ({ api: {} }));
+jest.doMock("@/api", () => ({ createApiConfiguration: config => config }));
+jest.doMock('@howuliking/api-client', () => ({
+  RoundsApi: class {
+    constructor(config) { this.sessionId = config.sessionId; }
+    previewAudience(input, { signal }) { return fixture.preview(this.sessionId, input, signal); }
+  },
+}));
 jest.doMock("@/use-directory", () => ({ useDirectory: kind => ({ items: kind === "groups" ? fixture.groups : fixture.friends ?? [] }), PageControls: () => null }));
-jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session" }), useData: () => ({}) }));
+jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session" }), useDemoData: () => ({}) }));
 jest.doMock("@/design-system/tokens", () => ({ spacing: {}, typography: {}, themedStyles: () => () => ({}), useColors: () => ({}) }));
 
-const { AudienceCount, RecipientPicker } = require('../src/features/rounds/recipient-picker.tsx');
+const { AudienceCount, RecipientPicker, useAudience } = require('../src/features/rounds/recipient-picker.tsx');
+
+test('preview uses the signed-in session and aborts when leaving the audience', async () => {
+  const selected = { friendIds: ['friend'], groupIds: ['group'] };
+  const fixture = globalThis.fixture = { preview: jest.fn(() => new Promise(() => {})) };
+  jest.useFakeTimers();
+  try {
+    const view = await renderHook(() => useAudience(selected, 'round'));
+    await act(async () => jest.advanceTimersByTime(120));
+    const [session, input, signal] = fixture.preview.mock.calls[0];
+    assert.equal(session, 'session');
+    assert.deepEqual(input, { roundId: 'round', recipientSelection: selected });
+    assert.equal(signal.aborted, false);
+    await view.unmount();
+    assert.equal(signal.aborted, true);
+  } finally {
+    jest.useRealTimers();
+    delete globalThis.fixture;
+  }
+});
 
 test('the audience count shows available room whenever it is known', async () => {
   const cases = [

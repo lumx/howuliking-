@@ -21,7 +21,19 @@ jest.doMock("@howuliking/api-client", () => {
   class ResponseError extends Error {
     constructor(response) { super('Unexpected response'); this.response = response; }
   }
-  return { ResponseError };
+  class AccountsApi {
+    constructor(config) { this.config = config; }
+    getMe() { return fixture.profile; }
+    acceptTerms({ termsAcceptance }) { return fixture.acceptTerms(termsAcceptance); }
+    deleteAccount() { return fixture.deleteAccount(this.config.sessionId, this.config.freshToken); }
+    async revokeCurrentSession() { fixture.revoked = true; }
+    revokePreviousSession({ previousSession }) { return fixture.recover(this.config.sessionId, previousSession.sessionId); }
+  }
+  class DataExportsApi {
+    constructor(config) { this.config = config; }
+    requestDataExport() { return fixture.requestDataExport(this.config.sessionId, this.config.freshToken); }
+  }
+  return { ResponseError, AccountsApi, DataExportsApi };
 });
 jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: { getAllKeys: async () => [], multiRemove: async () => {}, removeItem: async () => {} } }));
 jest.doMock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: { authBaseUrl: "https://auth.example.test" } } } }));
@@ -40,7 +52,11 @@ jest.doMock("expo-secure-store", () => ({
 }));
 jest.doMock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.doMock("expo/fetch", () => ({ fetch: (...args) => fixture.fetch(...args) }));
-jest.doMock("@/api", () => ({ termsVersion: 2, newIdempotencyKey: () => "", setApiAuthAdapter: () => () => {}, api: { me: () => fixture.profile, acceptTerms: () => fixture.acceptTerms(), deleteAccount: (...args) => fixture.deleteAccount(...args), requestDataExport: (...args) => fixture.requestDataExport(...args), revokeSession: async () => { fixture.revoked = true; }, revokePreviousSession: (...args) => fixture.recover(...args) } }));
+jest.doMock("@/api", () => ({
+  termsVersion: 2, newIdempotencyKey: () => "", createApiConfiguration: config => config,
+  signOutConfiguration: logoutToken => ({ logoutToken }),
+  setApiAuthAdapter: adapter => { fixture.auth = adapter; return () => {}; },
+}));
 jest.doMock("@/media", () => ({ clearAuthenticatedImageCache: () => {} }));
 jest.doMock("@/push", () => ({ clearDeletedPushDevices: async () => {}, unregisterPushDevice: async () => fixture.pushCleanup }));
 jest.doMock("@/features/rounds/pending-invites", () => ({ inviteStoragePrefix: () => "" }));
@@ -48,7 +64,7 @@ jest.doMock("@/features/voting/pending-ballot", () => ({ clearPendingBallots: as
 jest.doMock("@/group-attempt", () => ({ pendingGroupAttempts: { clear: async () => {} } }));
 jest.doMock("@/report-submission", () => ({ reportStoragePrefix: () => "" }));
 jest.doMock("@/features/rounds/round-draft", () => ({ cleanInterruptedPhotoUploads: async () => {}, clearPendingRoundUpload: async () => {}, roundReceiptStorageKey: id => "receipt:" + id, clearRoundDraft: async () => {} }));
-jest.doMock("@/client-policy", () => ({ requestDeadlines: { authMs: 1000, signOutStepMs: 1000 } }));
+jest.doMock("@/client-policy", () => ({ ...jest.requireActual("@/client-policy"), requestDeadlines: { authMs: 1000, signOutStepMs: 1000 } }));
 jest.doMock("@/crash-correlation", () => ({ clearCrashCorrelation: () => {} }));
 jest.doMock("@/diagnostic-events", () => ({ beginDiagnostic: () => undefined, stopDiagnosticSharing: () => {} }));
 const { CodeVerificationError, SessionProvider, useSession } = require('../src/state.tsx');
@@ -472,4 +488,86 @@ test('review sign-in fails closed without the signed claim and ordinary email ac
   await act(() => assert.rejects(app.state.verifyCode(fixture.email, 'x'.repeat(32)), /Restart/));
   assert.equal(fixture.opaqueToken, null);
   await app.close();
+});
+
+test('concurrent token refreshes share one exchange and cannot restore a signed-out session', async () => {
+  const app = await openAccount();
+  const { sessionId } = app.state;
+  const { auth } = fixture;
+  const fetch = fixture.fetch.bind(fixture);
+  const response = Promise.withResolvers();
+  let reads = 0;
+  fixture.fetch = async (url, init) => {
+    if (new URL(url).pathname === '/sessions/whoami') {
+      reads++;
+      await response.promise;
+    }
+    return fetch(url, init);
+  };
+  const rejected = await auth.getAccessToken(sessionId);
+  const first = auth.getAccessToken(sessionId, rejected);
+  const second = auth.getAccessToken(sessionId, rejected);
+  await act(async () => app.state.signOut());
+  response.resolve();
+  assert.deepEqual(await Promise.all([first, second]), [undefined, undefined]);
+  assert.equal(reads, 1);
+  assert.equal(app.state.user, null);
+  assert.equal(auth.isCurrent(sessionId), false);
+});
+
+test('requesting another deletion code invalidates a verification still exchanging its token', async () => {
+  const app = await openAccount();
+  fixture.deleteAccount = jest.fn();
+  await act(() => app.state.requestDeletionCode());
+  const waiting = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const fetch = fixture.fetch.bind(fixture);
+  fixture.fetch = async (url, init) => {
+    if (new URL(url).pathname === '/sessions/whoami' && init.headers.get('X-Session-Token') === freshToken) {
+      waiting.resolve();
+      await response.promise;
+    }
+    return fetch(url, init);
+  };
+  await act(async () => {
+    const deletion = app.state.verifyAndDelete(code);
+    await waiting.promise;
+    await app.state.requestDeletionCode();
+    response.resolve();
+    await assert.rejects(deletion, /deletion request changed/);
+  });
+  expect(fixture.deleteAccount).not.toHaveBeenCalled();
+  assert.equal(app.state.user.id, account);
+});
+
+test('two 401s and a late rejection of the old token cause only one provider exchange', async () => {
+  const { createApiTransport } = require('../src/api-transport.ts');
+  const app = await openAccount();
+  const { sessionId } = app.state;
+  const { auth } = fixture;
+  const original = await auth.getAccessToken(sessionId);
+  const exchange = fixture.fetch.bind(fixture);
+  let renewals = 0;
+  fixture.fetch = async (url, init) => {
+    const response = await exchange(url, init);
+    if (new URL(url).pathname !== '/sessions/whoami') return response;
+    const body = await response.json();
+    renewals++;
+    return Response.json({ ...body, tokenized: body.tokenized.replace(/signature$/, 'renewed') });
+  };
+  const late = Promise.withResolvers();
+  let rejected = 0;
+  const send = createApiTransport('https://api.example.test', async (_url, init) => {
+    if (init.headers.get('authorization') !== 'Bearer ' + original) return new Response(null, { status: 204 });
+    if (++rejected === 3) await late.promise;
+    return new Response(null, { status: 401 });
+  }, () => auth, 1000);
+  const requests = Array.from({ length: 3 }, () => send('/v1/me', {}, { sessionId }));
+  await act(async () => {
+    const first = await Promise.all(requests.slice(0, 2));
+    late.resolve();
+    assert.deepEqual([...first, await requests[2]].map(r => r.status), [204, 204, 204]);
+  });
+  assert.equal(rejected, 3);
+  assert.equal(renewals, 1);
 });

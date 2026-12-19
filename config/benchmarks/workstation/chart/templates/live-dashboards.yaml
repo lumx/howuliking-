@@ -7,6 +7,8 @@
     "sender" $sender
     "privacy" $prod.privacyWorkerImage
     "delivery" (and $sender (eq $prod.senderMode "firebase"))
+    "uploadWebhook" .Values.production.uploadWebhook
+    "prePublish" .Values.privateBetaModeration.prePublish
     "imageChecks" (not $prod.deferModeration)
     "asyncModeration" $async
     "singGuard" .Values.visualShadow.privateIP

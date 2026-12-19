@@ -1,6 +1,8 @@
+import { SerialQueue } from './serial-queue.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
-import { api, isApiSessionCurrent } from '@/api';
+import { ActivityApi } from '@howuliking/api-client';
+import { createApiConfiguration, signOutConfiguration, isApiSessionCurrent } from '@/api';
 import { requestDeadlines } from '@/client-policy';
 import { invalidatePushToken, pushEnabled, pushPermission, pushToken } from '@/push-platform';
 
@@ -18,12 +20,7 @@ export async function clearDeletedPushDevices(account: string) {
   await AsyncStorage.multiRemove(keys.filter(key => key.startsWith(accountPrefix(account))));
 }
 
-let operations = Promise.resolve();
-function serialized(operation: () => Promise<void>) {
-  const next = operations.then(operation);
-  operations = next.catch(() => {});
-  return next;
-}
+const queue = new SerialQueue();
 
 async function readDevice(key: string): Promise<Device | undefined> {
   const value = await AsyncStorage.getItem(key);
@@ -46,7 +43,7 @@ async function retireLegacyDevice(id: string) {
 }
 
 export function cleanSignedOutPhone() {
-  return serialized(async () => {
+  return queue.run(async () => {
     const owner = await AsyncStorage.getItem(tokenOwnerKey);
     if (owner) await retireToken(owner);
     const legacy = await AsyncStorage.getItem(legacyKey);
@@ -60,6 +57,7 @@ export function phoneSubscription(account: string, provider: string, session: st
   let revision = 0;
   let lastToken: string | undefined;
   const probeId = randomUUID();
+  const client = new ActivityApi(createApiConfiguration({ sessionId: session }));
   const current = () => active && isApiSessionCurrent(session);
 
   // A foreground offer is separate from silent refreshes triggered by token rotation.
@@ -67,7 +65,7 @@ export function phoneSubscription(account: string, provider: string, session: st
     if (change !== undefined) revision++;
     const version = revision;
     const valid = () => current() && version === revision;
-    return serialized(async () => {
+    return queue.run(async () => {
       if (!valid()) return;
       let fallback: PhoneState = 'unknown';
       try {
@@ -82,7 +80,7 @@ export function phoneSubscription(account: string, provider: string, session: st
           device = { id: legacy, choice: 'remove' };
         } else if (legacy) {
           // A previous build saved the ID before registering. Verify ownership before adopting it.
-          const status = await api.deviceStatus(legacy, session);
+          const status = await client.getDeviceStatus({ id: legacy });
           if (!valid()) return;
           if (status.registered) {
             device = { id: legacy, choice: 'subscribe' };
@@ -117,7 +115,7 @@ export function phoneSubscription(account: string, provider: string, session: st
           lastToken = undefined;
           // Either endpoint can be temporarily offline. Always attempt both cleanup paths.
           try {
-            await api.removeDevice(id, session);
+            await client.unregisterDevice({ id });
           } finally {
             await retireToken(key);
             await retireLegacyDevice(id);
@@ -131,7 +129,7 @@ export function phoneSubscription(account: string, provider: string, session: st
           fallback = 'enabling';
           show(fallback);
         }
-        const status = await api.deviceStatus(id, session);
+        const status = await client.getDeviceStatus({ id });
         if (!valid()) return;
         if (!status.available) { show('unavailable'); return; }
         if (!device || !allowed) {
@@ -157,9 +155,12 @@ export function phoneSubscription(account: string, provider: string, session: st
         if (!status.registered || token !== lastToken) {
           // If the initial registration response is lost, a positive status confirms this token.
           if (!status.registered) lastToken = token;
-          await api.registerDevice(id, token, session);
+          const config = createApiConfiguration({ sessionId: session, deadlineMs: requestDeadlines.pushRegistrationMs });
+          await new ActivityApi(config).registerDevice({ id, deviceInput: {
+            fcmToken: token, supportsModeration: true, supportsRoundDelivery: true,
+          } });
           if (!valid()) return;
-          const confirmation = await api.deviceStatus(id, session);
+          const confirmation = await client.getDeviceStatus({ id });
           if (!valid()) return;
           if (!confirmation.available) { show('unavailable'); return; }
           if (!confirmation.registered) { show('unknown'); return; }
@@ -187,13 +188,13 @@ export async function unregisterPushDevice(account: string, provider: string, lo
     timeout = setTimeout(() => { controller.abort(); resolve(); }, requestDeadlines.signOutStepMs);
   });
   try {
-    await Promise.race([deadline, serialized(async () => {
+    await Promise.race([deadline, queue.run(async () => {
       const device = await readDevice(key);
       const id = device?.id ?? await AsyncStorage.getItem(legacyKey);
       if (!id) return;
       await AsyncStorage.setItem(key, JSON.stringify({ id, choice: 'remove' }));
       try {
-        await api.unregisterDevice(id, logoutToken, controller.signal);
+        await new ActivityApi(signOutConfiguration(logoutToken)).unregisterDevice({ id }, { signal: controller.signal });
         await AsyncStorage.removeItem(key);
       } finally {
         await retireToken(key);

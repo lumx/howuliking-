@@ -14,7 +14,10 @@ jest.doMock("react-native", () => {
   return { Platform };
 });
 jest.doMock("@/haptics", () => ({ playHaptic: kind => fixture.signal?.(kind) }));
-jest.doMock("@/api", () => ({ api: fixture.api, isApiSessionCurrent: () => true }));
+jest.doMock("@/api", () => ({ createApiConfiguration: config => config, isApiSessionCurrent: () => true }));
+jest.doMock("@howuliking/api-client", () => ({ MediaApi: class {
+  reserveMediaUpload(input) { return fixture.api.reserveMediaUpload(input); }
+} }));
 jest.doMock("@/diagnostic-events", () => ({ beginDiagnostic: () => undefined, diagnosticEpoch: () => undefined }));
 jest.doMock("@/prepare-photo", () => {
   class PhotoPreparationError extends Error {}

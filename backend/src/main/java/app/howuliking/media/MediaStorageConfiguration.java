@@ -9,6 +9,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.MediaUploadFile;
@@ -52,6 +53,12 @@ public class MediaStorageConfiguration {
     }
 
     record ObjectStore(S3Client client, S3Presigner presigner, String bucket, BetaTelemetry telemetry, StoredMedia storedMedia) {
+        // Match only the canonical object names emitted by StoredMedia.key.
+        static Pattern photoKey(String prefix) {
+            return Pattern.compile(Pattern.quote(prefix)
+                    + "([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:-thumbnail)?[.]jpg");
+        }
+
         MediaUploadTransfer sign(UUID id, boolean thumbnail, MediaUploadFile file, Duration validity) {
             var signed = telemetry.measure("s3.sign_put", () -> presigner.presignPutObject(request -> request.signatureDuration(validity)
                     .putObjectRequest(put -> put.bucket(bucket).key(stagingKey(id, thumbnail))
@@ -155,21 +162,18 @@ public class MediaStorageConfiguration {
             });
         }
 
-        void delete(UUID id, boolean thumbnail, boolean approved) {
-            storedMedia.delete(id, thumbnail, approved);
+        void deletePhoto(UUID id, boolean hasThumbnail, boolean approved) {
+            storedMedia.delete(id, false, approved);
+            if (hasThumbnail) storedMedia.delete(id, true, approved);
         }
 
-        void deleteStaging(UUID id, boolean thumbnail) {
-            storedMedia.deleteStaging(id, thumbnail);
+        void deleteKey(String key) {
+            storedMedia.deleteKey(key);
         }
 
         ListObjectsV2Response approvedObjects(String afterKey) {
             return telemetry.measure("s3.list_approved", () -> client.listObjectsV2(
                     request -> request.bucket(bucket).prefix(APPROVED).maxKeys(100).startAfter(afterKey.isEmpty() ? null : afterKey)));
-        }
-
-        void deleteKey(String key) {
-            storedMedia.deleteKey(key);
         }
     }
 }

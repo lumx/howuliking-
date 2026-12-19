@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FeedPageError, feedItems, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, showNotificationDot } from '../src/feed-pages.ts';
+import { FeedPageError, feedSnapshot, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, showNotificationDot } from '../src/feed-pages.ts';
 import { backgroundRetryAt, privateViewTiming } from '../src/client-policy.ts';
 
 const page = (ids, next, tag) => ({ items: ids.map((id) => ({ id })), next, tag });
@@ -13,7 +13,7 @@ test('a changed first page discards invalid continuation cursors', async () => {
     return cursor === undefined ? page(['x', 'a'], 'a', 'new-first') : page(['b', 'c'], 'c', 'new-second');
   }, new Set(['c']));
   assert.deepEqual(requests, [[undefined, 'first']]);
-  assert.deepEqual(feedItems(updated).map(({ id }) => id), ['x', 'a']);
+  assert.deepEqual(feedSnapshot(updated).items.map(({ id }) => id), ['x', 'a']);
   assert.equal(updated.at(-1).next, 'a');
 });
 
@@ -27,7 +27,7 @@ test('an unchanged first page still allows later pages to be revalidated', async
     assert.equal(tag, 'second');
     return page(['c', 'e'], undefined, 'new-second');
   }, new Set(['d']));
-  assert.deepEqual(feedItems(updated).map(({ id }) => id), ['a', 'b', 'c', 'e']);
+  assert.deepEqual(feedSnapshot(updated).items.map(({ id }) => id), ['a', 'b', 'c', 'e']);
 });
 
 test('a failed deep poll preserves the verified prefix and the failure for access checks', async () => {
@@ -41,7 +41,7 @@ test('a failed deep poll preserves the verified prefix and the failure for acces
   }, new Set(['c','e'])), (failure) => {
     assert.ok(failure instanceof FeedPageError);
     assert.equal(failure.failure, denied);
-    assert.deepEqual(feedItems(failure.pages).map(({ id }) => id), ['a', 'b', 'c', 'd']);
+    assert.deepEqual(feedSnapshot(failure.pages).items.map(({ id }) => id), ['a', 'b', 'c', 'd']);
     assert.equal(failure.pages.at(-1).next, 'd');
     return true;
   });
@@ -60,12 +60,12 @@ test('retrying a failed next page reuses its cursor and appends each row once', 
   };
 
   await assert.rejects(updateFeedPages(previous, 'more', load, new Set(['today-1'])), failure);
-  assert.deepEqual(feedItems(previous).map(({ id }) => id), ['today-1', 'today-2']);
+  assert.deepEqual(feedSnapshot(previous).items.map(({ id }) => id), ['today-1', 'today-2']);
 
   const updated = await updateFeedPages(previous, 'more', load, new Set(['today-1']));
   assert.deepEqual(requests, [['earlier', undefined], ['earlier', undefined]]);
   assert.equal(updated[0], first);
-  assert.deepEqual(feedItems(updated).map(({ id }) => id), ['today-1', 'today-2', 'earlier-1']);
+  assert.deepEqual(feedSnapshot(updated).items.map(({ id }) => id), ['today-1', 'today-2', 'earlier-1']);
 });
 
 test('after ten pages only the first and the visible page are polled', async () => {
@@ -108,4 +108,12 @@ test('staggered polls stay within private-view expiry and respect time already s
 test('background retry staggering never shortens the server delay', () => {
   assert.equal(backgroundRetryAt(1, 5_000, 0), 6_000);
   assert.equal(backgroundRetryAt(1, 5_000, 0.999), 6_999);
+});
+
+test('a later duplicate cannot renew access to an older row', () => {
+  const first = { id: 'a', title: 'old' };
+  const result = feedSnapshot([{ items: [first] }, { ...page(['a', 'b']), verifiedAt: 20 }]);
+  assert.deepEqual(result.items, [first, { id: 'b' }]);
+  assert.equal(result.verified.get('a'), undefined);
+  assert.equal(result.verified.get('b'), 20);
 });

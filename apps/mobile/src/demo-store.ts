@@ -1,4 +1,6 @@
-import type { Group, Person, Template } from './api';
+import { SerialQueue } from './serial-queue.ts';
+import type { Group } from '@howuliking/api-client';
+import type { Person, Template } from './api';
 import { demoGroups, seedDemoRounds, type DemoRoundEntry } from './demo-data.ts';
 
 const storageKey = 'hul-demo-data';
@@ -7,7 +9,7 @@ export type DemoPreference = keyof typeof initialDemoPreferences;
 type DemoData = {
   version: 1;
   rounds: DemoRoundEntry[];
-  groups: Omit<Group, 'members'>[];
+  groups: Group[];
   templates: Template[];
   notificationPreferences: Record<DemoPreference, boolean>;
   profile?: Person;
@@ -49,14 +51,8 @@ function readData(raw: string): DemoData {
 
 export function createDemoStore(storage: Storage) {
   let data: DemoData | undefined;
-  let pending = Promise.resolve();
+  const queue = new SerialQueue();
   const listeners = new Set<() => void>();
-
-  function serialize<T>(operation: () => Promise<T>) {
-    const result = pending.then(operation);
-    pending = result.then(() => {}, () => {});
-    return result;
-  }
 
   function publish(next?: DemoData) {
     data = next;
@@ -81,15 +77,15 @@ export function createDemoStore(storage: Storage) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    load: () => serialize(load),
-    update: (change: (current: DemoData) => DemoData) => serialize(async () => {
+    load: () => queue.run(load),
+    update: (change: (current: DemoData) => DemoData) => queue.run(async () => {
       const current = await load();
       const next = change(current);
       if (next === current) return;
       await storage.setItem(storageKey, JSON.stringify(next));
       publish(next);
     }),
-    publishRound: (key: string, prepare: () => Promise<{ entry: DemoRoundEntry; discardPhotos: () => void }>) => serialize(async () => {
+    publishRound: (key: string, prepare: () => Promise<{ entry: DemoRoundEntry; discardPhotos: () => void }>) => queue.run(async () => {
       const current = await load();
       const saved = current.rounds.find(entry => entry.publishKey === key);
       if (saved) return saved;
@@ -104,7 +100,7 @@ export function createDemoStore(storage: Storage) {
       publish(next);
       return entry;
     }),
-    deleteAccount: () => serialize(async () => {
+    deleteAccount: () => queue.run(async () => {
       await storage.removeItem(storageKey);
       publish();
     }),

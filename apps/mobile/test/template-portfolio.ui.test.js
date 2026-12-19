@@ -69,7 +69,7 @@ jest.doMock("@howuliking/api-client", () => {
   return { DiscoveryApi, TemplateEditsApi, TemplatesApi, ModerationApi };
 });
 jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => fixture.currentSession !== false }));
-jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: error => ({ message: error.message, status: error.status }) }));
+jest.doMock("@/api-errors", () => ({ accessDenialStatus: error => error.denial, describeApiError: error => ({ message: error.message, status: error.status }) }));
 jest.doMock("@/features/templates/phone-templates", () => ({
   matchesPublicSnapshot: () => false,
   savePhoneCopy: (...args) => fixture.savePhoneCopy(...args),
@@ -171,7 +171,12 @@ jest.doMock("@/design-system/tokens", () => {
   return { bannerInk, spacing, listRowInsets, radius, typography, useColors, themedStyles };
 });
 
-const { DirectoryBrowser, ListingCard } = require('../src/features/templates/template-discovery.tsx');
+const { ListingCard } = require('../src/features/templates/discovery/listing-card');
+const { DirectoryBrowser: Browser, useDirectoryView } = require('../src/features/templates/discovery/directory-browser');
+function DirectoryBrowser(props) {
+  const view = useDirectoryView(props.favourites ? undefined : props.initialAuthor);
+  return createElement(Browser, { ...props, view });
+}
 const listing = { id: 'a', shareId: 'a', name: 'Karaoke', author: 'singer', questionCount: 1,
   ratingCount: 0, starSum: 0, useCount: 0, tagIds: [], saved: true, listed: true };
 const template = { listing, questions: ['Sound?'] };
@@ -1131,4 +1136,49 @@ test('Retry opening resumes use after a read or a local copy failure without ope
       assert.equal(reads, 2);
     } finally { await screen.close(); delete globalThis.fixture; }
   }
+});
+
+test('directory tabs restore their own query and page depth, and denial drops the saved results', async () => {
+  const calls = [];
+  const { useState } = require('react');
+  const fixture = globalThis.fixture = {
+    current: listing, search(cursor, params) {
+      calls.push([params.q, cursor]);
+      if (fixture.denied) throw Object.assign(new Error('Denied'), { denial: 403 });
+      return { items: [], nextCursor: cursor ? undefined : 'next' };
+    },
+  };
+  function Tabs() {
+    const [tab, setTab] = useState('discover');
+    const discover = useDirectoryView('artist');
+    const favourites = useDirectoryView();
+    Object.assign(fixture, { setTab, discover, favourites });
+    return createElement(Browser, { key: tab, view: tab === 'discover' ? discover : favourites,
+      sessionId: 'session', owner: 'viewer', favourites: tab === 'favourites', onUse() {} });
+  }
+  const screen = await mountProvider(Tabs, () => null);
+  try {
+    await settleSearch();
+    assert.equal(calls.at(-1)[0], '@artist');
+    await act(async () => fixture.query('Film'));
+    await settleSearch();
+    await act(async () => fixture.list.onEndReached());
+    await act(async () => fixture.setTab('favourites'));
+    await settleSearch();
+    assert.deepEqual(calls.at(-1), ['', undefined]);
+    calls.length = 0;
+    await act(async () => fixture.setTab('discover'));
+    await settleSearch();
+    assert.deepEqual(calls, [['Film', undefined], ['Film', 'next']]);
+    await act(async () => fixture.setTab('favourites'));
+    await settleSearch();
+    fixture.denied = true;
+    fixture.discover.viewRef.current.offset = 850;
+    await act(async () => fixture.setTab('discover'));
+    await settleSearch();
+    assert.equal(fixture.discover.viewRef.current.offset, 0);
+    assert.equal(fixture.discover.viewRef.current.loaded, undefined);
+    assert.equal(fixture.discover.applied.q, 'Film');
+    assert.equal(fixture.favourites.viewRef.current.loaded.depth, 1);
+  } finally { await screen.close(); delete globalThis.fixture; }
 });

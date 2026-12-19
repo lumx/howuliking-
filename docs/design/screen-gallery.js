@@ -522,7 +522,7 @@ function galleryScreen(v,s){
  case 'requestDetail':return title('Friend request')+avatar('River')+'<h3>River</h3><p class="sub">@river</p>'+button('Accept request','resolve-accept')+button('Decline request','resolve-decline','secondary');
  case 'addFriend':return banner('Add friends','friend-sticker')+searchControls('Name or username','lookup',v.lookup)+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
     '<div class="form-actions">'+button(icon('share')+'Share invite link','shareFriendLink','secondary')+'<div data-share-feedback role="status"></div></div>';
- case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup','primary compact-create')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
+ case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup','primary compact-create')+v.savedGroups.map((g,i)=>row(g.name,g.members.length+(g.members.length===1?' member':' members'),'group-'+i)).join('');
  case 'members':return groupDetail(v,false);
  case 'editGroup':return groupDetail(v,true);
  case 'newGroup':return groupEditor(v,'New group',v.groupName);

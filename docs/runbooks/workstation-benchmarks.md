@@ -114,11 +114,78 @@ Each candidate must match every synthetic verdict and every synthetic transcript
 
 The manifest uses revision `3d6a930a3177f7632196e9161021f1110ad711e8`, joining `moderation-holdout-sources.csv` to `moderation-holdout-results.csv` on primary image ID and full JPEG digest. It excludes the warm-up companion and eight ambiguous cases. The [offline regression test](../../backend/src/test/java/app/howuliking/media/ModerationHoldoutTest.java) checks both archived models. Replaying archived decisions tests the gate only.
 
-After qualification the runner sends up to four concurrent OCR and SingGuard pairs at 72, 120 and 180 pairs/min for ten minutes each. Dropped, incomplete or incorrect responses fail the run. Use `-Dinference.rate=72` or `-Dinference.seconds=60` for diagnosis. Require the complete matrix before promotion. Reports include p95, cache hits among known samples and tokens per second of reported prompt or generation time. A negative value means unavailable. Repeated inputs can inflate cache reuse.
+After qualification the runner sends up to four concurrent OCR and SingGuard pairs at 72, 120 and 180 pairs/min for ten minutes each. Dropped, incomplete or incorrect responses fail the run. Use `-Dinference.rate=72` or `-Dinference.seconds=60` for diagnosis. Require the complete matrix before promotion. Reports include p50, p95, cache hits among known samples and tokens per second of reported prompt or generation time. A negative value means unavailable. Repeated inputs can inflate cache reuse. With two OCR engines the runner rotates fixture assignments each cycle so both engines see every image. Each arrival exercises one JPEG. A store-beta round also needs a separately checked thumbnail, OpenModerate, scanning and publication, so this rate alone cannot establish round capacity.
 
 Change one setting per trial. Start with `OCR_INTRA_OP_THREADS=2` and compare 1 and 3. Compare two single-threaded containers with `-Dinference.ocrSlots=2`. For SingGuard verify Flash Attention selection, then compare `-fa on`, `-ctk q8_0 -ctv q8_0`, `-c 8192 -np 2` to retain the per-slot context, `--image-max-tokens 768` and `-Dinference.tokens=32` separately. Record the model and runtime revisions, flags, resource budget and aggregate results. The benchmark never changes deployed settings.
 
-For running services, take the maximum of `rating.visual.inference.queued` across replicas per path. It counts due photos or avatars in the shared database, excluding active leases and future retries. Sum `rating.visual.inference.active` by provider for in-flight OCR and SingGuard calls. These measure application work. Compare them with dispatch delays, `rating.visual.shadow.tokens` and `rating.visual.shadow.inference`. For `rating.visual.shadow.cache`, a hit means at least one reused token. Divide hits by hits plus misses and report unknown timing coverage separately.
+For store-beta uploads, use the photo backlog in `rating.beta.kpi` and the [upload timing panels](workstation-observability.md#photo-upload-timing). Compare `rating.photo.upload.dispatch.delay` by prior status with `rating.operation` for `photo.attempt` and `photo.pre_publish`. Dispatch delay measures the time from the scheduled attempt to the successful claim. It excludes intentional backoff. An `UPLOADING` claim can still be waiting for a client transfer. The pre-publication timer covers the parallel content checks for both variants together, excluding malware scans and object storage. Provider durations overlap, so adding them overstates elapsed time.
+
+For observation and asynchronous review only, take the maximum of `rating.visual.inference.queued` across replicas per path. It counts due photos or avatars in the shared database, excluding active leases and future retries. Sum `rating.visual.inference.active` by provider for in-flight OCR and SingGuard calls. These measure application work. Compare them with dispatch delays, `rating.visual.shadow.tokens` and `rating.visual.shadow.inference`. For `rating.visual.shadow.cache`, a hit means at least one reused token. Divide hits by hits plus misses and report unknown timing coverage separately.
+
+### RTX 3090 diagnostic run, 18 December 2026
+
+The workstation ran a separate SingGuard 8B process with llama.cpp `b15ca93` and the [service flags](../../config/workstation/howuliking-visual-shadow.service) on CUDA0. Model and projector SHA-256 prefixes were `ad2843baa7ca9aef` and `ff5da3a40453be26`. The trials used one 4,096-token slot, a 48-token answer limit and the checkout's PP-OCR server on a local CPU image (`cdf1eeefb97c`, three ONNX threads, three CPUs, 3 GiB). The live service remained running. Use these results to select candidates for longer trials.
+
+The [replay](../../backend/src/test/java/app/howuliking/media/MediaInferenceBenchmark.java) used 24 distinct synthetic JPEGs with known text and 15 seconds per rate. All three image caps detected 91 of 91 positives on the 235-image holdout, returned every verdict and assigned the correct reason on 31 of 31 sexual-activity cases and 58 of 60 injury cases. False flags are out of 144 allowed images.
+
+| Image token cap | False flags | SingGuard p50 / p95 at 72 per minute | Completed at 120 per minute | Completed at 180 per minute |
+| --- | ---: | ---: | ---: | ---: |
+| 1,024 | 9 | 680 / 730 ms | 27/30 | 28/45 |
+| 768 | 9 | 516 / 572 ms | 30/30 | 33/45 |
+| 512 | 7 | 376 / 393 ms | 30/30 | 45/45 |
+
+A second 512-token replay reproduced the holdout totals. At 180 arrivals per minute for 120 seconds, the runner dropped 18 of 360 pairs. All 342 admitted pairs matched. SingGuard p50 / p95 reached 1,227 / 1,389 ms and OCR reached 207 / 292 ms. The 15-second run hid this overload. No candidate qualified for promotion.
+
+A separate timing test sent a main JPEG and a 160 px blank crop concurrently to both providers. At one round in flight, the median time to finish all four calls was 811, 619 and 484 ms respectively. The same 1,024-token test with two OCR threads took 803 ms. Keep OCR quality checks separate. Earlier stylized captions produced transcription errors across thread counts. These repeated synthetic crops do not measure text recognition on real thumbnails or end-to-end publication.
+
+### Store-beta upload timing, 18 December 2026
+
+A separate local test at `10f00de` with the upload changes reserved a private round through Spring MVC, transferred a 1,440 × 1,080 synthetic JPEG by signed PUT, polled status every 50 ms, then fetched the main image and generated thumbnail as the recipient. Each success also had to deny an unrelated account, keep the upload status private to the sender and return the same round on replay. The test used one API worker, test JWTs, PostgreSQL, S3Mock, OpenModerate 1.1.6, PP-OCRv5 with two threads and a separate SingGuard process. In a disposable checkout the provider addresses pointed to loopback. A protocol simulator checked the scanner stream and returned a clean response. These times exclude real malware analysis, the public network, mobile rendering and client polling delays.
+
+Each row covers 16 sequential uploads with staggered starts after warm-up. Times run from the PUT acknowledgement to the first successful status response. With 16 samples the nearest-rank p95 is the slowest sample. Each configuration also included a separate delayed transfer.
+
+| Image tokens | Worker poll | Scanner socket | Median | p95 | Median content checks |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 1,024 | 1,000 ms | Default | 1,402 ms | 1,889 ms | 802 ms |
+| 512 | 1,000 ms | Default | 1,073 ms | 1,540 ms | 493 ms |
+| 512 | 250 ms | Default | 748 ms | 863 ms | 509 ms |
+| 512 | 250 ms | TCP_NODELAY | 698 ms | 810 ms | 512 ms |
+
+Across five runs including a preliminary run without staggered starts, all 90 allowed uploads completed. Three more uploads contained a synthetic prohibited phrase. All three failed with no published asset, round, recipient or completion count. The scanner exchange fell from 42 ms to about 2 ms with `TCP_NODELAY`. Recheck that cost with a real scanner. Waiting 1.2 seconds to start the PUT still left 1.8–3.4 seconds after acknowledgement because an early worker claim can schedule a retry. The 250 ms poll costs up to four times as many idle claims per worker. Neither that interval nor the 512-token cap was promoted.
+
+### Upload worker wake-ups, 18 December 2026
+
+A separate dispatch test used one worker, Spring MVC, PostgreSQL, S3Mock, a synthetic 720 × 720 JPEG and stubbed moderation. Status was sampled every 50 ms. The two runs at `10f00de` compared the previous one-second sweep with local wake-ups and a five-second recovery sweep. The table excludes one warm-up per run and measures PUT acknowledgement to successful status. These timings exclude model inference and real malware scanning.
+
+| Delay before PUT | Samples per run | Previous median | Wake-up median | Previous maximum | Wake-up maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 12 | 453 ms | 217 ms | 945 ms | 270 ms |
+| 1.2 seconds | 5 | 2,392 ms | 213 ms | 2,700 ms | 215 ms |
+
+The default idle sweep rate falls from 60 to 12 per minute per instance. Staging GETs rose from 23 to 33 per 18 uploads including warm-up. Compare the `waiting_for_transfer` outcome on `rating.photo.jobs` with provider retries. Watch storage traffic alongside claim delay, queue age and completion time. With recovery set to 60 seconds, all 18 transfers delayed by zero to 1.6 seconds completed within 437 ms of PUT acknowledgement with zero provider retries.
+
+An isolated SeaweedFS 4.55 webhook trial delivered all 12 staging PUTs with bearer authentication. One deliberate 503 produced a retry about 845 ms later. A write outside staging and a delete produced no callbacks. Some notifications preceded PUT acknowledgement. The application does not depend on a webhook. Any future receiver should authenticate the sender, treat duplicate notifications as wake-ups and retain leased object verification and recovery.
+
+### Private webhook and Redis Streams, 18 December 2026
+
+A disposable test checkout at `10f00de` with the worker changes used the pinned SeaweedFS 4.55 binary, signed S3 PUTs, Spring MVC with synthetic JWTs, PostgreSQL 17 and one worker. A generated 720 × 720 JPEG went through the authenticated reservation, staging, checksum verification, thumbnail generation and round publication paths. The test stubbed OpenModerate and excluded GPU inference, external malware scanning, ingress and the mobile network. Other builds ran on the host. Treat these small samples as dispatch comparisons, not capacity estimates.
+
+Each row covers 32 successful rounds after two warm-ups. Sequential transfers waited 0, 200, 400 or 600 ms after reservation in rotation. Bursts used four groups of eight concurrent PUTs after 220 ms. Times run from PUT acknowledgement to the first successful status sampled every 50 ms. Differences below that sampling interval cannot establish a speed advantage.
+
+| Workload and delivery | Median | p95 | Upload SQL calls | Claim calls | Upload rows updated | Total SQL execution | WAL bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sequential adaptive polling | 417.5 ms | 429 ms | 658 | 134 | 194 | 151.12 ms | 263,848 |
+| Sequential direct webhook | 55 ms | 57 ms | 387 | 66 | 128 | 126.56 ms | 231,688 |
+| Sequential webhook via Redis | 55 ms | 58 ms | 387 | 66 | 128 | 131.52 ms | 232,619 |
+| Burst adaptive polling | 425 ms | 579 ms | 651 | 74 | 192 | 157.96 ms | 269,504 |
+| Burst direct webhook | 160.5 ms | 333 ms | 446 | 36 | 156 | 138.02 ms | 254,409 |
+| Burst webhook via Redis | 160.5 ms | 271 ms | 439 | 36 | 156 | 130.80 ms | 249,084 |
+
+For a repeat, preload `pg_stat_statements` on a disposable primary and reset it only there after warm-up. Filter to the test database. Sum calls on statements referencing `media_uploads`, including status requests. Count claim statements with `SKIP LOCKED` and sum affected rows for statements containing `UPDATE media_uploads`. Total execution time and WAL cover the whole test database, including background jobs. Execution time is cumulative SQL time, not CPU utilization. Sequential staging GETs including warm-ups fell from 67 to 34 and burst GETs from 70 to 34.
+
+The Redis 8.10.1 test adapter appended the upload ID with `XADD`, dispatched from one blocking `XREADGROUP` consumer and acknowledged after the same database operation. All 34 events per run were acknowledged with none pending. The first implementation marked every reservation due before claiming it, changing 160 rows in either sequential webhook run. Claiming immediately when a slot is free saved one update per upload. Busy workers still queue the reservation. Direct delivery kept the same median and write count as Redis in both final workloads, so the [shipping path](application-chart.md#internal-upload-webhook) uses direct delivery. The Redis adapter was confined to the experiment.
+
+Run `./scripts/dev fast backend UploadWebhookTest UploadWebhookFlowTest PrePublishFlowTest MediaUploadJobTest` for the repeatable receiver, recovery, authorization and lease checks. The flow test uses S3Mock and supplies the callback explicitly. Run `python3 scripts/test-workstation-upload-webhook.py` with Helm on PATH for the private service, secret references and network policy.
 
 ## Verify recovery
 

@@ -1,17 +1,17 @@
+import { GroupsApi, GroupEditsApi, type GroupSummary } from '@howuliking/api-client';
 import { useCallback, useRef, useState, type ComponentRef } from 'react';
 import { BackHandler, FlatList, Text, View, type TextInput } from 'react-native';
-import type { GroupSummary } from '@howuliking/api-client';
 import {
   ActionFooter, Button, ChoiceRow, Dialog, Divider, FormSection, KeyboardLayout, EmptyState, LoadingState, Notice, Screen,
   IconButton, ScreenHeader, SearchEmpty, SearchField, TextField, useFooterLayout,
 } from '@/design-system/ui';
 import { PageControls, useDirectory } from '@/use-directory';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
-import { api } from '@/api';
+import { createApiConfiguration, newIdempotencyKey } from '@/api';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { pendingGroupAttempts, type GroupAttempt } from '@/group-attempt';
-import { useData, useSession } from '@/state';
+import { saveDemoGroup, deleteDemoGroup, useSession } from '@/state';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 import { memberCount } from './group-actions';
 import { useStyles } from './styles';
@@ -20,10 +20,9 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   group?: GroupSummary; attempt?: GroupAttempt; onStartNew: () => Promise<void>;
   onClose: () => void; onSaved: (id?: string, message?: string) => void;
 }) {
-  const { sessionId, sessionAccountId } = useSession();
+  const { sessionId, sessionAccountId, demoMode } = useSession();
   const styles = useStyles();
   const router = useRouter();
-  const { addGroup, editGroup, deleteGroup } = useData();
   const [search, setSearch] = useState('');
   const page = useDirectory('friends', search, true, group?.id);
   const people = page.items;
@@ -72,12 +71,7 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
     working.current = true;
     setPending(kind);
     setError('');
-    return () => {
-      if (current()) {
-        working.current = false;
-        setPending(undefined);
-      }
-    };
+    return true;
   }
 
   async function save() {
@@ -88,19 +82,29 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
       return;
     }
     const current = capture();
-    const finish = beginOperation('save', current);
-    if (!finish) return;
+    if (!beginOperation('save', current)) return;
+    let key: string | undefined;
     try {
       const add: string[] = [];
       const remove: string[] = [];
       changes.forEach((member, id) => (member ? add : remove).push(id));
-      if (group) {
-        await editGroup(group.id, normalized, add, remove);
-        if (current()) onSaved(group.id);
+      let id = group?.id;
+      if (demoMode) {
+        id = await saveDemoGroup(id, normalized, add, remove);
+      } else if (group) {
+        const delta = { name: normalized, add, remove };
+        await new GroupEditsApi(createApiConfiguration({ sessionId })).editGroup({ id: group.id, groupEdit: { delta } });
       } else {
-        const id = await addGroup(normalized, add);
-        if (current()) onSaved(id);
+        if (!sessionId || !sessionAccountId) throw new Error('Your session expired. Please sign in again.');
+        const pending = await pendingGroupAttempts.begin(sessionAccountId, normalized, add, newIdempotencyKey);
+        key = pending.key;
+        const created = await new GroupsApi(createApiConfiguration({ sessionId })).createGroup({
+          groupInput: { name: normalized, memberIds: add }, idempotencyKey: key,
+        });
+        await pendingGroupAttempts.finish(sessionAccountId, key);
+        id = created.id;
       }
+      if (current()) onSaved(id);
     } catch (cause) {
       const failure = await describeApiError(cause, 'Could not save the group. Try again.');
       if (!current()) return;
@@ -112,17 +116,16 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
       if (!group && writeOutcomeUncertain(failure.status)) {
         setRetryOriginal(true);
         setError('We couldn’t confirm whether your group was saved. Retry with the same name and members.');
-      } else if (!group && sessionAccountId && failure.status !== 429) {
+      } else if (key && sessionAccountId && failure.status !== 429) {
         try {
-          if (attempt) await pendingGroupAttempts.finish(sessionAccountId, attempt.key);
-          else await pendingGroupAttempts.clear(sessionAccountId);
+          await pendingGroupAttempts.finish(sessionAccountId, key);
           if (current()) setRetryOriginal(false);
         } catch {
           if (current()) setError('Could not release the previous group attempt. Try again.');
         }
       }
     } finally {
-      finish();
+      if (current()) resetActions();
     }
   }
 
@@ -135,7 +138,7 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   async function checkDeleted(current: () => boolean) {
     if (!group || !sessionId || !current()) return;
     try {
-      await api.clients(sessionId).groups.getGroup({ id: group.id });
+      await new GroupsApi(createApiConfiguration({ sessionId })).getGroup({ id: group.id });
       if (!current()) return;
       setDeleteUnconfirmed(false);
       setError('This group is still available. You can try deleting it again.');
@@ -149,47 +152,44 @@ export function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
 
   async function retryDeleteCheck() {
     const current = capture();
-    const finish = beginOperation('delete', current);
-    if (!finish) return;
+    if (!beginOperation('delete', current)) return;
     try {
       await checkDeleted(current);
     } finally {
-      finish();
+      if (current()) resetActions();
     }
   }
 
   async function remove(current: () => boolean) {
-    if (!group) return;
-    const finish = beginOperation('delete', current);
-    if (!finish) return;
+    if (!group || !beginOperation('delete', current)) return;
     setDeleteUnconfirmed(true);
     try {
-      await deleteGroup(group.id);
+      if (demoMode) await deleteDemoGroup(group.id);
+      else await new GroupsApi(createApiConfiguration({ sessionId })).deleteGroup({ id: group.id });
       if (current()) onSaved();
     } catch (cause) {
       const failure = await describeApiError(cause, 'Could not delete the group. Try again.');
       if (!current()) return;
       if (failure.status === 403 || failure.status === 404) onSaved(undefined, 'This group is no longer available.');
-      else if (sessionId && writeOutcomeUncertain(failure.status)) await checkDeleted(current);
+      else if (!demoMode && sessionId && writeOutcomeUncertain(failure.status)) await checkDeleted(current);
       else {
         setDeleteUnconfirmed(false);
         setError(failure.message);
       }
     } finally {
-      finish();
+      if (current()) resetActions();
     }
   }
 
   async function restart() {
     const current = capture();
-    const finish = beginOperation('restart', current);
-    if (!finish) return;
+    if (!beginOperation('restart', current)) return;
     try {
       await onStartNew();
     } catch {
       if (current()) setError('Could not start a new group. Try again.');
     } finally {
-      finish();
+      if (current()) resetActions();
     }
   }
 

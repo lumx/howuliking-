@@ -1,3 +1,4 @@
+import { SerialQueue } from './serial-queue.ts';
 type StoredValue = {
   read: () => Promise<string | null>;
   write: (value: string) => Promise<void>;
@@ -6,7 +7,7 @@ type StoredValue = {
 const markerVersion = '1';
 
 export function createSessionStorage(credential: StoredValue & { clear: () => Promise<void> }, marker?: StoredValue) {
-  let pending = Promise.resolve();
+  const queue = new SerialQueue();
 
   async function prepare() {
     if (!marker || await marker.read() === markerVersion) return;
@@ -17,11 +18,7 @@ export function createSessionStorage(credential: StoredValue & { clear: () => Pr
 
   return {
     // Run reads, writes and clears in this queue so marker creation and session changes are ordered.
-    change<T>(operation: () => Promise<T>): Promise<T> {
-      const result = pending.then(operation);
-      pending = result.then(() => {}, () => {});
-      return result;
-    },
+    change: <T>(operation: () => Promise<T>) => queue.run(operation),
     async read() {
       await prepare();
       return credential.read();

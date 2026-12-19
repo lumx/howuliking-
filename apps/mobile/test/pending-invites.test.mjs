@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pendingInvites } from '../src/features/rounds/pending-invites.ts';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { invitations } from '../src/features/rounds/pending-invites.ts';
 
 function device() {
   const values = new Map();
@@ -12,11 +13,11 @@ function device() {
 }
 
 test('a process restart and a group edit preserve the first invite receipt and audience', async () => {
-  const disk = device();
+  Object.assign(AsyncStorage, device());
   const group = ['first'];
-  const original = await pendingInvites(disk).begin('host', 'round', () => ({ key: 'receipt', friendIds: [...group] }));
+  const original = await invitations.begin('host', 'round', () => ({ key: 'receipt', friendIds: [...group] }));
   group.push('later');
-  const restored = pendingInvites(disk);
+  const { invitations: restored } = await import('../src/features/rounds/pending-invites.ts?restart');
   assert.deepEqual(await restored.begin('host', 'round', () => assert.fail('A send is still pending')), original);
   assert.deepEqual(original.friendIds, ['first']);
   assert.equal(await restored.read('other-host', 'round'), undefined);
@@ -28,13 +29,12 @@ test('a process restart and a group edit preserve the first invite receipt and a
 });
 
 test('overlapping send preparations share a receipt and failed storage prevents sending', async () => {
-  const disk = device();
-  const attempts = pendingInvites(disk);
+  Object.assign(AsyncStorage, device());
   const make = () => ({ key: 'first', friendIds: ['friend'] });
-  const first = attempts.begin('host', 'round', make);
-  const second = attempts.begin('host', 'round', () => assert.fail('Already reserved'));
+  const first = invitations.begin('host', 'round', make);
+  const second = invitations.begin('host', 'round', () => assert.fail('Already reserved'));
   assert.deepEqual(await second, await first);
-  disk.setItem = async () => { throw new Error('Storage unavailable'); };
-  await assert.rejects(attempts.begin('host', 'other-round', make), /Storage unavailable/);
-  assert.equal(await attempts.read('host', 'other-round'), undefined);
+  AsyncStorage.setItem = async () => { throw new Error('Storage unavailable'); };
+  await assert.rejects(invitations.begin('host', 'other-round', make), /Storage unavailable/);
+  assert.equal(await invitations.read('host', 'other-round'), undefined);
 });

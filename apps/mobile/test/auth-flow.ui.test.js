@@ -7,7 +7,8 @@ jest.doMock('expo-constants', () => ({
 }));
 jest.doMock('expo/fetch', () => ({ fetch: (...args) => fixture.fetch(...args) }));
 jest.doMock('@/client-policy', () => ({ requestDeadlines: { authMs: 1_000, signOutStepMs: 1_000 } }));
-jest.doMock('@/api', () => ({ api: { revokeSession: jest.fn() } }));
+
+jest.doMock('@/api', () => ({ signOutConfiguration: logoutToken => ({ logoutToken }) }));
 jest.doMock('@/push', () => ({ unregisterPushDevice: jest.fn() }));
 jest.doMock('@/diagnostic-events', () => ({ beginDiagnostic: () => undefined }));
 jest.doMock('@/store-review', () => ({ isReviewAddress: () => false }));

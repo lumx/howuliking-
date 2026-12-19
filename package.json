@@ -8,6 +8,7 @@
     "typecheck": "pnpm --filter @howuliking/mobile typecheck"
   },
   "devDependencies": {
+    "js-yaml": "4.3.2",
     "pngjs": "3.4.0"
   }
 }

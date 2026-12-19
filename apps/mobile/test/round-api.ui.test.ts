@@ -1,4 +1,5 @@
 import { expect, test } from '@jest/globals';
+import * as mobile from '@howuliking/api-client';
 import { MediaApi, ResponseError, VotingApi } from '@howuliking/api-client';
 import { describeApiError } from '@/api-errors';
 import { requiresAudienceReview } from '@/features/rounds/round-delivery';
@@ -8,6 +9,16 @@ import { scriptedApi } from './scripted-fetch';
 const id = '20000000-0000-4000-8000-000000000001';
 const ballot = { id, ballotInput: { scores: examples.savedZero.body.scores } };
 const ballotPath = ['/v1/rounds', id, 'ballot'].join('/');
+
+test('mobile retains user reports and appeals without reviewer operations or evidence models', () => {
+  expect(mobile.PeopleApi.prototype.searchPeople).toBeInstanceOf(Function);
+  expect(mobile.PeopleApi.prototype).not.toHaveProperty('lookupPerson');
+  expect(mobile.ModerationApi.prototype.submitReport).toBeInstanceOf(Function);
+  expect(mobile.CreatorModerationApi.prototype.appealMyModerationDecision).toBeInstanceOf(Function);
+  expect(mobile.ModerationApi.prototype).not.toHaveProperty('resolveReport');
+  expect(mobile).not.toHaveProperty('AppealReviewApi');
+  expect(mobile).not.toHaveProperty('ModerationEvidenceFromJSON');
+});
 
 test('the generated voting client preserves the saved zero while totals are pending', async () => {
   const api = scriptedApi({ method: 'PUT', path: ballotPath, requestBody: ballot.ballotInput, response: examples.savedZero });
@@ -41,5 +52,19 @@ test.each([
   expect(problem).toMatchObject({ status: response.status, code: response.body.code, retryAfterSeconds });
   if (reserve) expect(requiresAudienceReview(problem.code)).toBe(true);
   else expect(problem.message).toMatch(/Try again in 1 second/);
+  api.verify();
+});
+
+test('the first roster page includes a summary while older responses remain readable', async () => {
+  const group = { id, name: 'Crew', memberCount: 0 };
+  const path = '/v1/friends/page?groupId=' + id + '&membersOnly=true';
+  const api = scriptedApi(
+    { method: 'GET', path, response: { status: 200, body: { items: [], group } } },
+    { method: 'GET', path, response: { status: 200, body: { items: [] } } },
+  );
+  const people = new mobile.PeopleApi(api.configuration);
+  const params = { groupId: id, membersOnly: true };
+  expect((await people.pageFriends(params)).group).toEqual(group);
+  expect((await people.pageFriends(params)).group).toBeUndefined();
   api.verify();
 });

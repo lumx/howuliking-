@@ -1,18 +1,18 @@
-import type { ActivityItem, Ballot, BallotDetails, Round, RoundCard, RoundResults, Score } from '@howuliking/api-client';
-import type { Group, Person, Question } from './api';
+import type { ActivityItem, Group, Ballot, BallotDetails, Round, RoundCard, RoundResults, Score } from '@howuliking/api-client';
+import type { Person, Question } from './api';
 import { defaultRoundFilters, defaultVotingFilters, type HomeFilters } from './home-filters.ts';
 import { defaultVotingDurationMinutes, deadlineIssue } from './features/rounds/round-deadline.ts';
 
 export const demoPeople = [
-  { id: 'p-1', username: 'maria', displayName: 'Maria', initials: 'M' },
-  { id: 'p-2', username: 'alex', displayName: 'Alex', initials: 'A' },
-  { id: 'p-3', username: 'sam', displayName: 'Sam', initials: 'S' },
-  { id: 'p-4', username: 'priya', displayName: 'Priya', initials: 'P' },
-  { id: 'p-5', username: 'noor', displayName: 'Noor', initials: 'N' },
-  { id: 'p-6', username: 'leo', displayName: 'Leo', initials: 'L' },
+  { id: 'p-1', username: 'maria', displayName: 'Maria' },
+  { id: 'p-2', username: 'alex', displayName: 'Alex' },
+  { id: 'p-3', username: 'sam', displayName: 'Sam' },
+  { id: 'p-4', username: 'priya', displayName: 'Priya' },
+  { id: 'p-5', username: 'noor', displayName: 'Noor' },
+  { id: 'p-6', username: 'leo', displayName: 'Leo' },
 ] satisfies Person[];
 
-export const demoGroups: Omit<Group, 'members'>[] = [
+export const demoGroups: Group[] = [
   { id: 'g-1', name: 'Karaoke crew', memberIds: ['p-1', 'p-2'] },
 ];
 

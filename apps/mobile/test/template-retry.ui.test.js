@@ -103,7 +103,7 @@ test('a lost copy response survives reopening and simultaneous retries reuse one
   } };
   await assert.rejects(copyOrRetryTemplate(client, 'owner', 'source'));
   const retry = () => copyOrRetryTemplate(client, 'owner', 'source');
-  assert.deepEqual(await Promise.all([retry(), retry()]), ['copy', 'copy']);
+  assert.deepEqual(await Promise.all([retry(), retry()]), [{ id: 'copy' }, { id: 'copy' }]);
   assert.deepEqual(keys, [keys[0], keys[0]]);
   await retry();
   assert.notEqual(keys[0], keys[2]);

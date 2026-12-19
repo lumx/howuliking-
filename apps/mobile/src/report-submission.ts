@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
-import type { ReportCategory } from '@howuliking/api-client';
-import { api } from './api';
+import { ModerationApi, type ReportCategory } from '@howuliking/api-client';
+import { createApiConfiguration } from './api';
 
 export const reportStoragePrefix = (account: string) => `hul-pending-report-${account}:`;
 const sending = new Map<string, Promise<void>>();
@@ -20,7 +20,10 @@ export async function submitSafetyReport(account: string, session: string, type:
       key = randomUUID();
       await AsyncStorage.setItem(storageKey, key);
     }
-    await api.report(type, target, reason, session, key, category);
+    const client = new ModerationApi(createApiConfiguration({ sessionId: session }));
+    await client.submitReport({ idempotencyKey: key, reportInput: {
+      targetType: type === 'PHOTO' ? 'ROUND' : type, targetId: target, reason, category, roundPhoto: type === 'PHOTO' || undefined,
+    } });
     await AsyncStorage.removeItem(storageKey);
   }
   const request = send().finally(() => sending.delete(storageKey));

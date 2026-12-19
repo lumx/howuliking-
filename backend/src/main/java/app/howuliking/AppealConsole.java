@@ -80,7 +80,7 @@ class AppealConsole {
                 // Leave the reviewed wording and the explicit unavailable state visible for older evidence.
             }
         }
-        audit(id,reviewer,"review");
+        reviews.audit(id, reviewer, "review");
         return "moderation";
     }
 
@@ -107,10 +107,5 @@ class AppealConsole {
     String retry(@PathVariable UUID id) {
         boolean changed = reviews.retry(id);
         return "redirect:" + ModerationWebAccess.PATH + "/appeals?retry=" + (changed ? "queued" : "changed") + "#checks";
-    }
-
-    private void audit(UUID id, UUID reviewer, String surface) {
-        jdbc.sql("insert into moderation_appeal_access(review_id,reviewer_id,surface) values(:id,:reviewer,:surface)")
-                .param("id",id).param("reviewer",reviewer).param("surface",surface).update();
     }
 }

@@ -13,21 +13,12 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** HTTP adapter for the generated account contract. */
 @RestController
-public class AccountController implements AccountsApi {
-    private final AccountService accounts;
-    private final AccountDeletionService deletion;
-    private final AccountProfileMapper profiles;
-    private final SessionRevocations sessions;
-    private final PreviousSessionRevocation previous;
-
-    public AccountController(AccountService accounts, AccountDeletionService deletion, AccountProfileMapper profiles,
-            SessionRevocations sessions, PreviousSessionRevocation previous) {
-        this.accounts = accounts;
-        this.deletion = deletion;
-        this.profiles = profiles;
-        this.sessions = sessions;
-        this.previous = previous;
-    }
+public record AccountController(
+        AccountService accounts,
+        AccountDeletionService deletion,
+        AccountProfileMapper profiles,
+        SessionRevocations sessions,
+        PreviousSessionRevocation previous) implements AccountsApi {
 
     @Override
     public ResponseEntity<Profile> getMe() {

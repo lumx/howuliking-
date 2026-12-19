@@ -54,10 +54,6 @@ class GdprSupportCases {
                 .query((r,i) -> new Attention(r.getLong(1),r.getLong(2),r.getLong(3),r.getLong(4))).single();
     }
 
-    CasePage list(UUID reference, UUID accountReference, boolean includeClosed, PageAnchor anchor) {
-        return list(reference, accountReference, includeClosed, anchor, Bucket.OPEN, null);
-    }
-
     enum Bucket {
         OPEN("Open"), URGENT("Unexpected exports"), OVERDUE("Overdue"), TODAY("Due today"),
         WEEK("Next 7 days"), VERIFY("Awaiting verification"), PROCESSING("Verified"), CLOSED("Closed");
@@ -69,29 +65,31 @@ class GdprSupportCases {
 
     CasePage list(UUID reference, UUID accountReference, boolean includeClosed, PageAnchor anchor, Bucket bucket, String ticket) {
         if (ticket != null) validateTicket(ticket);
-        boolean byDeadline = List.of(Bucket.OVERDUE, Bucket.TODAY, Bucket.WEEK).contains(bucket);
+        boolean byDeadline = bucket == Bucket.OVERDUE || bucket == Bucket.TODAY || bucket == Bucket.WEEK;
         var date = today();
         List<CaseItem> rows = jdbc.sql("""
-                select %s, case when :byDeadline then coalesce(extended_due_on, due_on) else received_on end as sort_date
-                from gdpr_support_cases
+                select * from (
+                    select %s, coalesce(extended_due_on, due_on) as deadline from gdpr_support_cases
+                ) cases
                 where (cast(:reference as uuid) is null or id=:reference or export_reference=:reference)
                     and (cast(:account as uuid) is null or erasure_reference=:account)
                     and (:includeClosed or closed_at is null)
                     and (cast(:ticket as text) is null or contact_reference=:ticket)
                     and case :bucket
                         when 'URGENT' then kind='UNEXPECTED_EXPORT'
-                        when 'OVERDUE' then coalesce(extended_due_on,due_on)<:today
-                        when 'TODAY' then coalesce(extended_due_on,due_on)=:today
-                        when 'WEEK' then coalesce(extended_due_on,due_on)>:today and coalesce(extended_due_on,due_on)<=:week
+                        when 'OVERDUE' then deadline<:today
+                        when 'TODAY' then deadline=:today
+                        when 'WEEK' then deadline>:today and deadline<=:week
                         when 'VERIFY' then verified_at is null
                         when 'PROCESSING' then verified_at is not null
                         when 'CLOSED' then closed_at is not null
                         else true end
-                    and (cast(:after as date) is null or (case when :byDeadline then coalesce(extended_due_on, due_on) else received_on end, id) > (:after, :afterId))
-                order by sort_date, id
+                    and (cast(:after as date) is null or (%2$s, id) > (:after, :afterId))
+                order by %2$s, id
                 limit :pageSize
-                """.formatted(CASE_COLUMNS)).param("reference", reference).param("account", accountReference)
-                .param("byDeadline", byDeadline).param("today", date).param("week",date.plusDays(7))
+                """.formatted(CASE_COLUMNS, byDeadline ? "deadline" : "received_on"))
+                .param("reference", reference).param("account", accountReference)
+                .param("today", date).param("week",date.plusDays(7))
                 .param("bucket",bucket.name()).param("ticket",ticket)
                 .param("includeClosed", bucket == Bucket.CLOSED || (bucket == Bucket.OPEN && includeClosed)).param("after", anchor == null ? null : anchor.time().toLocalDate())
                 .param("afterId", anchor == null ? null : anchor.id()).param("pageSize", PAGE_SIZE + 1)
@@ -99,7 +97,8 @@ class GdprSupportCases {
         if (rows.size() <= PAGE_SIZE) return new CasePage(rows, null);
         var page = rows.subList(0, PAGE_SIZE);
         var last = page.getLast();
-        return new CasePage(page, new PageAnchor((byDeadline ? last.effectiveDueOn() : last.receivedOn()).atStartOfDay().atOffset(ZoneOffset.UTC), last.id()).encode());
+        var sortDate = byDeadline ? last.effectiveDueOn() : last.receivedOn();
+        return new CasePage(page, new PageAnchor(sortDate.atStartOfDay().atOffset(ZoneOffset.UTC), last.id()).encode());
     }
 
     CaseItem get(UUID id) {
@@ -116,14 +115,14 @@ class GdprSupportCases {
         if (kind == Kind.UNEXPECTED_EXPORT && exportReference == null) {
             throw new FieldFailure("exportReference", "Enter the export reference from the request receipt.");
         }
-        String contact = contactReference == null ? null : contactReference.strip();
-        if (contact != null && !contact.isEmpty() && !CONTACT_REFERENCE.matcher(contact).matches()) {
+        String contact = contactReference == null || contactReference.isBlank() ? null : contactReference.strip();
+        if (contact != null && !CONTACT_REFERENCE.matcher(contact).matches()) {
             throw new FieldFailure("contactReference", "Use a support ticket identifier containing letters, digits or hyphens.");
         }
-        if ((contact == null || contact.isEmpty()) && exportReference == null && erasureReference == null) {
+        if (contact == null && exportReference == null && erasureReference == null) {
             throw new FieldFailure("contactReference", "Enter a support ticket reference for a request without an app reference.");
         }
-        if (contact != null && !contact.isEmpty()) checkDuplicate(id, contact, kind);
+        if (contact != null) checkDuplicate(id, contact, kind);
         if (kind==Kind.UNEXPECTED_EXPORT) checkIncident(id,exportReference);
         jdbc.sql("""
                 insert into gdpr_support_cases
@@ -132,9 +131,12 @@ class GdprSupportCases {
                 on conflict (id) do nothing
                 """).param("id", id).param("kind", kind.name()).param("source", source.name())
                 .param("scope", kind == Kind.ACCESS ? accessScope.name() : null)
-                .param("contact", contact == null || contact.isEmpty() ? null : contact)
-                .param("received", receivedOn).param("due", kind == Kind.UNEXPECTED_EXPORT ? null : receivedOn.plusMonths(1))
+                .param("contact", contact).param("received", receivedOn).param("due", intakeDeadline(kind, receivedOn))
                 .param("export", exportReference).param("erasure", erasureReference).param("operator", operator).update();
+    }
+
+    private static LocalDate intakeDeadline(Kind kind, LocalDate receivedOn) {
+        return kind == Kind.UNEXPECTED_EXPORT ? null : receivedOn.plusMonths(1);
     }
 
     private void validateTicket(String ticket) {
@@ -206,7 +208,7 @@ class GdprSupportCases {
         jdbc.sql("update gdpr_support_cases set contact_reference=:ticket,received_on=:received,due_on=:due,export_reference=:export where id=:id")
                 .param("export",export)
                 .param("ticket",ticket).param("received",received).param("id",id)
-                .param("due",item.kind()==Kind.UNEXPECTED_EXPORT ? null : received.plusMonths(1)).update();
+                .param("due", intakeDeadline(item.kind(), received)).update();
     }
 
     String exportStatus(UUID id) {

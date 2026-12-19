@@ -39,15 +39,19 @@ maven() {
 }
 
 api_generate() {
-    local goal=org.openapitools:openapi-generator-maven-plugin:generate
-    local executions=()
-    case "${1:-all}" in
-        all) executions=(generate-sources "$goal@generate-typescript") ;;
-        java) executions=(generate-sources) ;;
-        client) executions=("$goal@generate-typescript") ;;
+    local target=${1:-all}
+    local maven=(backend/mvnw -q -B -ntp -f backend/pom.xml)
+    case "$target" in
+        all|java) "${maven[@]}" generate-sources ;;
+        client) ;;
         *) echo "Usage: $0 api:generate [java|client]" >&2; return 2 ;;
     esac
-    backend/mvnw -q -B -ntp -f backend/pom.xml "${executions[@]}"
+    if [[ $target != java ]]; then
+        mkdir -p backend/target
+        node "${MOBILE_CLIENT_DIR:-packages/api-client}/mobile-spec.mjs" > backend/target/mobile-openapi.json
+        "${maven[@]}" "-Dopenapi.spec=$PWD/backend/target/mobile-openapi.json" \
+            org.openapitools:openapi-generator-maven-plugin:generate@generate-typescript
+    fi
 }
 
 backend_verify() {

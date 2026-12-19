@@ -12,27 +12,30 @@ import type { PhotoOverlay } from '@/photo-overlays';
 import type { useRoundDraft } from './use-round-draft';
 
 type PhotoError = { message: string; next?: 'retry' | 'settings' };
-type Options = Pick<ReturnType<typeof useRoundDraft>, 'getCurrentDraft' | 'commitDraft' | 'saveEdits' | 'draft'> & {
+type Options = {
+  drafts: ReturnType<typeof useRoundDraft>;
   accountId: string;
   backgroundBusy: boolean;
-  publishingNow: RefObject<boolean>;
-  finished: RefObject<boolean>;
   titleField: RefObject<ComponentRef<typeof TextInput> | null>;
   setSendError: (error: undefined) => void;
 };
 
 type PickOptions = { camera: boolean; retryUri?: string; templateId?: string; restoreId?: string };
 
-export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finished, titleField,
-  setSendError, draft, getCurrentDraft, commitDraft, saveEdits }: Options) {
+function discardPreparedPhotos(accountId: string, draft: RoundDraft) {
+  deleteDraftPhoto(draftPhoto(accountId, draft.photoDetailName));
+  deleteDraftPhoto(draftPhoto(accountId, draft.photoThumbnailName));
+}
+
+export function useDraftPhoto({ accountId, backgroundBusy, titleField, setSendError, drafts }: Options) {
+  const { draft, operationRef, getCurrentDraft, commitDraft, saveEdits } = drafts;
   const { sessionId, demoMode } = useSession();
   const { resumePicker } = useLocalSearchParams<{ resumePicker?: string }>();
-  const [preparingPhoto, setPreparingPhoto] = useState(false);
-  const [choosingPhoto, setChoosingPhoto] = useState(false);
+  const [phase, setPhase] = useState<'choosing' | 'preparing'>();
+  const preparingPhoto = phase === 'preparing';
   const [handledPicker, setHandledPicker] = useState<string>();
-  const pickingPhoto = useRef(false);
   const restoringPhoto = Boolean(resumePicker && sessionId && resumePicker !== handledPicker);
-  const photoBusy = choosingPhoto || restoringPhoto || preparingPhoto;
+  const photoBusy = phase !== undefined || restoringPhoto;
   const [photoError, setPhotoError] = useState<PhotoError>();
   const [unsavedPhoto, setUnsavedPhoto] = useState<string>();
   const editorVisit = useRef<object>(undefined);
@@ -49,17 +52,15 @@ export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finish
 
   const updatePhotoEdits = useCallback((frame: PhotoFrame, overlays: PhotoOverlay[]) => {
     const current = getCurrentDraft();
-    if (!current || !current.photoName || current.publishPending || publishingNow.current || pickingPhoto.current
-      || finished.current || !isPhotoSessionCurrent()) return;
+    if (!current || !current.photoName || current.publishPending || operationRef.current || !isPhotoSessionCurrent()) return;
     const next = { ...current, photoFrame: frame, photoOverlays: overlays.length ? overlays : undefined,
       photoDetailName: undefined, photoThumbnailName: undefined, assetId: undefined, photoRejected: false };
     setSendError(undefined);
     void saveEdits(next).then(saved => {
       if (!saved) return;
-      deleteDraftPhoto(draftPhoto(accountId, current.photoDetailName));
-      deleteDraftPhoto(draftPhoto(accountId, current.photoThumbnailName));
+      discardPreparedPhotos(accountId, current);
     });
-  }, [accountId, getCurrentDraft, isPhotoSessionCurrent, saveEdits, finished, pickingPhoto, publishingNow, setSendError]);
+  }, [accountId, getCurrentDraft, isPhotoSessionCurrent, saveEdits, operationRef, setSendError]);
 
   // Keep one original for this editing session. Unreferenced files are also swept on startup.
   const [previous, setPrevious] = useState<Pick<RoundDraft, 'photoName' | 'photoFrame' | 'photoOverlays'>>();
@@ -70,10 +71,9 @@ export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finish
 
   async function restorePhoto() {
     const current = getCurrentDraft();
-    if (!current || !previous?.photoName || backgroundBusy || current.publishPending || publishingNow.current ||
-        pickingPhoto.current || finished.current || !isPhotoSessionCurrent()) return;
-    pickingPhoto.current = true;
-    setChoosingPhoto(true);
+    if (!current || !previous?.photoName || backgroundBusy || current.publishPending || operationRef.current || !isPhotoSessionCurrent()) return;
+    operationRef.current = 'photo';
+    setPhase('choosing');
     try {
       if (!draftPhoto(accountId, previous.photoName)) {
         setPrevious(undefined);
@@ -89,28 +89,27 @@ export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finish
       setPhotoError(undefined);
       setSendError(undefined);
       deleteDraftPhoto(draftPhoto(accountId, current.photoName));
-      deleteDraftPhoto(draftPhoto(accountId, current.photoDetailName));
-      deleteDraftPhoto(draftPhoto(accountId, current.photoThumbnailName));
+      discardPreparedPhotos(accountId, current);
     } catch {
       retainedName.current = previous.photoName;
       setPhotoError({ message: 'Couldn’t restore the previous photo. Try again.' });
     } finally {
-      pickingPhoto.current = false;
-      setChoosingPhoto(false);
+      if (operationRef.current === 'photo') operationRef.current = undefined;
+      setPhase(undefined);
     }
   }
 
   const pickPhoto = useCallback(async ({ camera, retryUri, templateId, restoreId }: PickOptions) => {
     const current = getCurrentDraft();
     const visit = editorVisit.current;
-    if (!current || backgroundBusy || pickingPhoto.current || publishingNow.current || finished.current ||
+    if (!current || backgroundBusy || operationRef.current ||
         !visit || (restoringPhoto && !restoreId) || (current.publishPending && !restoreId)) return;
-    pickingPhoto.current = true;
-    setChoosingPhoto(true);
+    operationRef.current = 'photo';
+    setPhase('choosing');
     const stillEditing = () => editorVisit.current === visit && isPhotoSessionCurrent();
     const canSave = () => {
       const latest = getCurrentDraft();
-      return stillEditing() && latest === current && !finished.current;
+      return stillEditing() && latest === current && operationRef.current === 'photo';
     };
     let selected = retryUri;
     try {
@@ -143,7 +142,7 @@ export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finish
         if (!canSave() || result.canceled) return;
         selected = result.assets[0].uri;
       }
-      setPreparingPhoto(true);
+      setPhase('preparing');
       setUnsavedPhoto(selected);
       const photo = await copyDraftPhoto(accountId, selected, randomUUID());
       try {
@@ -164,8 +163,7 @@ export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finish
         retainedName.current = retain ? current.photoName : undefined;
         setPrevious(retain ? { photoName: current.photoName, photoFrame: current.photoFrame, photoOverlays: current.photoOverlays } : undefined);
         if (!retain) deleteDraftPhoto(draftPhoto(accountId, current.photoName));
-        deleteDraftPhoto(draftPhoto(accountId, current.photoDetailName));
-        deleteDraftPhoto(draftPhoto(accountId, current.photoThumbnailName));
+        discardPreparedPhotos(accountId, current);
       } catch (cause) {
         deleteDraftPhoto(photo);
         throw cause;
@@ -186,12 +184,11 @@ export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finish
         setHandledPicker(restoreId);
         if (stillEditing()) void clearPicker(restoreId).catch(() => {});
       }
-      pickingPhoto.current = false;
-      setChoosingPhoto(false);
-      setPreparingPhoto(false);
+      if (operationRef.current === 'photo') operationRef.current = undefined;
+      setPhase(undefined);
     }
   }, [accountId, backgroundBusy, commitDraft, getCurrentDraft, restoringPhoto, isPhotoSessionCurrent,
-    finished, publishingNow, setSendError, titleField]);
+    operationRef, setSendError, titleField]);
 
   useFocusEffect(useCallback(() => {
     if (!restoringPhoto || !resumePicker || !draftLoaded || backgroundBusy) return;
@@ -201,7 +198,7 @@ export function useDraftPhoto({ accountId, backgroundBusy, publishingNow, finish
   }, [restoringPhoto, resumePicker, draftLoaded, backgroundBusy, pickPhoto]));
 
   return {
-    photoError, setPhotoError, unsavedPhoto, pickingPhoto, preparingPhoto, restoringPhoto, photoBusy,
+    photoError, setPhotoError, unsavedPhoto, preparingPhoto, restoringPhoto, photoBusy,
     restorePhoto: previous && !draft?.photoRejected && !draft?.assetId ? restorePhoto : undefined,
     updatePhotoEdits, pickPhoto,
   };

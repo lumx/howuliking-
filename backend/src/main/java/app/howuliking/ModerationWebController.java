@@ -54,7 +54,7 @@ import static app.howuliking.ModerationWebAccess.PATH;
 @RequestMapping(PATH)
 class ModerationWebController {
     private static final String VIEW = "moderation";
-    private static final int MAX_RULES = 32;
+    private static final String FINDING_PREFIX = "finding.";
     private static final List<ModerationRuleMode> RULE_MODES =
             List.of(ModerationRuleMode.OFF, ModerationRuleMode.COUNT, ModerationRuleMode.FLAG);
     private static final Map<ModerationRuleMode, String> MODE_LABELS = Map.of(
@@ -295,27 +295,31 @@ class ModerationWebController {
                          @RequestParam(required=false) ReviewDesk.Reason rationale,
                          @RequestParam(defaultValue="") String note, @RequestParam(defaultValue="") String policyReason,
                          @RequestParam Map<String,String> form) {
-        boolean confirm = decision==ReviewDesk.Action.REMOVE || decision==ReviewDesk.Action.REMOVE_AVATAR
-                || decision==ReviewDesk.Action.WARN;
-        boolean suspension = decision==ReviewDesk.Action.REMOVE && "ACCOUNT".equals(form.get("targetType"));
+        boolean removal = decision == ReviewDesk.Action.REMOVE;
+        boolean requiresConfirmation = removal || decision == ReviewDesk.Action.REMOVE_AVATAR
+                || decision == ReviewDesk.Action.WARN;
+        boolean suspension = removal && "ACCOUNT".equals(form.get("targetType"));
         boolean confirmed = suspension ? "true".equals(form.get("confirmSuspension")) : confirmRemoval;
-        if ((confirm && !confirmed) || rationale==null || note.length()>500 || policyReason.length()>500
-                || (decision==ReviewDesk.Action.FOLLOW_UP && note.isBlank())
-                || (confirm && policyReason.isBlank() && !suspension)) {
+        boolean needsConfirmation = requiresConfirmation && !confirmed;
+        if (needsConfirmation || rationale == null || note.length() > 500 || policyReason.length() > 500
+                || (decision == ReviewDesk.Action.FOLLOW_UP && note.isBlank())
+                || (requiresConfirmation && policyReason.isBlank() && !suspension)) {
             var view = report(id,source,cursor,flagCursor);
             view.setStatus(HttpStatus.BAD_REQUEST);
-            if (suspension && !confirmed) view.addObject("error","Confirm the permanent effects of account suspension.");
-            else if (confirm && !confirmed) view.addObject("confirmationRequired",true);
+            if (needsConfirmation && suspension) view.addObject("error","Confirm the permanent effects of account suspension.");
+            else if (needsConfirmation) view.addObject("confirmationRequired",true);
             else view.addObject("error","Choose a rationale. Add an internal note for follow-up or a creator explanation for a warning or removal.");
             return view.addObject("policyReason",policyReason).addObject("previous",form);
         }
         if (reviewBatchId==null) return unavailable(ReviewDesk.stale()).addObject("reopenId",id);
         var feedback = new HashMap<String,String>();
-        form.forEach((key,value) -> { if (key.startsWith("finding.")) feedback.put(key.substring(8),value); });
-        var action = decision==ReviewDesk.Action.REMOVE ? ReportResolution.ActionEnum.REMOVE : ReportResolution.ActionEnum.DISMISS;
+        form.forEach((key, value) -> {
+            if (key.startsWith(FINDING_PREFIX)) feedback.put(key.substring(FINDING_PREFIX.length()), value);
+        });
+        var action = removal ? ReportResolution.ActionEnum.REMOVE : ReportResolution.ActionEnum.DISMISS;
         String navigation = navigation(source,cursor,flagCursor);
         decisions.decide(id, new ReportDecisions.Resolution(action, reviewBatchId, policyReason,
-                        decision==ReviewDesk.Action.REMOVE && "true".equals(form.get("removeSharedPhoto"))),
+                        removal && "true".equals(form.get("removeSharedPhoto"))),
                 new ReviewDesk.Decision(decision,rationale,note,feedback,suspension));
         if (next) {
             var remaining = queue.casePage(cursor,source).getItems();
@@ -446,7 +450,7 @@ class ModerationWebController {
                            @RequestParam(name = "surface", defaultValue = "ROUND") String surfaceValue,
                            @RequestParam(defaultValue = "") String wording, @RequestParam MultiValueMap<String, String> form,
                            Model model) {
-        if (rows < 0 || rows > MAX_RULES || wording.length() > 2000) throw invalid("Check the draft fields.");
+        if (rows < 0 || rows > ModerationTextRules.MAX_RULES || wording.length() > 2000) throw invalid("Check the draft fields.");
         var surface = ModerationRuleSurface.fromValue(surfaceValue);
         var active = rules.getModerationRules(null);
         var draft = readRules(form, rows);
@@ -474,7 +478,7 @@ class ModerationWebController {
         return new ModelAndView(rulesView(model, active, revision, draft, wording, surface));
     }
 
-    private static ModelAndView afterPost(String path) {
+    static ModelAndView afterPost(String path) {
         var view = new RedirectView(path);
         // A relative Location keeps browser form submissions on the Cloudflare HTTPS origin.
         view.setStatusCode(HttpStatus.SEE_OTHER);
@@ -490,7 +494,7 @@ class ModerationWebController {
         var edited = draft.stream().filter(rule -> !rule.equals(activeRules.get(rule.getId())))
                 .map(ModerationTextRule::getId).collect(Collectors.toSet());
         var editor = new ArrayList<>(draft);
-        if (editor.size() < MAX_RULES) editor.add(new ModerationTextRule(null, "", ModerationRuleMode.COUNT,
+        if (editor.size() < ModerationTextRules.MAX_RULES) editor.add(new ModerationTextRule(null, "", ModerationRuleMode.COUNT,
                 List.of(ModerationRuleSurface.ROUND, ModerationRuleSurface.TEMPLATE), List.of())
                 .matchStrategy(ModerationTextRules.matchStrategy(null)));
         var modes = new HashMap<>(MODE_LABELS);
@@ -517,7 +521,7 @@ class ModerationWebController {
     private static List<ModerationTextRule> availableStarters(ModerationRulesState active, List<ModerationTextRule> draft) {
         var ids = draft.stream().map(ModerationTextRule::getId).collect(Collectors.toSet());
         return active.getStarterRules().stream().filter(rule -> !ids.contains(rule.getId()))
-                .limit(MAX_RULES - draft.size()).toList();
+                .limit(ModerationTextRules.MAX_RULES - draft.size()).toList();
     }
 
     private static List<ModerationTextRule> readRules(MultiValueMap<String, String> form, int rows) {
@@ -527,9 +531,10 @@ class ModerationWebController {
             String phrases = form.getFirst("phrases" + i);
             if (form.containsKey("remove" + i)) continue;
             if (name == null || phrases == null || phrases.length() > 16_000) throw invalid("Check the rule fields.");
-            var enteredLines = phrases.lines().filter(line -> !line.strip().isEmpty()).toList();
-            if (name.length() > 60 || enteredLines.size() > 128
-                    || enteredLines.stream().anyMatch(line -> line.length() > 120)) {
+            var enteredLines = phrases.lines().filter(line -> !line.isBlank()).toList();
+            if (name.length() > ModerationTextRules.MAX_RULE_NAME_LENGTH
+                    || enteredLines.size() > ModerationTextRules.MAX_PHRASES_PER_RULE
+                    || enteredLines.stream().anyMatch(line -> line.length() > ModerationTextRules.MAX_PHRASE_LENGTH)) {
                 throw invalid("Use at most 60 characters for a name and 128 phrases of up to 120 characters each.");
             }
             var lines = enteredLines.stream().map(String::strip).toList();
@@ -559,7 +564,7 @@ class ModerationWebController {
         return view;
     }
 
-    private ModelAndView unavailable(ApiFailure failure) {
+    static ModelAndView unavailable(ApiFailure failure) {
         var model = new ModelAndView(VIEW);
         model.setStatus(failure.status());
         model.addObject("error", failure.status().is5xxServerError() ? "Try again in a moment." : failure.getMessage());

@@ -79,7 +79,7 @@ class VisualShadowTest {
         old.singGuard("allow").singGuardVerdictScore(0.94).ocr("read");
         var result = PhotoChecks.run("main", bytes, () -> { throw new AssertionError("Repeated OpenModerate"); },
                 "unavailable", shadow, old);
-        assertThat(result).isEqualTo(old);
+        assertThat(result).isSameAs(old);
         assertThat(PhotoChecks.complete(old)).isTrue();
         assertThat(PhotoChecks.complete(old.ocr("ocr_failed"))).isFalse();
         assertThat(PhotoChecks.complete(old.ocr("read").singGuard("incomplete"))).isFalse();

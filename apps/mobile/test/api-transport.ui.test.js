@@ -8,20 +8,18 @@ const path = origin + '/v1/me';
 
 jest.doMock("../src/crash-correlation", () => ({ noteCrashCorrelation: () => {} }));
 jest.doMock("../src/diagnostic-events", () => ({ beginDiagnostic: () => undefined }));
-jest.doMock("@howuliking/api-client", () => {
-  class Configuration { constructor(options) { Object.assign(this, options); } }
-  return { Configuration, AccountsApi: null, ActivityApi: null, DiagnosticsApi: null, GroupsApi: null, MediaApi: null, ModerationApi: null, PeopleApi: null, RoundsApi: null, TemplatesApi: null };
-});
 jest.doMock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: { apiBaseUrl: "https://api.example.test" } } } }));
-jest.doMock("expo/fetch", () => ({ fetch: async (_url, init) =>
-    Response.json({ authenticated: init.headers.get('Authorization') === 'Bearer replacement' }) }));
+jest.doMock("expo/fetch", () => ({ fetch: async (url, init) => {
+    if (url.includes('/v1/media/')) return new Response(new Uint8Array([3, 5]), { status:
+      url.endsWith('/v1/media/photo?variant=THUMBNAIL') && init.headers.get('Authorization') === 'Bearer replacement' ? 200 : 403 });
+    return Response.json({ authenticated: init.headers.get('Authorization') === 'Bearer replacement' });
+  } }));
 
 test('a replaced session provider cannot unregister the active provider', async () => {
   const { createApiConfiguration, isApiSessionCurrent, setApiAuthAdapter } = require('../src/api.ts');
   const adapter = (id, token) => ({
     isCurrent: candidate => candidate === id,
     getAccessToken: async () => token,
-    refreshAccessToken: async () => token,
   });
   const removePrevious = setApiAuthAdapter(adapter('previous', 'old'));
   const removeCurrent = setApiAuthAdapter(adapter('current', 'replacement'));
@@ -45,10 +43,11 @@ function fixture(handle, timeout, observe) {
   const requests = [];
   const auth = {
     isCurrent: (id) => id === currentSession,
-    getAccessToken: async () => token,
-    refreshAccessToken: async () => {
-      refreshCount += 1;
-      token = 'refreshed';
+    getAccessToken: async (_id, rejectedToken) => {
+      if (rejectedToken === token) {
+        refreshCount += 1;
+        token = 'refreshed';
+      }
       return token;
     },
   };
@@ -161,4 +160,18 @@ test('stalled response bodies retain request correlation and produce one diagnos
     assert.equal(events[0].status, status);
     assert.equal(events[0].headers.get('X-Request-ID'), 'fixture');
   }
+});
+
+test('generated private photo requests keep the variant, authorization and session-bound body', async () => {
+  const { fetchMedia, setApiAuthAdapter } = require('../src/api.ts');
+  const remove = setApiAuthAdapter({ isCurrent: id => id === 'active', getAccessToken: async () => 'replacement' });
+  const { signal } = new AbortController();
+  try {
+    const fetchPhoto = () => fetchMedia('photo', 'active', signal, 'THUMBNAIL');
+    assert.deepEqual(new Uint8Array(await (await fetchPhoto()).arrayBuffer()), new Uint8Array([3, 5]));
+    await assert.rejects(fetchMedia('photo', 'active', signal), error => error.response?.status === 403);
+    const stale = await fetchPhoto();
+    remove();
+    await assert.rejects(stale.arrayBuffer(), ApiSessionError);
+  } finally { remove(); }
 });

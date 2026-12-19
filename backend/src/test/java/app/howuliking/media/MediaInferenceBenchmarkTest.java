@@ -24,6 +24,16 @@ class MediaInferenceBenchmarkTest {
         assertThatThrownBy(() -> new MediaInferenceBenchmark.Schedule(72, 7)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test void eachFixtureVisitsBothOcrEnginesAcrossTwoCycles() {
+        for (int count : List.of(2, 3, 24)) {
+            for (int i = 0; i < count; i++) {
+                assertThat(MediaInferenceBenchmark.ocrSlot(i, count, 1)).isZero();
+                assertThat(MediaInferenceBenchmark.ocrSlot(i, count, 2)
+                        + MediaInferenceBenchmark.ocrSlot(i + count, count, 2)).isOne();
+            }
+        }
+    }
+
     @Test void failedWrongAndDroppedChecksAllFailTheTrial() throws Exception {
         var wrong = new MediaInferenceBenchmark.Sample(10, true, false, "allow", 0, 10, 4, 2, 5);
         var correct = new MediaInferenceBenchmark.Sample(10, true, true, "allow", 5, 10, 4, 2, 5);

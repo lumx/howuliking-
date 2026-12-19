@@ -15,14 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-class MediaController implements MediaApi {
-    private final MediaService media;
-    private final MediaUploads uploads;
-
-    MediaController(MediaService media, MediaUploads uploads) {
-        this.media = media;
-        this.uploads = uploads;
-    }
+record MediaController(MediaService media, MediaUploads uploads) implements MediaApi {
 
     @Override
     public ResponseEntity<Resource> getMedia(UUID id, MediaVariant variant) {

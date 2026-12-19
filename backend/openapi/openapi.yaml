@@ -2455,6 +2455,10 @@ components:
       type: object
       required: [items]
       properties:
+        group:
+          description: Owned group summary on the first members-only page, including empty groups.
+          allOf:
+            - {$ref: '#/components/schemas/GroupSummary'}
         items: {type: array, items: {$ref: '#/components/schemas/Person'}}
         nextCursor: {$ref: "#/components/schemas/NextCursor"}
     RequestPage:

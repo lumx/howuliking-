@@ -74,25 +74,18 @@ export function AppDialog({ title, titleAction, primaryAction, message, onClose,
   );
 }
 
-export function DialogPrompt({ label, submitLabel, maxLength, multiline, initialValue = '', onSubmit, disabled, autoFocus }: {
+export function DialogPrompt({ label, submitLabel, maxLength, onSubmit }: {
   label: string;
   submitLabel: string;
   maxLength: number;
-  multiline?: boolean;
-  initialValue?: string;
-  disabled?: boolean;
-  autoFocus?: boolean;
   onSubmit: (value: string) => void;
 }) {
-  const [value, setValue] = useState(initialValue);
+  const [value, setValue] = useState('');
   const trimmed = value.trim();
-  const submit = () => {
-    if (trimmed && !disabled) onSubmit(trimmed);
-  };
+  const submit = () => { if (trimmed) onSubmit(trimmed); };
   return <>
-    <TextField label={label} autoFocus={autoFocus} value={value} onChangeText={setValue} maxLength={maxLength} editable={!disabled}
-      multiline={multiline} onSubmitEditing={multiline ? undefined : submit} returnKeyType={multiline ? undefined : 'done'} />
-    <ActionFooter><Button label={submitLabel} onPress={submit} disabled={disabled || !trimmed} /></ActionFooter>
+    <TextField label={label} value={value} onChangeText={setValue} maxLength={maxLength} onSubmitEditing={submit} returnKeyType="done" />
+    <ActionFooter><Button label={submitLabel} onPress={submit} disabled={!trimmed} /></ActionFooter>
   </>;
 }
 

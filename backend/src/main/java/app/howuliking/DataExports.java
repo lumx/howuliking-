@@ -164,8 +164,7 @@ class DataExports {
                     and a.deleted_at is null and a.suspended_at is null
                 for update of e
                 """).param("id", id).param("owner", owner).param("cooldown", RESEND_COOLDOWN_MINUTES)
-                .query((r, n) -> new ResendEligibility(r.getBoolean("queued"),
-                        r.getObject("next_resend_at", OffsetDateTime.class))).optional().orElseThrow(DataExports::missing);
+                .query(ResendEligibility.class).optional().orElseThrow(DataExports::missing);
         if (mailState.nextResendAt() != null) {
             long seconds = Duration.between(clock.instant(), mailState.nextResendAt().toInstant()).toSeconds();
             HttpHeaders headers = new HttpHeaders();

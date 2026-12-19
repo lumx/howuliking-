@@ -24,11 +24,7 @@ public class RoundSummaries {
         this.batchSize = batchSize;
     }
 
-    public void refresh(UUID id) {
-        jdbc.sql("select 1 from refresh_round_summary(:id)").param("id", id).query(Integer.class).single();
-    }
-
-    public void refreshAll(UUID[] ids) {
+    public void refreshAll(UUID... ids) {
         if (ids.length == 0) return;
         jdbc.sql("select 1 from refresh_round_summaries(:rounds::uuid[])")
                 .param("rounds", new SqlArrayValue("uuid", ids)).query(Integer.class).single();

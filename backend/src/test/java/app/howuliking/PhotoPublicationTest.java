@@ -20,10 +20,11 @@ import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 
 import app.howuliking.generated.model.MediaUploadStatus;
+import app.howuliking.media.UploadMaintenance;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.test.util.ReflectionTestUtils;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
@@ -50,9 +51,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class PhotoPublicationTest extends AppFlowFixture {
+    @Autowired UploadMaintenance maintenance;
+
     @Test
     void approvedSweepSkipsActiveClaimsAndCannotOverwriteAReclaimedPage() {
-        var job = context.getBean("mediaUploadJob");
         var starts = new ArrayList<String>();
         doAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
@@ -66,11 +68,11 @@ class PhotoPublicationTest extends AppFlowFixture {
         }).when(storage).listObjectsV2(any(ListObjectsV2Request.class));
         try {
             jdbc.sql("update approved_photo_sweep set after_key='approved/old.jpg', lease_until=now()+interval '1 minute'").update();
-            ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
+            maintenance.reconcileApprovedPage();
             assertThat(starts).isEmpty();
             jdbc.sql("update approved_photo_sweep set lease_until=now()-interval '1 second'").update();
-            ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
-            ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
+            maintenance.reconcileApprovedPage();
+            maintenance.reconcileApprovedPage();
             assertThat(starts).containsExactly("approved/old.jpg");
             assertThat(jdbc.sql("select after_key from approved_photo_sweep where singleton")
                     .query(String.class).single()).isEqualTo("approved/later.jpg");
@@ -90,6 +92,8 @@ class PhotoPublicationTest extends AppFlowFixture {
         String ownedKey = "approved/" + asset + ".jpg";
         String laterKey = "approved/" + UUID.randomUUID() + ".jpg";
         var firstPage = ListObjectsV2Response.builder().isTruncated(true).contents(
+                S3Object.builder().key("approved/" + asset + ".jpg.bak").lastModified(old).build(),
+                S3Object.builder().key("approved/00000000-0000-0000-0000-00000000000g.jpg").lastModified(old).build(),
                 S3Object.builder().key(failedKey).lastModified(old).build(),
                 S3Object.builder().key(ownedKey).lastModified(old).build()).build();
         var lastPage = ListObjectsV2Response.builder().isTruncated(false).contents(
@@ -108,8 +112,7 @@ class PhotoPublicationTest extends AppFlowFixture {
             return DeleteObjectResponse.builder().build();
         }).when(storage).deleteObject(any(DeleteObjectRequest.class));
 
-        var job = context.getBean("mediaUploadJob");
-        for (int page = 0; page < 3; page++) ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
+        for (int page = 0; page < 3; page++) maintenance.reconcileApprovedPage();
         assertThat(starts).containsExactly(null, ownedKey, null);
         assertThat(deletes).containsExactly(failedKey, laterKey, failedKey);
         jdbc.sql("update approved_photo_sweep set after_key='' where singleton").update();
@@ -124,7 +127,7 @@ class PhotoPublicationTest extends AppFlowFixture {
         try {
             jdbc.sql("update approved_photo_sweep set after_key=:previous where singleton")
                     .param("previous", previousKey).update();
-            ReflectionTestUtils.invokeMethod(context.getBean("mediaUploadJob"), "reconcileApprovedPage");
+            maintenance.reconcileApprovedPage();
             verify(storage).listObjectsV2(argThat(
                     (ListObjectsV2Request request) -> previousKey.equals(request.startAfter()) && "approved/".equals(request.prefix())));
             assertThat(jdbc.sql("select after_key from approved_photo_sweep where singleton")
@@ -483,8 +486,12 @@ class PhotoPublicationTest extends AppFlowFixture {
         intention.remove("closesAt");
         var pending = parseUpload(http.perform(reserveUpload(host, upload, "ROUND", detail, thumbnail, intention))
                 .andExpect(status().isAccepted()).andReturn());
-        jdbc.sql("update media_uploads set reserved_at = clock_timestamp() - interval '2 minutes' where id = :id")
-                .param("id", pending.getId()).update();
+        // Age the reservation once both files have arrived. Aging it during PUT triggers slow-transfer backoff.
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> {
+            jdbc.sql("update media_uploads set reserved_at = clock_timestamp() - interval '2 minutes' where id = :id")
+                    .param("id", pending.getId()).update();
+            return checkedObservation(true);
+        }).thenReturn(checkedObservation(true));
         transfer(pending, detail, thumbnail);
         var published = awaitUpload(host, pending.getId());
         assertThat(published.getRoundId()).isNotNull();
@@ -654,6 +661,21 @@ class PhotoPublicationTest extends AppFlowFixture {
         } finally {
             release.countDown();
         }
+    }
+
+    @Test
+    void revokedTermsPreventPublicationOfAnAlreadyReservedPhoto() throws Exception {
+        UUID owner = profile("revokedterms");
+        byte[] photo = jpeg(96, 96);
+        var job = parseUpload(http.perform(reserveUpload(owner, UUID.randomUUID(), "AVATAR", photo, null))
+                .andExpect(status().isAccepted()).andReturn());
+        jdbc.sql("update accounts set accepted_terms_version=0 where id=:owner").param("owner", owner).update();
+        transfer(job, photo, null);
+        var result = awaitUpload(owner, job.getId());
+        assertThat(result.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.FAILED);
+        assertThat(result.getErrorCode()).isEqualTo("TERMS_REQUIRED");
+        assertThat(jdbc.sql("select id from media_assets where owner_id=:owner")
+                .param("owner", owner).query(UUID.class).list()).isEmpty();
     }
 
     @Test

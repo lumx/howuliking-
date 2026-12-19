@@ -1,3 +1,4 @@
+import { SerialQueue } from './serial-queue.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { AESKeySize, AESEncryptionKey, AESSealedData, aesDecryptAsync, aesEncryptAsync } from 'expo-crypto';
@@ -60,19 +61,14 @@ async function setItem(storageKey: string, value: string) {
 
 // Include read-time migrations and cleanup scans in the same queue as writes.
 // A late migration must never overwrite a newer draft or undo a deletion.
-let pending = Promise.resolve();
-function serialize<T>(operation: () => Promise<T>) {
-  const result = pending.then(operation);
-  pending = result.then(() => {}, () => {});
-  return result;
-}
+const queue = new SerialQueue();
 
 export const encryptedStorage = {
-  getItem: (key: string) => serialize(async () => read(key, await AsyncStorage.getItem(key))),
-  setItem: (key: string, value: string) => serialize(() => setItem(key, value)),
-  removeItem: (key: string) => serialize(() => AsyncStorage.removeItem(key)),
-  getAllKeys: () => serialize(() => AsyncStorage.getAllKeys()),
-  multiGet: (keys: readonly string[]) => serialize(async () => {
+  getItem: (key: string) => queue.run(async () => read(key, await AsyncStorage.getItem(key))),
+  setItem: (key: string, value: string) => queue.run(() => setItem(key, value)),
+  removeItem: (key: string) => queue.run(() => AsyncStorage.removeItem(key)),
+  getAllKeys: () => queue.run(() => AsyncStorage.getAllKeys()),
+  multiGet: (keys: readonly string[]) => queue.run(async () => {
     const entries = await AsyncStorage.multiGet([...keys]);
     return Promise.all(entries.map(async ([key, value]) => [key, await read(key, value)] as const));
   }),

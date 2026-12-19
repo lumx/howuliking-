@@ -597,7 +597,7 @@ class RoundBallotApiTest extends AppFlowFixture {
         http.perform(get("/v1/rounds/{id}/results", round).with(as(voter)).param("compactOwnBallot", "true")
                         .header("If-None-Match", compactTag))
                 .andExpect(status().isNotModified());
-        roundSummaries.refresh(roundId);
+        roundSummaries.refreshAll(roundId);
         http.perform(get("/v1/activity/feed?view=NOTIFICATIONS").with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_INVITE')].pending").value(contains(false)));
         var result = http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
@@ -805,6 +805,17 @@ class RoundBallotApiTest extends AppFlowFixture {
 
         roundSummaries.refreshPending();
 
+        // A shared calculation must match independent expected values, including a real zero.
+        assertThat(jdbc.sql("""
+                select count(*) from round_summaries s join (values
+                    (:rated, 1, 1, 2, 5, array[0,5]),
+                    (:unanswered, 0, 0, 0, 0, array[0]),
+                    (:empty, 0, 0, 0, 0, array[]::integer[])
+                ) expected(id, invited, voted, scores, total, questions) on s.round_id = expected.id
+                where (s.invited_count, s.voted_count, s.score_count, s.score_total, s.question_totals)
+                    = (expected.invited, expected.voted, expected.scores, expected.total, expected.questions)
+                """).param("rated", rated).param("unanswered", unanswered).param("empty", rounds.getLast())
+                .query(Integer.class).single()).isEqualTo(3);
         assertThat(jdbc.sql("""
                 select count(*) from round_summaries s
                 cross join lateral compute_round_summary(s.round_id) canonical

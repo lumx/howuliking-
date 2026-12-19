@@ -81,6 +81,8 @@ management:
         rating.operation: true
       slo:
         http.server.requests: 25ms,100ms,250ms,500ms,1s,2s,5s,10s
+        rating.photo.upload.dispatch.delay: 25ms,50ms,100ms,250ms,500ms,750ms,1s,2s,5s,10s,30s,120s
+        rating.photo.upload.completion: 250ms,500ms,750ms,1s,1500ms,2s,3s,5s,10s,30s,60s,300s,900s,3600s
         rating.moderation.shadow.duration: 100ms,250ms,500ms,1s,2s,4s,8s,12s,15s,20s
   otlp:
     metrics:
@@ -139,7 +141,7 @@ rating:
     website: ${RATING_PRODUCT_EXPORT_WEBSITE:}
   scrape-token: ${RATING_SCRAPE_TOKEN:}
   photo-workers: ${RATING_PHOTO_WORKERS:4}
-  photo-poll-ms: ${RATING_PHOTO_POLL_MS:1000}
+  photo-poll-ms: ${RATING_PHOTO_POLL_MS:5000}
   outbound:
     storage-call-ms: ${RATING_STORAGE_CALL_MS:8000}
     moderation-connect-ms: ${RATING_MODERATION_CONNECT_MS:3000}

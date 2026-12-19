@@ -3,8 +3,8 @@ import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { addNetworkStateListener } from 'expo-network';
 import { randomUUID } from 'expo-crypto';
-import { ResponseError } from '@howuliking/api-client';
-import { api, isApiSessionCurrent } from '@/api';
+import { ActivityApi, ResponseError } from '@howuliking/api-client';
+import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { useSession } from '@/state';
 import { foregroundPush } from '@/foreground-notifications';
@@ -64,7 +64,7 @@ export function ActivityReadProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!sessionId || demoMode) return;
     const queue = pendingReads.current;
-    const client = api.clients(sessionId).activity;
+    const client = new ActivityApi(createApiConfiguration({ sessionId }));
     const controller = new AbortController();
     const { signal } = controller;
     let running = false;
@@ -166,50 +166,36 @@ export function useActivityUnreadCount() {
   useFocusEffect(useCallback(() => {
     if (!sessionId || !enabled) return;
     const session = sessionId;
-    const client = api.clients(session).activity;
+    const client = new ActivityApi(createApiConfiguration({ sessionId }));
     let request: AbortController | undefined;
-    let poll: ReturnType<typeof setTimeout> | undefined;
-    let burst: ReturnType<typeof setTimeout> | undefined;
-    let invalidated = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let refreshAt: number | undefined;
     const inForeground = () => AppState.currentState === 'active' || AppState.currentState === null;
-
-    function retryDelay() {
-      const limit = backoff.current;
-      return limit?.sessionId === session ? Math.max(0, limit.until - Date.now()) : 0;
-    }
-
-    function schedule(delay: number, run: () => void) {
-      return setTimeout(run, Math.min(2_147_483_647, Math.max(delay, retryDelay())));
-    }
 
     function pause() {
       request?.abort();
       request = undefined;
-      clearTimeout(poll);
-      clearTimeout(burst);
-      burst = undefined;
-      invalidated = false;
+      clearTimeout(timer);
+      refreshAt = undefined;
     }
 
     function queueRefresh() {
-      if (!inForeground() || invalidated) return;
-      invalidated = true;
-      burst = schedule(unreadCountCoalesceMs, () => {
-        burst = undefined;
-        void refresh();
-      });
+      if (!inForeground() || refreshAt !== undefined) return;
+      refreshAt = Date.now() + unreadCountCoalesceMs;
+      void refresh();
     }
 
     async function refresh() {
       if (request || !inForeground()) return;
-      clearTimeout(poll);
-      if (retryDelay()) {
-        poll = schedule(0, () => void refresh());
+      clearTimeout(timer);
+      const limit = backoff.current;
+      const due = Math.max(refreshAt ?? 0, limit?.sessionId === session ? limit.until : 0);
+      const delay = due - Date.now();
+      if (delay > 0) {
+        timer = setTimeout(refresh, Math.min(2_147_483_647, delay));
         return;
       }
-      clearTimeout(burst);
-      burst = undefined;
-      invalidated = false;
+      refreshAt = undefined;
       request = new AbortController();
       const { signal } = request;
       try {
@@ -230,8 +216,8 @@ export function useActivityUnreadCount() {
         if (!signal.aborted) {
           request = undefined;
           // A newer event may have committed after the response snapshot was taken.
-          if (invalidated && burst === undefined) void refresh();
-          else poll = schedule(staggeredPollMs(unreadCountPollMs), () => void refresh());
+          if (refreshAt !== undefined) void refresh();
+          else timer = setTimeout(refresh, staggeredPollMs(unreadCountPollMs));
         }
       }
     }

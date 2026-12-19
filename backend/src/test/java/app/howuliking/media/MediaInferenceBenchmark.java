@@ -100,6 +100,11 @@ class MediaInferenceBenchmark {
         assertEquals(0, failures, "Dropped, incomplete or incorrect checks");
     }
 
+    // With an even fixture count, plain round-robin otherwise pins each image to one OCR engine.
+    static int ocrSlot(int arrival, int fixtures, int slots) {
+        return (arrival % fixtures + arrival / fixtures) % slots;
+    }
+
     private static int replayRate(Schedule schedule, List<Path> paths, Fixture[] fixtures, String key,
                                   int tokens, int slots) throws Exception {
         System.out.printf("rate=%d seconds=%d%n", schedule.rate(), schedule.seconds());
@@ -115,7 +120,7 @@ class MediaInferenceBenchmark {
                 // Late arrivals count as drops instead of bursting to catch up after a pause.
                 if (System.nanoTime() - due > schedule.offsetNanos(1) || !capacity.tryAcquire()) continue;
                 int index = n % fixtures.length;
-                int slot = n % slots;
+                int slot = ocrSlot(n, fixtures.length, slots);
                 var jpeg = Files.readAllBytes(paths.get(index));
                 var gpu = pool.submit(() -> sample(jpeg, fixtures[index], key, tokens, -1));
                 var cpu = pool.submit(() -> sample(jpeg, fixtures[index], key, tokens, slot));
@@ -186,9 +191,10 @@ class MediaInferenceBenchmark {
         var times = samples.stream().mapToLong(Sample::millis).sorted().toArray();
         int complete = (int) samples.stream().filter(Sample::complete).count();
         int matched = (int) samples.stream().filter(Sample::matched).count();
+        long p50 = times.length == 0 ? -1 : times[(times.length - 1) / 2];
         long p95 = times.length == 0 ? -1 : times[(int) Math.ceil(times.length * 0.95) - 1];
-        System.out.printf("%s offered=%d dropped=%d complete=%d matched=%d p95_ms=%d%n",
-                stage, offered, offered - times.length, complete, matched, p95);
+        System.out.printf("%s offered=%d dropped=%d complete=%d matched=%d p50_ms=%d p95_ms=%d%n",
+                stage, offered, offered - times.length, complete, matched, p50, p95);
         if ("singguard".equals(stage)) {
             var cache = samples.stream().mapToLong(Sample::reused).filter(n -> n >= 0).summaryStatistics();
             long hits = samples.stream().filter(s -> s.reused() > 0).count();

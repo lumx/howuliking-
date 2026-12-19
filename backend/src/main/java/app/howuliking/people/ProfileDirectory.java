@@ -104,15 +104,21 @@ class ProfileDirectory {
                 (rs, n) -> new Person(rs.getObject("id", UUID.class), rs.getString("display_name"), rs.getString("username")));
     }
 
+    private static final String GROUPS = "select g.id, g.name, lower(g.name) page_key, (select count(*) "
+            + FriendGroups.VISIBLE_MEMBERS + ") member_count from friend_groups g join accounts viewer on viewer.id=g.owner_id ";
+
+    private static GroupSummary summary(ResultSet row, int index) throws SQLException {
+        return new GroupSummary(row.getObject("id", UUID.class), row.getString("name"), row.getInt("member_count"));
+    }
+
     DirectoryPage<GroupSummary> groupsPage(UUID owner, String q, String cursor) {
-        return DirectoryPage.read(jdbc, """
-                select g.id, g.name, lower(g.name) page_key, (select count(*) from friend_group_members m
-                    join accounts a on a.id=m.user_id and a.deleted_at is null and a.suspended_at is null
-                    where m.group_id=g.id and a.store_review_group is not distinct from viewer.store_review_group) member_count
-                from friend_groups g join accounts viewer on viewer.id=g.owner_id
-                where g.owner_id=:owner and (:q = '' or strpos(lower(g.name), lower(:q)) > 0)
-                """, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, false,
-                (rs, n) -> new GroupSummary(rs.getObject("id", UUID.class), rs.getString("name"), rs.getInt("member_count")));
+        return DirectoryPage.read(jdbc, GROUPS + "where g.owner_id=:owner and (:q = '' or strpos(lower(g.name), lower(:q)) > 0)",
+                Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, false, ProfileDirectory::summary);
+    }
+
+    GroupSummary groupSummary(UUID owner, UUID group) {
+        return jdbc.query(GROUPS + "where g.owner_id=? and g.id=?", ProfileDirectory::summary, owner, group)
+                .stream().findFirst().orElse(null);
     }
 
     Optional<PersonLookup> lookup(UUID viewer, String username) {

@@ -14,10 +14,21 @@ jest.doMock("@/secure-local-storage", () => ({ encryptedStorage: {
   removeItem: key => fixture.storage.removeItem(key),
 } }));
 jest.doMock("react-native", () => ({ AppState: {get currentState() {return fixture.appState ?? "background"}, addEventListener:(_, listener) => { fixture.reconcile = listener; return {remove(){}} }} }));
-jest.doMock("@/api", () => {
-  const {api} = fixture;
-  return { api, isApiSessionCurrent: () => true };
-});
+jest.doMock("@/api", () => ({ createApiConfiguration: config => config, isApiSessionCurrent: () => true }));
+jest.doMock("@howuliking/api-client", () => ({
+  MediaApi: class {
+    constructor({ sessionId }) { this.session = sessionId; }
+    reserveMediaUpload({ idempotencyKey, mediaUploadInput }) {
+      return fixture.api.reserveMediaUpload(idempotencyKey, mediaUploadInput, this.session);
+    }
+    getMediaUpload({ id }) { return fixture.api.mediaUpload(id, this.session); }
+    cancelMediaUpload({ id }) { return fixture.api.cancelMediaUpload(id, this.session); }
+  },
+  RoundsApi: class {
+    constructor({ sessionId }) { this.session = sessionId; }
+    getPublishedRound({ idempotencyKey }) { return fixture.api.publishedRound(idempotencyKey, this.session); }
+  },
+}));
 jest.doMock("@/state", () => ({ useSession: () => ({user:{id:"account"}, sessionId:"session", demoMode: fixture.demoMode}) }));
 jest.doMock("@/product-analytics", () => {
   const begin = () => () => {};
@@ -529,4 +540,90 @@ test('a flagged photo never produces a receipt and returns to the saved draft', 
   await act(async () => app.state.cancel());
   assert.deepEqual(JSON.parse(saved.get('draft')), draft);
   assert.equal(saved.has('receipt'), false);
+});
+
+test('cancellation recovers a lost reservation by its original key without starting a transfer', async () => {
+  saved.clear();
+  const puts = fixture.puts;
+  fixture.api.reserveMediaUpload = jest.fn().mockRejectedValueOnce(new Error('Lost reservation'))
+    .mockResolvedValueOnce({ id: 'recovered', status: 'UPLOADING' });
+  fixture.api.cancelMediaUpload = jest.fn();
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    const job = JSON.parse(saved.get('job'));
+    assert.equal(job.id, undefined);
+    await act(async () => app.state.cancel());
+    expect(fixture.api.reserveMediaUpload).toHaveBeenNthCalledWith(2, job.key, job.prepared, 'session');
+    expect(fixture.api.cancelMediaUpload).toHaveBeenCalledWith('recovered', 'session');
+    assert.equal(fixture.puts, puts);
+    assert.equal(saved.has('job'), false);
+    assert.deepEqual(JSON.parse(saved.get('draft')), draft);
+  } finally { await app.close(); }
+});
+
+test('a failed receipt write preserves recovery across relaunch without republishing', async () => {
+  saved.clear();
+  const published = { id: 'upload', status: 'SUCCEEDED', roundId: 'published' };
+  fixture.api.reserveMediaUpload = jest.fn().mockResolvedValue(published);
+  fixture.api.mediaUpload = jest.fn().mockResolvedValue(published);
+  const write = fixture.storage.setItem;
+  const storage = jest.spyOn(fixture.storage, 'setItem').mockImplementation(async (key, value) => {
+    if (key === 'receipt') throw new Error('Storage unavailable');
+    await write(key, value);
+  });
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    assert.equal(JSON.parse(saved.get('job')).id, 'upload');
+    assert.equal(saved.has('draft'), true);
+    assert.equal(app.state.showReceipt, false);
+  } finally { storage.mockRestore(); await app.close(); }
+  const recovered = await mount();
+  try {
+    expect(fixture.api.reserveMediaUpload).toHaveBeenCalledTimes(1);
+    assert.equal(JSON.parse(saved.get('receipt')).id, 'published');
+    assert.equal(saved.has('job'), false);
+    assert.equal(saved.has('draft'), false);
+    assert.equal(recovered.state.showReceipt, true);
+  } finally { await recovered.close(); }
+});
+
+test('a queued publication conflict checks the frozen key before clearing the journal', async () => {
+  saved.clear();
+  fixture.api.reserveMediaUpload = jest.fn().mockRejectedValue({ status: 409, code: 'IDEMPOTENCY_MISMATCH' });
+  fixture.api.publishedRound = jest.fn().mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce({ id: 'original', title: 'Original' });
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    saved.set('draft', JSON.stringify({ ...draft, idempotencyKey: 'edited' }));
+    await act(async () => assert.rejects(app.state.cancel(), /Offline/));
+    assert.equal(saved.has('job'), true);
+    await act(async () => app.state.cancel());
+    expect(fixture.api.publishedRound).toHaveBeenLastCalledWith(draft.idempotencyKey, 'session');
+    assert.equal(saved.has('job'), false);
+    assert.deepEqual(JSON.parse(saved.get('receipt')), { id: 'original', title: 'Original' });
+    assert.equal(app.state.showReceipt, true);
+  } finally { await app.close(); }
+});
+
+test('publication winning the cancellation race recovers its receipt after a conflict', async () => {
+  saved.clear();
+  const status = { id: 'upload', status: 'PROCESSING' };
+  fixture.api.reserveMediaUpload = jest.fn().mockResolvedValue(status);
+  fixture.api.mediaUpload = jest.fn().mockResolvedValueOnce(status)
+    .mockResolvedValueOnce({ ...status, status: 'SUCCEEDED', roundId: 'published' });
+  fixture.api.cancelMediaUpload = jest.fn().mockRejectedValue({ status: 409 });
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    await act(async () => app.state.cancel());
+    assert.equal(JSON.parse(saved.get('job')).cancelRequested, true);
+    await act(async () => app.state.retry());
+    expect(fixture.api.cancelMediaUpload).toHaveBeenCalledTimes(1);
+    assert.equal(app.state.roundId, 'published');
+    assert.equal(saved.has('draft'), false);
+    assert.equal(saved.has('job'), false);
+  } finally { await app.close(); }
 });

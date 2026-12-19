@@ -19,15 +19,13 @@ export function FilterChipGroup({ label, inline, children }: { label: string; in
   </View>;
 }
 
-export function FilterChip({ label, checked, onPress, disabled, role = 'radio', icon, iconOnly, equalWidth }: {
+export function FilterChip({ label, checked, onPress, disabled, role = 'radio', icon }: {
   label: string;
   checked: boolean;
-  equalWidth?: boolean;
   onPress: () => void;
   disabled?: boolean;
   role?: 'checkbox' | 'radio';
   icon?: (size: number, color: string) => ReactNode;
-  iconOnly?: boolean;
 }) {
   const styles = useStyles();
   const colors = useColors();
@@ -37,10 +35,10 @@ export function FilterChip({ label, checked, onPress, disabled, role = 'radio', 
   const graphic = icon?.(iconSize, ink);
   return <Pressable accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ checked, disabled }}
     disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.target, equalWidth && styles.column, pressed && styles.pressed]}>
+    style={({ pressed }) => [styles.target, pressed && styles.pressed]}>
     <View style={[styles.chip, active && { backgroundColor: selection.fill, borderColor: selection.ink }, disabled && styles.disabled]}>
-      {iconOnly ? graphic : <IconLabel compact label={label} icon={graphic} iconSize={iconSize} lineHeight={typography.caption.lineHeight}
-        labelStyle={[styles.label, { color: ink }]} />}
+      <IconLabel compact label={label} icon={graphic} iconSize={iconSize} lineHeight={typography.caption.lineHeight}
+        labelStyle={[styles.label, { color: ink }]} />
     </View>
   </Pressable>;
 }
@@ -49,7 +47,6 @@ const useStyles = themedStyles(colors => ({
   header: { ...filterChipRow, alignItems: 'center', justifyContent: 'space-between' },
   heading: { ...typography.body, color: colors.ink, fontWeight: '700', flexShrink: 1 },
   target: { minWidth: 48, minHeight: 48, maxWidth: '100%', justifyContent: 'center' },
-  column: { flexBasis: '30%', minWidth: 90, flexGrow: 1 },
   chip: { minHeight: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10,
     paddingVertical: spacing.xs, borderWidth: 1, borderColor: colors.line,
     borderRadius: radius.control, backgroundColor: colors.paper },

@@ -4,9 +4,9 @@ import { ActivityIndicator, Linking, Text, type TextInput } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { downloadExport } from '@/features/account/download-export';
 import { useMarkActivityAfterLoad } from '@/activity-read';
-import { api, apiBaseUrl, isApiSessionCurrent } from '@/api';
+import { createApiConfiguration, apiBaseUrl, isApiSessionCurrent } from '@/api';
 import { dataExportLink, verifyEmailForDownload } from '@/auth-return';
-import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
+import { DataExportsApi, ResponseError, type DataExportStatus } from '@howuliking/api-client';
 import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, VerificationCodeField } from '@/design-system/ui';
 import { exitScreen } from '@/features/navigation/done-button';
 import { CodeVerificationError, useSession } from '@/state';
@@ -98,7 +98,8 @@ function ExportScreen({ requestId, token, readNotificationId, onBack }: {
   useEffect(() => {
     if (session.demoMode || !sessionId || !requestId || !token) return;
     const request = new AbortController();
-    void api.recordDataExportLinkOpen(sessionId, requestId, token, request.signal).catch(() => {
+    const client = new DataExportsApi(createApiConfiguration({ sessionId }));
+    void client.recordDataExportLinkOpen({ id: requestId, xDataExportToken: token }, { signal: request.signal }).catch(() => {
       // Recording the open is best-effort so an unavailable endpoint does not block the download.
     });
     return () => request.abort();
@@ -147,7 +148,7 @@ function ExportScreen({ requestId, token, readNotificationId, onBack }: {
     if (!sessionId || !status?.id) return;
     const id = status.id;
     void perform(async () => {
-      setStatus(await api.resendDataExportEmail(sessionId, id));
+      setStatus(await new DataExportsApi(createApiConfiguration({ sessionId })).resendDataExportEmail({ id }));
     }, (message, cause) => {
       if (cause instanceof ResponseError && cause.response.status === 429) void refresh();
       setError(message);

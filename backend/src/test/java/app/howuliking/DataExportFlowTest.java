@@ -213,6 +213,8 @@ class DataExportFlowTest {
                 """).param("owner", owner).param("host", formerHost).update();
         UUID foreignBallot = vote(hosted, other, "Question on your hosted round", 5);
         vote(voted, owner, "=1+2 <script>alert(1)</script>", 0);
+        jdbc.sql("insert into templates(prompts,owner_id,name) values (array['Second','First'],:owner,'My questions')")
+                .param("owner", owner).update();
         UUID favourite = jdbc.sql("insert into templates(prompts,owner_id,name) values (array['Sound'],:owner,'Fixture template') returning id")
                 .param("owner", other).query(UUID.class).single();
         jdbc.sql("insert into template_interactions(account_id,template_id,favourite) values (:owner,:template,true)")
@@ -308,6 +310,12 @@ class DataExportFlowTest {
         assertThat(data.get("Your votes").get(0).get("score").asInt()).isZero();
         assertThat(data.get("Your votes").size()).isEqualTo(1);
         assertThat(data.get("Account").get(0).get("email").asText()).isEqualTo(email(owner));
+        var prompts = data.get("Your templates");
+        assertThat(prompts.size()).isEqualTo(2);
+        assertThat(prompts.get(0).get("position").asInt()).isZero();
+        assertThat(prompts.get(0).get("prompt").asText()).isEqualTo("Second");
+        assertThat(prompts.get(1).get("position").asInt()).isOne();
+        assertThat(prompts.get(1).get("prompt").asText()).isEqualTo("First");
         var interaction = data.get("Template interactions").get(0);
         assertThat(interaction.get("template_id").asText()).isEqualTo(favourite.toString());
         assertThat(interaction.get("favourite").asBoolean()).isTrue();
