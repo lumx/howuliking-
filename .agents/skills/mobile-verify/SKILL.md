@@ -5,6 +5,18 @@ description: Test React Native UI, Expo routes, providers and mobile logic with 
 
 Run the affected file first from the checkout root. [Fast checks](../../../docs/development.md#fast-feedback) return one result or bounded errors. Choose the closest match.
 
+On the Linux workstation follow the [shared lock and pressure checks](../../../AGENTS.md#workstation-resources). For a focused UI run use the complete command below. Substitute the affected path. Keep a stricter existing heap limit. The limit covers V8 old space only.
+
+```sh
+flock -w 120 -E 75 "$HOME/.howuliking-verification.lock" \
+  timeout -k 30s 10m env NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096" \
+  ./scripts/dev fast ui test/responsive-layout.ui.test.js
+```
+
+Use the same lock for the other heavy commands below. Batch related UI files in one invocation. Jest runs in band within each invocation. Avoid direct Jest launches, watch mode and parallel retries. On timeout or memory exhaustion, verify the previous process exited and investigate the failing test before retrying. Do not raise the heap to force a pass.
+
+Available checks
+
 ```sh
 ./scripts/dev fast node test/round-access.test.mjs
 ./scripts/dev fast ui test/responsive-layout.ui.test.js

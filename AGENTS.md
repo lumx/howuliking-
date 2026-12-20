@@ -21,6 +21,12 @@ Use [workstation tools](docs/development.md#local-observability) read-only. Conf
 - For service changes check the relevant [configuration and data rules](docs/configuration.md). For UI use the [design guide](docs/design/README.md), [vector rules](docs/design/icon-taxonomy.md#editing-and-delivery) and [native review](docs/development.md#review-the-local-app). Run dedicated accessibility checks only on request.
 - Update [diagrams](docs/diagrams/README.md) and [architecture](ARCHITECTURE_REVIEW.md) with topology, ownership or routing changes. Update the [operator index](docs/runbooks/README.md) and owning guide for rollout changes.
 
+## Workstation resources
+
+- Run one heavy verification job at a time across agent sessions and worktrees on the Linux workstation. This includes Jest, full Node suites, builds, integration tests and benchmarks. Wrap the outer command once with the same per-user lock, for example `flock -w 120 -E 75 "$HOME/.howuliking-verification.lock" ./scripts/dev fast ui test/responsive-layout.ui.test.js`. Keep the lock file in place. If busy, continue lightweight work and recheck before retrying. Never bypass a busy lock.
+- Before launching, check for existing jobs outside the lock, available memory (`free -h`) and sustained memory or I/O stalls (`/proc/pressure/{memory,io}`). Wait if a heavy job is active, available RAM is below 12 GiB on the 64 GiB host, or pressure persists. Report blocked checks if the host stays busy. Preserve required gates.
+- During stalls use one bounded diagnostic request at a time. Back off on timeouts. Avoid overlapping Docker or kubectl polls. Stop only work you started for this task and leave other sessions and beta services alone.
+
 ## Verification
 
 Run the [closest check](docs/development.md#fast-feedback) from the changed checkout. Preview `./scripts/dev fast changed --plan` or run `./scripts/dev fast changed` with your own paths. Check unmapped files and outstanding gates. Use `--json` for machine output. Use `unit`, `db` or `integration` for backend smoke tests, `node`, `layout`, `ios`, `android`, `types` or `lint` for mobile, `contract` for round wire examples, `desk` for moderation and `docs` for guides. Batch related classes with `./scripts/dev fast backend TestA TestB`.
