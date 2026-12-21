@@ -2,6 +2,10 @@
 
 Preserve unrelated work. Skip office skills. Update TODO.md only on request. Start with the relevant code and [one guide for the task](docs/README.md). Project skills are for development only.
 
+## Git
+
+All agents and project skills use `main` for new work, comparisons and CI. Use `origin/main` for the remote branch. Do not create another branch or switch an existing worktree unless the user explicitly requests it.
+
 ## Environments
 
 - The Linux workstation is the backend unless explicitly told otherwise. Run containers and integration tests there with test-managed dependencies or reuse a verified, isolated development project. [Choose the test environment and clean up](docs/development.md#test-environments-and-cleanup). Ask before starting a temporary stack unless already requested. On every exit, remove temporary resources created for this run and verify cleanup. Keep synthetic data, keys, ports and volumes separate from the persistent beta. Use Kratos, Mailpit and local fixtures with external delivery off.
