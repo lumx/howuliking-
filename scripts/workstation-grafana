@@ -17,16 +17,19 @@ from urllib.request import Request, urlopen
 NAMESPACE = "howuliking-live"
 
 
-def expressions(board, template):
+def expressions(board, template, selected=None):
     """Exercise both a single resource and All with the chart's Grafana formats."""
     first = all_resources = template
     for variable in board["templating"]["list"]:
         name = variable["name"]
         placeholder = "${" + name + ":regex}"
-        single = variable["query"].split(",")[0]
-        if not re.fullmatch(r"[A-Za-z0-9_=-]+", single):
+        if variable.get("type") == "query":
+            single = selected[name] if selected else "fixture"
+        else:
+            single = variable["query"].split(",")[0]
+        if not re.fullmatch(r"[A-Za-z0-9_.:=-]+", single):
             raise ValueError("Invalid resource name in " + name)
-        first = first.replace(placeholder, single)
+        first = first.replace(placeholder, single.replace(".", "[.]"))
         all_resources = all_resources.replace(placeholder, variable["allValue"])
     if "${" in first:
         raise ValueError("Unrecognized Grafana variable in " + template)
@@ -78,13 +81,27 @@ def check_dashboards(get, expected, provisioned):
         board = get("/api/dashboards/uid/" + uid)["dashboard"]
         if panel_queries(board) != panel_queries(provisioned[uid]):
             raise ValueError("Grafana panel queries differ from the installed dashboard in " + uid)
+        selected = {}
+        if uid in ("site-jvm", "site-services", "site-spring"):
+            targets = get(prom, query='up{job="spring"}')["data"]["result"]
+            if not targets:
+                raise ValueError("No API instance available for JVM verification")
+            selected = {"job": "spring", "replica": targets[0]["metric"]["instance"]}
+        elif uid == "site-kubernetes":
+            pods = get(prom, query="beta_pod_ready")["data"]["result"]
+            if not pods:
+                raise ValueError("No application pod available for Kubernetes verification")
+            selected = {"pod": pods[0]["metric"]["pod"]}
         for panel in query_panels(board):
             for target in panel.get("targets", []):
                 source = target.get("datasource", panel["datasource"])["uid"]
-                for expr in expressions(board, target["expr"]):
+                for expr in expressions(board, target["expr"], selected):
                     if source == "loki":
                         end = time.time_ns()
                         reply = get(logs, query=expr, start=end-300_000_000_000, end=end, step=30, limit=1)
+                    elif source == "prometheus" and ":request_seconds:p" in expr and panel["type"] != "stat":
+                        end = int(time.time())
+                        reply = get(prom + "_range", query=expr, start=end-86400, end=end, step=240)
                     elif source == "prometheus":
                         reply = get(prom, query=expr)
                     else:
@@ -117,7 +134,8 @@ def signal_checks(jobs, firebase, databases=()):
         f'min(up{{job="{job}"}}) * (max(time() - timestamp(up{{job="{job}"}})) < bool 90)')
         for job in jobs}
     required = {
-        "postgres": ["pg_wal_size_bytes", "pg_stat_checkpointer_num_requested_total",
+        "postgres": ["pg_stat_statements_calls_total", "pg_stat_statements_seconds_total",
+                     "pg_wal_size_bytes", "pg_stat_checkpointer_num_requested_total",
                      "pg_stat_checkpointer_num_timed_total"],
         "redis": ["redis_mem_clients_normal", "redis_evicted_clients_total"],
         "spring": ["rating_beta_kpi_available", "rating_api_admission_queued", "rating_api_admission_inflight"],
@@ -136,9 +154,14 @@ def signal_checks(jobs, firebase, databases=()):
                "push_retry_attempts_total": 2, "push_acceptance_latency_seconds_bucket": 2}
     if firebase:
         required["notifications"] = ["push_batches_active", "push_expired_total", "push_retry_attempts_total",
-                                     "push_acceptance_latency_seconds_bucket"]
+                                     "push_acceptance_latency_seconds_bucket", "push_devices_total",
+                                     "push_worker_wakeups_total", "push_deliveries_claimed_total",
+                                     "push_intents_expanded_total", "push_provider_wait_seconds_count"]
     for job in jobs:
-        for metric in required.get(job, []):
+        signals = required.get(job, []).copy()
+        if job in ("spring", "notifications", "moderation-worker", "privacy-worker", "privacy-archive-worker"):
+            signals.extend(["application_ready_time_seconds", "jvm_threads_live_threads", "process_uptime_seconds", 'jvm_memory_used_bytes{area="heap"}'])
+        for metric in signals:
             name, _, labels = metric.partition("{")
             selector = name + '{job="' + job + '"' + ("," + labels if labels else "}")
             key = metric if job == "postgres" else name
@@ -222,12 +245,12 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
                 jobs.append("beta-infrastructure")
                 checks.update({
                     "fresh infrastructure snapshot": "(time() - beta_snapshot_seconds) < bool 120",
-                    "infrastructure collectors": "count(beta_source_up == 1) == bool 7",
+                    "infrastructure collectors": "count(beta_source_up == 1) == bool 8",
                     "host CPU samples": "sum(rate(beta_host_cpu_seconds_total[5m])) > bool 0",
                     "deployed Helm release": 'count(beta_helm_release_seconds{status="deployed"}) == bool 1',
                 })
                 for metric in ("beta_gpu_utilization_ratio", "beta_cpu_temperature_celsius",
-                               "beta_pod_cpu", "beta_pod_memory", "beta_docker_memory_bytes",
+                               "beta_postgres_cpu", "beta_postgres_memory", "beta_pod_cpu", "beta_pod_memory", "beta_docker_memory_bytes",
                                "beta_disk_free_bytes", "beta_replicas_ready"):
                     checks[metric] = f"count({metric}) > bool 0"
             mounts = json.loads(read("configmap/live-metrics", "-o",

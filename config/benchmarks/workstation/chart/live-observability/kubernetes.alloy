@@ -100,6 +100,24 @@ loki.process "infrastructure" {
         expression = "^(?P<signal>Privacy queue snapshot unavailable|Data export generation deferred|Data export request receipt deferred|Data export email deferred|Data export storage cleanup deferred|Data export temporary cleanup deferred|Account database erasure deferred|Account deletion cleanup failed|Account deletion completion email deferred|Photo staging cleanup will retry)"
       }
     }
+    stage.match {
+      selector = `{job="moderation-worker"}`
+      stage.json {
+        expressions = { review_message = "message", review_trace = "traceId" }
+      }
+      stage.regex {
+        source = "review_message"
+        expression = `^(?P<review_event>Moderation review (?:failed|incomplete))$`
+      }
+      stage.regex {
+        source = "review_trace"
+        expression = `^(?P<review_id>[a-f0-9]{32})$`
+      }
+      stage.template {
+        source = "signal"
+        template = {{ `{{ if .review_event }}{{ dict "message" .review_event "traceId" .review_id "level" "WARN" | toJson }}{{ else }}{{ .Value }}{{ end }}` | quote }}
+      }
+    }
     stage.output {
       source = "signal"
     }

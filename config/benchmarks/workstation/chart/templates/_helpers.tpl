@@ -152,3 +152,16 @@ http {
 {{- end -}}
 {{ $base }}
 {{- end -}}
+
+{{/* Provision, mount and link the same set of dashboards for each release. */}}
+{{- define "workstation.dashboards" -}}
+{{- $available := dict "delivery" (and (gt (int .Values.production.senderReplicas) 0) (eq .Values.production.senderMode "firebase")) "betaInfrastructure" .Values.monitoring.betaInfrastructure "privacy" .Values.production.privacyWorkerImage "analyticsExport" .Values.production.productAnalytics.export -}}
+{{- $boards := dict -}}
+{{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml -}}
+{{- if and $board.requires (not (hasKey $available $board.requires)) }}{{ fail (printf "Unknown dashboard requirement: %s" $board.requires) }}{{ end -}}
+{{- if or (not $board.requires) (get $available $board.requires) -}}
+{{- $_ := set $boards $uid $board -}}
+{{- end -}}
+{{- end -}}
+{{- $boards | toJson -}}
+{{- end -}}

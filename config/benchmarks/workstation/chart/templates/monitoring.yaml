@@ -6,10 +6,9 @@
 {{- $alertmanagerConfig := ternary "alertmanager-staffed.yaml" "alertmanager.yaml" (eq .Values.production.alertmanagerRoute "staffed") }}
 {{- $folders := dict }}
 {{- if $live }}
-{{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml }}
-{{- if or (ne $uid "site-infrastructure") $.Values.monitoring.betaInfrastructure }}
+{{- $boards := include "workstation.dashboards" . | fromJson }}
+{{- range $uid, $board := $boards }}
 {{- $_ := set $folders $board.folder (append (default (list) (get $folders $board.folder)) $uid) }}
-{{- end }}
 {{- end }}
 {{- end }}
 apiVersion: v1
@@ -520,6 +519,8 @@ spec:
           {{- if $live }}
           # Retain database totals, vacuum progress and PostgreSQL 17 checkpoint/WAL signals.
           args:
+            - --collector.stat_statements
+            - --collector.stat_statements.limit=100
             - --collector.stat_checkpointer
             - --collector.stat_database
             - --collector.wal

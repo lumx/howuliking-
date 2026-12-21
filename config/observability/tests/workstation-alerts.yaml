@@ -131,3 +131,39 @@ tests:
         exp_alerts:
           - exp_labels: {namespace: beta, severity: critical}
             exp_annotations: {summary: Application credential synchronization failed. Check affected resources in Service overview.}
+  - name: Endpoint percentiles pool buckets across replicas and isolate status classes
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_bucket{job="spring",instance="a",method="GET",uri="/test",status="200",le="1"}'
+        values: '0+30x12'
+      - series: 'http_server_requests_seconds_bucket{job="spring",instance="a",method="GET",uri="/test",status="200",le="2"}'
+        values: '0+30x12'
+      - series: 'http_server_requests_seconds_bucket{job="spring",instance="a",method="GET",uri="/test",status="200",le="+Inf"}'
+        values: '0+30x12'
+      - series: 'http_server_requests_seconds_bucket{job="spring",instance="b",method="GET",uri="/test",status="503",le="1"}'
+        values: '0x12'
+      - series: 'http_server_requests_seconds_bucket{job="spring",instance="b",method="GET",uri="/test",status="503",le="2"}'
+        values: '0+30x12'
+      - series: 'http_server_requests_seconds_bucket{job="spring",instance="b",method="GET",uri="/test",status="503",le="+Inf"}'
+        values: '0+30x12'
+    promql_expr_test:
+      - expr: 'api_route:request_seconds:p50{class="[2-5]"}'
+        eval_time: 5m
+        exp_samples:
+          - labels: 'api_route:request_seconds:p50{class="[2-5]",method="GET",uri="/test"}'
+            value: 1
+      - expr: 'api_route:request_seconds:p95{class="2"}'
+        eval_time: 5m
+        exp_samples:
+          - labels: 'api_route:request_seconds:p95{class="2",method="GET",uri="/test"}'
+            value: 0.95
+      - expr: 'api_route:request_seconds:p99{class="5"}'
+        eval_time: 5m
+        exp_samples:
+          - labels: 'api_route:request_seconds:p99{class="5",method="GET",uri="/test"}'
+            value: 1.99
+      - expr: 'api:request_seconds:p95{class="[2-5]"}'
+        eval_time: 5m
+        exp_samples:
+          - labels: 'api:request_seconds:p95{class="[2-5]"}'
+            value: 1.9

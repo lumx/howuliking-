@@ -11,21 +11,23 @@
     "prePublish" .Values.privateBetaModeration.prePublish
     "imageChecks" (not $prod.deferModeration)
     "asyncModeration" $async
+    "autoRemove" (and $async .Values.asyncModeration.autoRemove)
     "singGuard" .Values.visualShadow.privateIP
     "ocr" .Values.ppocr.observeOnly
     "shadowSkips" (and (not .Values.privateBetaModeration.prePublish) (not $async) (not .Values.privateBetaModeration.observeOnly) (or .Values.visualShadow.privateIP .Values.ppocr.observeOnly))
     "analyticsExport" $prod.productAnalytics.export
+    "betaInfrastructure" .Values.monitoring.betaInfrastructure
     "hostDisk" .Values.monitoring.hostTargets }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: live-dashboards}
 data:
-{{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml }}
-{{- if or (ne $uid "site-infrastructure") $.Values.monitoring.betaInfrastructure }}
+{{- $boards := include "workstation.dashboards" . | fromJson }}
+{{- range $uid, $board := $boards }}
   {{ $uid }}.json: |
     {{- $variables := list }}
     {{- range $name, $v := $board.variables }}
-    {{- if and (eq $uid "site-postgres") (eq $name "database") }}
+    {{- if eq $name "database" }}
     {{- $_ := set $v "values" $.Values.monitoring.postgresDatabases }}
     {{- end }}
     {{- if or (eq $name "service") (eq $name "component") }}
@@ -55,43 +57,44 @@ data:
     {{- $variable := dict "name" $name "label" $v.label "skipUrlSync" false }}
     {{- $_ := set $variable "type" "custom" }}
     {{- $_ := set $variable "query" (join "," $v.values) }}
-    {{- $_ := set $variable "multi" true }}
+    {{- $_ := set $variable "multi" (not $v.single) }}
     {{- $_ := set $variable "allowCustomValue" false }}
     {{- $_ := set $variable "includeAll" true }}
     {{- $_ := set $variable "allValue" (default (join "|" $v.values) $v.all) }}
     {{- $_ := set $variable "current" (dict "text" (default (list "All") $v.selected) "value" (default (list "$__all") $v.selected)) }}
+    {{- if $v.query }}
+    {{- $_ := set $variable "type" "query" }}
+    {{- $_ := set $variable "datasource" (dict "type" "prometheus" "uid" "prometheus") }}
+    {{- $_ := set $variable "query" $v.query }}
+    {{- $_ := set $variable "refresh" 2 }}
+    {{- $_ := set $variable "sort" 1 }}
+    {{- end }}
     {{- $variables = append $variables $variable }}
     {{- end }}
     {{- $panels := list }}
     {{- /* Keep source IDs stable across profiles, but lay out only visible panels. */}}
     {{- $x := 0 }}
     {{- $y := 0 }}
-    {{- $main := list }}
-    {{- $rowY := 0 }}
-    {{- $rowTitle := "" }}
-    {{- $rowId := 1000 }}
-    {{- $items := $board.panels }}
-    {{- if and $board.details (or (not $board.detailFeature) (get $features $board.detailFeature)) }}
-    {{- $items = concat $items $board.detailPanels }}
+    {{- if eq $uid "site-overview" }}
+    {{- /* A short directory above the health graphs. Skip empty folders on smaller installations. */}}
+    {{- $index := 0 }}
+    {{- range $folder := list "API" "Runtime" "Data" "Infrastructure" "Moderation" "Notifications" "Workers" "Operations" }}
+    {{- $entries := list }}
+    {{- range $id, $other := $boards }}
+    {{- if and (ne $id $uid) (eq $other.folder $folder) }}
+    {{- $entries = append $entries (printf "- [%s](/d/%s?from=${__from}&to=${__to})" $other.title $id) }}
     {{- end }}
-    {{- range $i, $p := $items }}
-    {{- if or (eq $i (len $board.panels)) $p.section }}
-    {{- if $x }}
-    {{- $_ := set (last $panels).gridPos "w" 24 }}
-    {{- $y = add $y (last $panels).gridPos.h }}
-    {{- $x = 0 }}
     {{- end }}
-    {{- if $rowTitle }}
-    {{- $main = append $main (dict "id" $rowId "title" $rowTitle "type" "row" "collapsed" true "panels" $panels "gridPos" (dict "x" 0 "y" $rowY "w" 24 "h" 1)) }}
-    {{- $rowId = add1 $rowId }}
-    {{- else }}
-    {{- $main = $panels }}
+    {{- if $entries }}
+    {{- $grid := dict "x" (mul 6 (mod $index 4)) "y" (mul 6 (div $index 4)) "w" 6 "h" 6 }}
+    {{- $options := dict "mode" "markdown" "content" (join "\n" (sortAlpha $entries)) }}
+    {{- $panels = append $panels (dict "id" (add 2000 $index) "type" "text" "title" $folder "gridPos" $grid "options" $options "targets" (list)) }}
+    {{- $index = add1 $index }}
     {{- end }}
-    {{- $rowTitle = default $board.details $p.section }}
-    {{- $panels = list }}
-    {{- $rowY = $y }}
-    {{- $y = add1 $y }}
     {{- end }}
+    {{- $y = mul 6 (div (add $index 3) 4) }}
+    {{- end }}
+    {{- range $i, $p := $board.panels }}
     {{- if and $p.requires (not (hasKey $features $p.requires)) }}{{ fail (printf "Unknown dashboard feature: %s" $p.requires) }}{{ end }}
     {{- if or (not $p.requires) (get $features $p.requires) }}
     {{- $ds := default "prometheus" $p.source }}
@@ -109,11 +112,17 @@ data:
     {{- if not $x }}{{- $y = add $y $h }}{{- end }}
     {{- $defaults := dict "unit" (default "short" $p.unit) }}
     {{- $panel := dict "id" (add1 $i) "title" $p.title "description" (default "" $p.description) "type" $type "gridPos" $grid "datasource" $source "targets" (list $target) "fieldConfig" (dict "defaults" $defaults "overrides" (list)) }}
-    {{- if and (eq $uid "site-api") (contains "http_server_requests_seconds_bucket" $p.expr) }}
-    {{- $traceQuery := dict "refId" "A" "queryType" "traceql" "query" "{ resource.service.name = \"how-u-liking\" && kind = server && duration >= 750ms }" }}
+    {{- $trace := $p.trace }}
+    {{- if and (has $uid (list "site-api" "site-endpoints")) (contains ":request_seconds:p" $p.expr) }}
+    {{- $_ := set $panel "maxDataPoints" 360 }}
+    {{- $_ := set $panel "interval" "1m" }}
+    {{- $trace = `{ resource.service.name = "how-u-liking" && kind = server && duration >= 750ms }` }}
+    {{- end }}
+    {{- if $trace }}
+    {{- $traceQuery := dict "refId" "A" "queryType" "traceql" "query" $trace }}
     {{- $pane := dict "datasource" "tempo" "queries" (list $traceQuery) "range" (dict "from" "FROM_MS" "to" "TO_MS") }}
     {{- $url := dict "slow" $pane | toJson | urlquery | replace "FROM_MS" "${__from}" | replace "TO_MS" "${__to}" }}
-    {{- $_ := set $panel "links" (list (dict "title" "Slow API traces in Tempo" "url" (printf "/explore?schemaVersion=1&panes=%s" $url))) }}
+    {{- $_ := set $panel "links" (list (dict "title" (ternary "View traces in Tempo" "Slow API traces in Tempo" (not (empty $p.trace))) "url" (printf "/explore?schemaVersion=1&panes=%s" $url))) }}
     {{- end }}
     {{- if eq $type "logs" }}
     {{- $_ := set $target "maxLines" 200 }}
@@ -149,19 +158,23 @@ data:
     {{- end }}
     {{- end }}
     {{- if $x }}{{- $_ := set (last $panels).gridPos "w" 24 }}{{- end }}
-    {{- if $rowTitle }}
-    {{- $row := dict "id" $rowId "title" $rowTitle "type" "row" "collapsed" true "panels" $panels "gridPos" (dict "x" 0 "y" $rowY "w" 24 "h" 1) }}
-    {{- $panels = append $main $row }}
+    {{- $links := list }}
+    {{- if ne $uid "site-overview" }}
+    {{- $links = append $links (dict "type" "link" "title" "Overview" "url" "/d/site-overview" "keepTime" true) }}
+    {{- range $id, $other := $boards }}
+    {{- if and (ne $id $uid) (ne $id "site-overview") (eq $other.folder $board.folder) }}
+    {{- $links = append $links (dict "type" "link" "title" $other.title "url" (printf "/d/%s" $id) "keepTime" true "includeVars" (eq $board.folder "Runtime")) }}
     {{- end }}
-    {{- $links := list (dict "type" "dashboards" "title" "Workstation dashboards" "tags" (list "workstation") "asDropdown" true "keepTime" true) }}
-    {{- if ne $uid "site-logs" }}
+    {{- end }}
+    {{- if ne $board.folder "Operations" }}
     {{- $links = append $links (dict "type" "link" "title" "Service logs" "url" "/d/site-logs" "keepTime" true) }}
     {{- end }}
+    {{- end }}
+    {{- $links = append $links (dict "type" "dashboards" "title" "All dashboards" "tags" (list "workstation") "asDropdown" true "keepTime" true) }}
     {{- $annotations := list }}
-    {{- if and $.Values.monitoring.betaInfrastructure (has $uid (list "site-infrastructure" "site-api" "site-overview")) }}
+    {{- if and $.Values.monitoring.betaInfrastructure (ne $uid "site-logs") }}
     {{- $annotations = append $annotations (dict "name" "Helm releases" "enable" true "iconColor" "#56A3F3" "datasource" (dict "type" "prometheus" "uid" "prometheus") "expr" "max by(revision,chart) (beta_helm_release_seconds) > time() - 120" "titleFormat" "Helm r{{revision}}" "textFormat" "{{chart}}" "step" "60s") }}
     {{- end }}
 {{ dict "annotations" (dict "list" $annotations) "uid" $uid "title" $board.title "tags" (list "workstation" $board.folder) "links" $links "schemaVersion" 39 "version" 2 "refresh" "1m" "time" (dict "from" "now-1h" "to" "now") "templating" (dict "list" $variables) "panels" $panels | toJson | indent 4 }}
-{{- end }}
 {{- end }}
 {{- end }}

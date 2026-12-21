@@ -19,7 +19,7 @@ datasources:
         spanStartTimeShift: '-2m'
         spanEndTimeShift: '2m'
         customQuery: true
-        query: '{job=~"spring|notifications"} |= "$${__span.traceId}"'
+        query: '{job=~"spring|notifications|moderation-worker"} |= "$${__span.traceId}"'
   - name: Loki
     uid: loki
     type: loki
