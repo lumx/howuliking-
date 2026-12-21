@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import runpy
 import subprocess
 
@@ -43,13 +44,16 @@ def render(*overrides, namespace="howuliking-live"):
     assert sources["loki"]["jsonData"]["derivedFields"][0]["datasourceUid"] == "tempo"
     reverse = sources["tempo"]["jsonData"]["tracesToLogsV2"]
     assert reverse["datasourceUid"] == "loki" and reverse["customQuery"]
-    assert reverse["query"] == '{job=~"spring|notifications"} |= "$${__span.traceId}"'
+    assert reverse["query"] == '{job=~"spring|notifications|moderation-worker"} |= "$${__span.traceId}"'
     files = resource(docs, "ConfigMap", "live-dashboards")["data"]
     boards = {name.removesuffix(".json"): json.loads(data) for name, data in files.items()}
     for uid, board in boards.items():
         assert board["uid"] == uid
         check_layout(board)
         for panel in query_panels(board):
+            if panel["type"] == "text":
+                assert uid == "site-overview" and not panel["targets"]
+                continue
             assert panel["description"].strip(), panel["title"]
             for target in panel["targets"]:
                 assert target["datasource"]["uid"] in sources
@@ -62,7 +66,21 @@ def render(*overrides, namespace="howuliking-live"):
                     assert panel["interval"] == "30s"
                 if "probe_ssl_earliest_cert_expiry" in target["expr"]:
                     assert panel["type"] == "stat" and panel["options"]["textMode"] == "value_and_name"
-    assert options(boards["site-overview"], "component") == {job["job_name"] for job in jobs}
+    destinations = []
+    for panel in boards["site-overview"]["panels"]:
+        if panel["type"] == "text":
+            targets = re.findall(r"/d/([a-z-]+)\?from=\$\{__from\}&to=\$\{__to\}", panel["options"]["content"])
+            assert targets and all(panel["title"] in boards[target]["tags"] for target in targets)
+            destinations.extend(targets)
+    assert sorted(destinations) == sorted(set(boards) - {"site-overview"})
+    for uid, board in boards.items():
+        assert board["panels"] and not any(p["type"] == "row" for p in board["panels"])
+        if uid != "site-overview":
+            assert board["links"][0]["url"] == "/d/site-overview"
+        for link in board["links"]:
+            if link["type"] == "link":
+                assert link["keepTime"] and link["url"].removeprefix("/d/") in boards
+    assert options(boards["site-telemetry"], "component") == {job["job_name"] for job in jobs}
     probes = next(job["static_configs"] for job in jobs if job["job_name"] == "probes")
     assert options(boards["site-overview"], "endpoint") == {p["labels"]["service"] for p in probes}
     return boards
@@ -103,6 +121,23 @@ def check_verifier():
     with contextlib.redirect_stdout(output):
         verifier["check_dashboards"](get, {"board": "test"}, {"board": board})
     assert "board/7" in output.getvalue()
+    latency = {"templating": {"list": []}, "panels": [
+        {"id": 8, "type": "timeseries", "datasource": {"uid": "prometheus"},
+         "targets": [{"expr": "api_route:request_seconds:p95"}]}]}
+    ranges = []
+
+    def range_get(path, **params):
+        if path == "/api/dashboards/uid/board":
+            return {"dashboard": latency}
+        if path.endswith("/query_range"):
+            ranges.append(params)
+            return reply("matrix", [{"values": [[0, "0.5"]]}])
+        return get(path, **params)
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        verifier["check_dashboards"](range_get, {"board": "test"}, {"board": latency})
+    window, = ranges
+    assert window["end"] - window["start"] == 86400 and window["step"] == 240
     try:
         verifier["check_dashboards"](get, {"board": "test"}, {"board": {"panels": []}})
     except ValueError as error:
@@ -160,42 +195,69 @@ def main():
     check_benchmark_panels()
 
     invited = render()
-    assert set(invited) == {"site-overview", "site-api", "site-postgres", "push-delivery", "site-logs"}
+    assert set(invited) == {"site-overview", "site-api", "site-postgres", "push-delivery", "site-logs",
+                            "site-jvm", "site-services", "site-spring", "site-database", "site-endpoints", "site-redis",
+                            "site-nginx", "site-telemetry", "site-photos", "site-moderation"}
     live = render("--set", "monitoring.betaInfrastructure=true", namespace="howuliking-beta")
-    assert set(live) == set(invited) | {"site-infrastructure"}
+    assert set(live) == set(invited) | {"site-infrastructure", "site-kubernetes", "site-host", "site-docker"}
     board = live["site-infrastructure"]
-    rows = [p for p in board["panels"] if p["type"] == "row"]
-    assert len(rows) == 4 and all(p["collapsed"] and p["panels"] for p in rows)
     assert "beta_helm_release_seconds" in board["annotations"]["list"][0]["expr"]
-    for signal in ("beta_gpu_utilization_ratio", "beta_pod_last_oom", "beta_helm_failed",
-                   "beta_docker_cpu_seconds_total", "beta_host_cpu_seconds_total"):
-        assert signal in queries(board)
-    for panel in query_panels(live["site-api"]):
-        if "http_server_requests_seconds_bucket" in panel["targets"][0]["expr"]:
+    assert "beta_helm_failed" in queries(board)
+    assert "beta_gpu_utilization_ratio" in queries(live["site-host"])
+    assert "beta_host_cpu_seconds_total" in queries(live["site-host"])
+    assert "beta_docker_cpu_seconds_total" in queries(live["site-docker"])
+    assert "beta_pod_last_oom" in queries(live["site-kubernetes"])
+    assert "beta_postgres_cpu" in queries(live["site-database"])
+    assert "beta_postgres_cpu" not in queries(invited["site-database"])
+    assert "pg_stat_statements_seconds_total" in queries(invited["site-database"])
+    assert "beta_pod_cpu" in queries(live["site-kubernetes"])
+    spring = live["site-spring"]
+    assert "application_ready_time_seconds" in queries(spring) and "hikaricp_connections_pending" in queries(spring)
+    for uid in ("site-services", "site-jvm", "site-spring"):
+        runtime = live[uid]
+        assert [v["name"] for v in runtime["templating"]["list"]] == ["job", "replica"]
+        assert all('instance=~`${replica:regex}`' in t["expr"] for p in query_panels(runtime) for t in p["targets"])
+        assert sum(bool(link.get("includeVars")) for link in runtime["links"]) == 2
+    jvm = live["site-jvm"]
+    job, replica = jvm["templating"]["list"]
+    assert job["type"] == replica["type"] == "query" and "${job:regex}" in replica["query"]
+    for panel in query_panels(jvm):
+        target, = panel["targets"]
+        assert '{{instance}}' in target["legendFormat"] and 'instance=~`${replica:regex}`' in target["expr"]
+    cpu = next(p for p in query_panels(jvm) if p["title"] == "Process CPU utilization")
+    one, fleet = expressions(jvm, cpu["targets"][0]["expr"], {"job": "spring", "replica": "10.0.0.2:8080"})
+    assert "10[.]0[.]0[.]2:8080" in one and "10[.]" not in fleet
+    assert all(p["type"] != "row" for p in live["site-endpoints"]["panels"])
+    assert "api_route:request_seconds:p95" in queries(live["site-endpoints"])
+    api = queries(live["site-endpoints"])
+    assert "http_server_requests_seconds_bucket" not in api
+    assert all(f"api_route:request_seconds:p{q}" in api for q in (50, 95, 99))
+    for panel in query_panels(live["site-endpoints"]):
+        if ":request_seconds:p" in panel["targets"][0]["expr"]:
+            assert panel["maxDataPoints"] <= 360
             assert panel["links"][0]["url"].startswith("/explore?")
     assert "rating_privacy_" not in queries(invited["push-delivery"])
-    assert invited["site-overview"]["panels"][-1]["collapsed"]
     service, signal = invited["site-logs"]["templating"]["list"]
     assert service["current"]["value"] == ["$__all"]
     assert "completed" not in signal["current"]["value"]
     assert set(signal["current"]["value"]) <= options(invited["site-logs"], "signal")
     assert "umami-web" not in options(invited["site-logs"], "service")
-    assert "service=grafana" not in queries(invited["site-overview"])
-    assert 'rating_photo_image_checks_total{job="spring"}' in queries(invited["site-api"])
-    assert 'job="spring",operation="photo.moderate"' in queries(invited["site-api"])
-    assert "rating_visual_" not in queries(invited["site-api"])
-    assert "rating_analytics_export_failures_total" not in queries(invited["site-api"])
+    assert "service=grafana" not in queries(invited["site-telemetry"])
+    assert 'rating_photo_image_checks_total{job="spring"}' in queries(invited["site-moderation"])
+    assert 'job="spring",operation="photo.moderate"' in queries(invited["site-moderation"])
+    assert "rating_visual_" not in queries(invited["site-moderation"])
+    assert "site-analytics" not in invited
     assert "push_provider_wait" not in queries(invited["push-delivery"])
     assert 'up{job="notifications"}' in queries(invited["push-delivery"])
 
     for metric in ("rating_photo_upload_dispatch_delay_seconds_bucket", "rating_photo_upload_completion_seconds_bucket"):
-        assert metric in queries(invited["site-api"])
+        assert metric in queries(invited["site-photos"])
     store = render("--set", "privateBetaModeration.prePublish=true,privateBetaModeration.observeOnly=false,"
                    "ppocr.enabled=true,ppocr.observeOnly=true,visualShadow.privateIP=10.42.0.4",
                    "--set-string", f"images.ppocr=registry.example.test/ocr@sha256:{'2' * 64}")
     for metric in ("rating_photo_prepublish_checks_total", "rating_photo_malware_total", 'operation="photo.pre_publish"'):
-        assert metric in queries(store["site-api"])
-        assert metric not in queries(invited["site-api"])
+        assert metric in queries(store["site-photos"])
+        assert metric not in queries(invited["site-photos"])
 
     enabled = render(
         "--set-string", "production.observabilityAccess.grafanaHost=grafana.edge.test,"
@@ -207,39 +269,52 @@ def main():
         "--set-string", f"ppocr.image=registry.example.test/ocr@sha256:{'2' * 64}",
         "--set-string", f"production.privacyWorkerImage=registry.example.test/privacy@sha256:{'3' * 64}")
     assert {"umami-web", "umami-db", "umami-retention"} <= options(enabled["site-logs"], "service")
-    assert enabled["push-delivery"]["panels"][-1]["collapsed"]
-    api = queries(enabled["site-api"])
-    assert "time() - (max(rating_analytics_export_last_success_seconds" in api
-    assert api.count('!= " service=grafana "') == 2
-    assert queries(enabled["site-overview"]).count('|= " service=grafana "') == 2
+    assert "site-privacy" in enabled and "site-analytics" in enabled
+    api = queries(enabled["site-moderation"])
+    analytics = queries(enabled["site-analytics"])
+    assert "time() - (max(rating_analytics_export_last_success_seconds" in analytics
+    assert queries(enabled["site-nginx"]).count('!= " service=grafana "') == 2
+    assert queries(enabled["site-telemetry"]).count('|= " service=grafana "') == 2
     assert 'job="moderation-worker",operation="photo.moderate"' in api
     assert 'rating_photo_image_checks_total{job="moderation-worker"}' in api
-    assert "rating_api_admission_queued" in api and "rating_api_admission_wait_seconds_count" in api
+    admission = queries(enabled["site-api"])
+    assert "rating_api_admission_queued" in admission and "rating_api_admission_wait_seconds_count" in admission
     assert "rating_moderation_reviews_total" in api and "rating_moderation_oldest_pending_seconds" in api
     assert "No recorded reviews" not in api
-    assert "No recorded outcomes" in queries(enabled["push-delivery"])
+    assert "No recorded outcomes" in queries(enabled["site-privacy"])
     for metric in ("otelcol_exporter_sent_spans_total", "tempo_distributor_spans_received_total",
                    "tempo_discarded_spans_total", "loki_write_dropped_entries_total"):
-        assert metric in queries(enabled["site-overview"])
+        assert metric in queries(enabled["site-telemetry"])
     assert "rating_visual_shadow_decisions_total" in api and "rating_visual_ocr_checks_total" in api
     for model in ("shadow", "ocr"):
         for suffix in ("count", "sum"):
             assert f'rating_visual_{model}_duration_seconds_{suffix}{{job="moderation-worker"}}' in api
-    assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in api
+    assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in analytics
     for metric in ("rating_analytics_export_acquire_seconds_max", "rating_analytics_export_primary_seconds_max"):
-        assert metric in api and metric not in queries(invited["site-api"])
-    for metric in ("push_provider_wait", "push_acceptance_latency_seconds_bucket", "push_batches_active",
-                   "push_expired_total", "push_retry_attempts_total"):
+        assert metric in analytics and "site-analytics" not in invited
+    assert "site-firebase" not in invited
+    for metric in ("push_provider_wait", "push_acceptance_latency_seconds_bucket", "push_retry_attempts_total",
+                   "push_devices_total"):
+        assert metric in queries(enabled["site-firebase"])
+        assert metric not in queries(enabled["push-delivery"])
+    for metric in ("push_batches_active", "push_expired_total", "push_worker_wakeups_total",
+                   "push_intents_expanded_total", "push_deliveries_claimed_total"):
         assert metric in queries(enabled["push-delivery"])
         assert metric not in queries(invited["push-delivery"])
-    assert "node_filesystem_avail_bytes" in queries(enabled["site-overview"])
-    assert 'lane="maintenance"' in queries(enabled["push-delivery"])
-    assert 'lane="archive"' in queries(enabled["push-delivery"])
+        assert metric not in queries(enabled["site-firebase"])
+    for uid, span in (("site-moderation", "moderation.review"), ("push-delivery", "push.dispatch"),
+                      ("site-firebase", "push.provider.send")):
+        assert any(span in link["url"] for p in query_panels(enabled[uid]) for link in p.get("links", []))
+        assert any(p["type"] == "logs" for p in query_panels(enabled[uid]))
+    assert "rating_moderation_incomplete_total" in api and "rating_moderation_dispatch_delay" in api
+    assert "node_filesystem_avail_bytes" in queries(enabled["site-telemetry"])
+    assert 'lane="maintenance"' in queries(enabled["site-privacy"])
+    assert 'lane="archive"' in queries(enabled["site-privacy"])
 
     minimal = render("--set", "production.deferModeration=true,production.workstationMedia=false,"
                      "privateBetaModeration.singleOwner=false,privateBetaModeration.observeOnly=false")
     assert not options(minimal["site-logs"], "service").intersection({"storage", "openmoderate"})
-    assert "photo.moderate" not in queries(minimal["site-api"])
+    assert "photo.moderate" not in queries(minimal["site-moderation"])
     print("Grafana layouts, sources, filters and optional panels: OK")
 
 

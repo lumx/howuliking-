@@ -72,3 +72,27 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "Check the failing rule group on the private Prometheus Rules page"}
+  # Evaluate raw buckets once per minute, independent of dashboard range and viewers.
+  - name: api-latency
+    interval: 1m
+    rules:
+      - record: api_route_class:request_seconds_bucket:rate5m
+        expr: |
+          sum by (method, uri, class, le) (
+            label_replace(
+              rate(http_server_requests_seconds_bucket{job="spring",uri!~"/actuator/.*",status=~"[2-5].."}[5m]),
+              "class", "$1", "status", "([2-5]).."
+            )
+          )
+      # Pool buckets before calculating percentiles. All uses the status filter's regex value.
+      - record: api_route:request_seconds_bucket:rate5m
+        expr: sum by (method, uri, le) (api_route_class:request_seconds_bucket:rate5m)
+        labels: {class: '[2-5]'}
+      - record: api_route:request_seconds:p50
+        expr: histogram_quantile(0.50, api_route_class:request_seconds_bucket:rate5m or api_route:request_seconds_bucket:rate5m)
+      - record: api_route:request_seconds:p95
+        expr: histogram_quantile(0.95, api_route_class:request_seconds_bucket:rate5m or api_route:request_seconds_bucket:rate5m)
+      - record: api_route:request_seconds:p99
+        expr: histogram_quantile(0.99, api_route_class:request_seconds_bucket:rate5m or api_route:request_seconds_bucket:rate5m)
+      - record: api:request_seconds:p95
+        expr: histogram_quantile(0.95, sum by (class, le) (api_route_class:request_seconds_bucket:rate5m or api_route:request_seconds_bucket:rate5m))

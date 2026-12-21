@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 class ReviewWorker {
+    private static final org.slf4j.Logger log = LoggerFactory.getLogger(ReviewWorker.class);
     private final JdbcClient jdbc;
     private final ActivityWriter activity;
     private final TransactionTemplate transactions;
@@ -63,13 +64,17 @@ class ReviewWorker {
         if (job == null) return false;
         try {
             telemetry.measure("moderation.review", () -> {
-                var verdict = evaluator.evaluate(job);
-                transactions.executeWithoutResult(tx -> finish(job, verdict));
-                return null;
+                try {
+                    var verdict = evaluator.evaluate(job);
+                    transactions.executeWithoutResult(tx -> finish(job, verdict));
+                    return null;
+                } catch (RuntimeException failure) {
+                    log.warn("Moderation review failed");
+                    throw failure;
+                }
             });
         } catch (RuntimeException failure) {
             retry(job, null);
-            LoggerFactory.getLogger(getClass()).warn("Moderation retry ({})", failure.getClass().getSimpleName());
         }
         return true;
     }
@@ -164,8 +169,15 @@ class ReviewWorker {
         if (changed == 0) return;
         // Evaluation failures can retry in autocommit. A retry inside finish must wait for commit.
         AfterCommit record = () -> meters.counter("rating.moderation.incomplete", "surface", job.surface()).increment();
-        if (TransactionSynchronizationManager.isSynchronizationActive()) AfterCommit.register(record);
-        else record.afterCommit();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            AfterCommit.register(() -> {
+                record.afterCommit();
+                telemetry.markCurrentError();
+                log.warn("Moderation review incomplete");
+            });
+        } else {
+            record.afterCommit();
+        }
     }
 
     @Scheduled(fixedDelay=60000)

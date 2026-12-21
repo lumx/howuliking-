@@ -64,14 +64,24 @@ def pods():
 
 def usage():
     data = json.loads(read(*KUBE, "--raw", f"/apis/metrics.k8s.io/v1beta1/namespaces/{NS}/pods"))
-    if not data["items"]:
+    emit_usage("pod", data["items"])
+
+
+def postgres():
+    # The shared primary lives outside the application namespace. Read only its PodMetrics.
+    item = json.loads(read(*KUBE, "--raw", f"/apis/metrics.k8s.io/v1beta1/namespaces/{NS}-data/pods/postgres-0"))
+    emit_usage("postgres", [item])
+
+
+def emit_usage(prefix, items):
+    if not items:
         raise ValueError("No pod usage")
-    for item in data["items"]:
+    for item in items:
         if time.time() - datetime.fromisoformat(item["timestamp"]).timestamp() > 120:
             raise ValueError("Stale metrics server")
         for c in item["containers"]:
             for key in ("cpu", "memory"):
-                emit("pod_" + key, quantity(c["usage"][key]), pod=item["metadata"]["name"], container=c["name"])
+                emit(prefix + "_" + key, quantity(c["usage"][key]), pod=item["metadata"]["name"], container=c["name"])
 
 
 def helm():
@@ -151,7 +161,7 @@ def gpu():
 
 
 def main():
-    for source in (host, temperature, gpu, docker, pods, usage, helm):
+    for source in (host, temperature, gpu, docker, pods, usage, postgres, helm):
         offset = len(metrics)
         try:
             source()

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual monitoring release, including optional jobs and rollout boundaries."""
 import re
+from datetime import datetime, timezone
 import runpy
 
 import yaml
@@ -101,7 +102,21 @@ def check_beta_signals():
 
 
 def check_infrastructure():
-    quantity = runpy.run_path(str(ROOT / "scripts/beta-infrastructure"))["quantity"]
+    collector = runpy.run_path(str(ROOT / "scripts/beta-infrastructure"))
+    quantity = collector["quantity"]
+    item = {"metadata": {"name": "postgres-0"}, "timestamp": datetime.now(timezone.utc).isoformat(),
+            "containers": [{"name": "postgres", "usage": {"cpu": "250m", "memory": "32Mi"}}]}
+    collector["emit_usage"]("postgres", [item])
+    assert collector["metrics"] == [
+        'beta_postgres_cpu{pod="postgres-0",container="postgres"} 0.25\n',
+        'beta_postgres_memory{pod="postgres-0",container="postgres"} 33554432.0\n']
+    item["timestamp"] = "2000-01-01T00:00:00+00:00"
+    try:
+        collector["emit_usage"]("postgres", [item])
+    except ValueError as error:
+        assert "Stale" in str(error)
+    else:
+        raise AssertionError("Accepted stale database usage")
     assert quantity("250m") == .25 and quantity("32Mi") == 32 * 2**20
     args = (*ORIGIN, "--set", "monitoring.betaInfrastructure=true")
     assert render_workstation(*args).returncode
@@ -130,6 +145,12 @@ def main():
     assert targets["openbao-member"]["targets"] == [
         "https://openbao-internal.howuliking-live.svc:8200/v1/sys/health?standbyok=true"]
     check_api_logs(base)
+    data = resource(base, "ConfigMap", "live-metrics")["data"]
+    assert "spring|notifications|moderation-worker" in data["sources.yaml"]
+    for field, safe in (("review_event", "Moderation review incomplete"), ("review_id", "a" * 32)):
+        pattern, = [line.split("`")[1] for line in data["config.alloy"].splitlines() if f"(?P<{field}>" in line]
+        assert re.fullmatch(pattern, safe) and not re.fullmatch(pattern, safe + " private")
+    assert r'dict \"message\" .review_event \"traceId\" .review_id' in data["config.alloy"]
     monitoring = ("prometheus", "grafana", "alertmanager", "alloy", "loki", "tempo",
                   "redis-exporter", "postgres-exporter", "blackbox")
     for option in ("production.apiReplicas=2", "monitoring.postgresDatabases={howuliking,kratos}"):
@@ -178,6 +199,12 @@ def main():
         pattern = scrapes[job]["metric_relabel_configs"][0]["regex"]
         assert all(re.fullmatch(pattern, metric) for metric in metrics)
     args = pod(enabled, "postgres-exporter")["spec"]["containers"][0]["args"]
+    statement_filter = scrapes["postgres"]["metric_relabel_configs"][0]["regex"]
+    for suffix in ("calls_total", "seconds_total"):
+        assert re.fullmatch(statement_filter, "pg_stat_statements_" + suffix)
+    assert not re.fullmatch(statement_filter, "pg_stat_statements_query_id")
+    assert "--collector.stat_statements" in args and "--collector.stat_statements.limit=100" in args
+    assert not any("include_query" in arg for arg in args)
     assert {"--collector.stat_checkpointer", "--collector.stat_database", "--collector.wal"}.issubset(args)
     assert not {"--no-collector.wal", "--no-collector.stat_progress_vacuum"}.intersection(args)
     for name, rate in (("notification-service", "0"), ("privacy-worker", "0.25"),

@@ -17,6 +17,46 @@ import static org.mockito.Mockito.*;
 
 class PhotoChecksTelemetryTest {
     @Test
+    void reviewFailureLogsOnlyTheFixedEventInsideTheTrace() {
+        var jdbc = mock(JdbcClient.class);
+        var sql = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+        when(jdbc.sql(anyString())).thenReturn(sql);
+        var job = mock(ReviewEvaluator.Job.class);
+        var rows = mock(JdbcClient.MappedQuerySpec.class);
+        when(sql.query(any(org.springframework.jdbc.core.RowMapper.class))).thenReturn(rows);
+        when(rows.optional()).thenReturn(java.util.Optional.of(job));
+        var evaluator = mock(ReviewEvaluator.class);
+        when(evaluator.evaluate(job)).thenThrow(new IllegalStateException("private provider detail"));
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(ReviewWorker.class);
+        var captured = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            @Override protected void append(ch.qos.logback.classic.spi.ILoggingEvent event) {
+                event.prepareForDeferredProcessing();
+                super.append(event);
+            }
+        };
+        captured.start();
+        logger.addAppender(captured);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(OpenTelemetry.class, OpenTelemetry::noop);
+            context.registerBean(SimpleMeterRegistry.class, () -> new SimpleMeterRegistry());
+            context.registerBean(BetaTelemetry.class);
+            context.refresh();
+            var worker = new ReviewWorker(jdbc, null, null, evaluator, context.getBean(SimpleMeterRegistry.class),
+                    context.getBean(BetaTelemetry.class), false, false, true);
+            assertThat(worker.processNext()).isTrue();
+            verify(sql).update();
+            assertThat(captured.list).singleElement().satisfies(event -> {
+                assertThat(event.getFormattedMessage()).isEqualTo("Moderation review failed");
+                assertThat(event.getThrowableProxy()).isNull();
+                assertThat(event.getMDCPropertyMap()).containsKeys("traceId", "spanId");
+            });
+        } finally {
+            logger.detachAppender(captured);
+            captured.stop();
+        }
+    }
+
+    @Test
     void idleWorkerScrapeIncludesAllReviewMetrics() {
         var jdbc = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
         when(jdbc.sql(anyString()).query(Double.class).single()).thenReturn(0.0);
